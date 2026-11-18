@@ -792,8 +792,8 @@ export default function LiveGymLoggerPage() {
                 </div>
 
                 <div className="p-3 rounded-2xl bg-surface-container border border-surface-container-high/60">
-                  <span className="text-[10px] uppercase font-semibold text-outline block">
-                    Calorie Nette (ACSM)
+                  <span className="text-[10px] uppercase font-semibold text-outline block cursor-help" title="Valore stimato al netto del metabolismo basale (formula ACSM)">
+                    Calorie attive (stima) ⓘ
                   </span>
                   <span className="text-lg font-bold text-secondary font-label-data-sm">
                     {finishSummary.caloriesBurned !== null
@@ -857,7 +857,7 @@ export default function LiveGymLoggerPage() {
                   <span>•</span>
                   <span>Volume: <strong className="text-primary">{calculateCurrentVolume().toLocaleString()} kg</strong></span>
                   <span>•</span>
-                  <span>Calorie Nette: <strong className="text-secondary font-bold" title="Stima al netto del metabolismo basale (formula ACSM)">
+                  <span>Calorie attive (stima): <strong className="text-secondary font-bold cursor-help" title="Valore stimato al netto del metabolismo basale (formula ACSM)">
                     {liveExpenditure.caloriesBurned !== null
                       ? `~${liveExpenditure.caloriesBurned} kcal`
                       : '— kcal'}

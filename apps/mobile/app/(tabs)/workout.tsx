@@ -450,9 +450,12 @@ export default function WorkoutScreen() {
                 <Text style={styles.statValue}>{completedSetsCount}</Text>
               </View>
               <View style={styles.statBox}>
-                <Text style={styles.statLabel}>CALORIE NETTE (ACSM)</Text>
+                <Text style={styles.statLabel}>CALORIE ATTIVE (STIMA)</Text>
                 <Text style={[styles.statValue, { color: COLORS.secondary }]}>
                   {estimatedCalories !== null ? `~${estimatedCalories} kcal` : '— kcal'}
+                </Text>
+                <Text style={{ fontSize: 8, color: COLORS.onSurfaceVariant, marginTop: 1, textAlign: 'center' }}>
+                  Al netto del metabolismo basale
                 </Text>
                 {estimatedCalories === null && eligibilityMessage ? (
                   <Text style={{ fontSize: 9, color: COLORS.tertiary, marginTop: 2, textAlign: 'center' }}>
