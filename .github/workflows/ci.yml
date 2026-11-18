@@ -69,15 +69,21 @@ jobs:
       - name: 🗄️ Apply Database Migrations (Prisma)
         env:
           DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+          DATABASE_URL_TEST: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
         run: npx prisma migrate deploy
 
       - name: 🔍 Verify Migration Schema Drift (Prisma Diff)
         env:
+          PORT: 8002
           DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+          DATABASE_URL_TEST: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
         run: npx prisma migrate diff --from-config-datasource --to-migrations ./prisma/migrations --exit-code
 
       - name: 📦 Build Shared Packages (@harukaizen/shared)
         run: npm run build --workspace=@harukaizen/shared
+
+      - name: 🚨 Verify No Disabled Tests in Repo (Oxlint)
+        run: npm run lint:no-disabled-tests
 
       - name: 🧪 Run Shared Unit Tests (@harukaizen/shared)
         run: npm test --workspace=@harukaizen/shared
@@ -91,7 +97,9 @@ jobs:
       - name: 🧪 Run Vitest Test Suite (Apps API)
         env:
           DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+          DATABASE_URL_TEST: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
           REDIS_URL: redis://localhost:6379
+          PORT: 8002
           JWT_SECRET: test_jwt_secret_at_least_32_characters_long
           JWT_REFRESH_SECRET: test_refresh_secret_at_least_32_chars
           ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

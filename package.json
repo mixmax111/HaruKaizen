@@ -20,6 +20,7 @@
     "db:studio": "prisma studio",
     "db:seed": "prisma db seed",
     "db:dedup-foods": "npm run db:dedup-foods --workspace=api",
+    "lint:no-disabled-tests": "oxlint --vitest-plugin --jest-plugin -A all -D vitest/no-disabled-tests -D jest/no-disabled-tests",
     "postinstall": "prisma generate"
   },
   "prisma": {

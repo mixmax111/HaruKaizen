@@ -8,13 +8,14 @@ dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
 const connectionString =
+  process.env.DATABASE_URL_TEST ||
   process.env.DATABASE_URL ||
   'postgresql://harukaizen:harukaizen_local_secret@localhost:5432/harukaizen_db?schema=public';
 
 const adapter = new PrismaPg({ connectionString });
 const prisma = new PrismaClient({ adapter });
 
-describe.skip('SetType Enum DB Read/Write Integration Spec', () => {
+describe('SetType Enum DB Read/Write Integration Spec', () => {
   let testUserId: string;
   let testWorkoutLogId: string;
   let testExerciseId: string;
@@ -58,22 +59,33 @@ describe.skip('SetType Enum DB Read/Write Integration Spec', () => {
   });
 
   afterAll(async () => {
-    await prisma.workoutLogSet.deleteMany({
-      where: { workoutLogExerciseId: testLogExerciseId },
-    });
-    await prisma.workoutLogExercise.deleteMany({
-      where: { id: testLogExerciseId },
-    });
-    await prisma.workoutLog.deleteMany({
-      where: { id: testWorkoutLogId },
-    });
-    await prisma.exercise.deleteMany({
-      where: { id: testExerciseId },
-    });
-    await prisma.user.deleteMany({
-      where: { id: testUserId },
-    });
-    await prisma.$disconnect();
+    try {
+      if (testLogExerciseId) {
+        await prisma.workoutLogSet.deleteMany({
+          where: { workoutLogExerciseId: testLogExerciseId },
+        });
+        await prisma.workoutLogExercise.deleteMany({
+          where: { id: testLogExerciseId },
+        });
+      }
+      if (testWorkoutLogId) {
+        await prisma.workoutLog.deleteMany({
+          where: { id: testWorkoutLogId },
+        });
+      }
+      if (testExerciseId) {
+        await prisma.exercise.deleteMany({
+          where: { id: testExerciseId },
+        });
+      }
+      if (testUserId) {
+        await prisma.user.deleteMany({
+          where: { id: testUserId },
+        });
+      }
+    } finally {
+      await prisma.$disconnect();
+    }
   });
 
   const canonicalValues: SetType[] = ['WARMUP', 'WORKING', 'DROPSET', 'FAILURE'];
