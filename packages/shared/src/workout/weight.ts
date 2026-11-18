@@ -15,7 +15,7 @@ export interface MeasurementRecord {
   recordedAt?: Date | string | null;
 }
 
-interface NormalizedMeasurement {
+interface NormalizedMeasurement extends MeasurementRecord {
   weightKg: number;
   recordedAt: Date | string;
 }
@@ -118,3 +118,4 @@ export function resolveUserWeightKg(
     selectedMeasurement: selected,
   };
 }
+

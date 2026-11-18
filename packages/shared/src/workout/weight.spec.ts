@@ -99,3 +99,4 @@ describe('resolveUserWeightKg (packages/shared)', () => {
     expect(measurements).toEqual(clone);
   });
 });
+
