@@ -301,6 +301,9 @@ npx eas-cli build -p android --profile preview --local
 Comandi di verifica del monorepo:
 
 ```bash
+# Esecuzione test unitari della libreria condivisa (@harukaizen/shared)
+npm run test --workspace=@harukaizen/shared
+
 # Esecuzione test unitari e di integrazione del Backend (Vitest)
 npm run test --workspace=api
 
@@ -310,9 +313,23 @@ npx vitest run apps/mobile/src/services/offlineSyncQueue.spec.ts
 # Verifica tipi TypeScript del client mobile
 npx tsc -p apps/mobile/tsconfig.json --noEmit
 
+# Esportazione bundle dell'app mobile Android (Metro)
+npm run build:bundle --workspace=mobile
+
 # Compilazione del frontend web Next.js
 npm run build --workspace=web
 ```
+
+### 🏋️‍♂️ Modello Fisiologico Gym / Live Workout & Calcolo Calorie
+- **Formula Fisiologica**: Stima deterministica biomeccanica basata su formula ACSM: `kcal/min = (MET * 3.5 * pesoKg) / 200` con valori MET derivati dal Compendium of Physical Activities (2024 Adult) modulati su RPE e intensità di carico.
+- **Calorie Nette vs Lorde**: L'interfaccia utente (web e mobile) mostra e memorizza in `caloriesBurned` il dispendio energetico **NETTO** (`MET - 1`), scorporando la componente del metabolismo basale già computata nel TDEE base a riposo (`1 MET = 1.05 kcal/kg/h`). Il valore mostrato a schermo risulta pertanto inferiore e fisiologicamente più accurato rispetto al dispendio lordo precedente. Il valore lordo della sessione è memorizzato nel campo `grossCaloriesBurned`.
+- **Calorie Attive Manuali (`manualCaloriesBurned`)**: Se inserite manualmente dall'utente al termine dell'allenamento, rappresentano le **calorie attive** della sessione e hanno precedenza assoluta, disattivando il calcolo automatico (`calorieModelVersion = 2`).
+- **Risoluzione a Cascata del Peso Corporeo**: Centralizzata nella funzione pura `resolveUserWeightKg` in `packages/shared`:
+  1. Ultima misurazione con `recordedAt <= data allenamento`.
+  2. In assenza, peso attuale a profilo (ultima misurazione in assoluto).
+  3. Altrimenti peso sconosciuto (`null`, nessun fallback fisso arbitrario né target weight).
+  - Se la misurazione ha più di 90 giorni rispetto alla sessione, viene segnalato l'avviso consultivo `peso non aggiornato`.
+- **Tutele Fisiologiche di Blocco**: La stima calorica automatica viene bloccata (`null`) se: data di nascita assente (`birthDate == null`), età minore di 18 anni, peso corporeo sconosciuto, data di nascita futura o età calcolata superiore a 120 anni.
 
 ---
 
