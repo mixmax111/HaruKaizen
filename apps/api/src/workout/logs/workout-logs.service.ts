@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { StartWorkoutLogDto, AddLogExerciseDto, AddLogSetDto, FinishWorkoutLogDto } from './dto/workout-log.dto.js';
-import { SetType, calculateAge, getCalorieEstimateEligibility, isEligibleForCalorieEstimate } from '@harukaizen/shared';
+import { SetType, calculateAge, getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
 import { calculateWorkoutExpenditure, BiomechanicalSetInput } from '../expenditure/biomechanical-expenditure.js';
 
 @Injectable()
@@ -160,7 +160,13 @@ export class WorkoutLogsService {
     const startedAt = log.startedAt ? new Date(log.startedAt) : finishedAt;
     const durationMinutes = Math.max(1, Math.round((finishedAt.getTime() - startedAt.getTime()) / 60000));
 
-    // Risoluzione a cascata del peso corporeo:
+    const workoutRefDate = log.date
+      ? new Date(log.date)
+      : log.startedAt
+      ? new Date(log.startedAt)
+      : new Date();
+
+    // Risoluzione a cascata pura del peso corporeo (packages/shared):
     // 1. Ultima misurazione storica con recordedAt <= log.date
     let measurement = await this.prisma.measurement.findFirst({
       where: {
@@ -182,8 +188,13 @@ export class WorkoutLogsService {
       });
     }
 
-    // 3. Altrimenti peso sconosciuto (null, MAI targetWeightKg né fallback fisso 75)
-    const weightKg = measurement?.weightKg ?? null;
+    // Risoluzione deterministica pura tramite motore condiviso packages/shared
+    const weightResolution = resolveUserWeightKg({
+      measurements: measurement ? [measurement] : [],
+      workoutDate: workoutRefDate,
+    });
+    const weightKg = weightResolution.weightKg;
+    const weightWarning = weightResolution.weightWarning;
 
     // Controllo età dell'utente per tutela fisiologica:
     // Età sconosciuta (birthDate == null) o minorenne (< 18) => blocco stima automatica
@@ -191,12 +202,6 @@ export class WorkoutLogsService {
       where: { id: userId },
       select: { birthDate: true },
     });
-
-    const workoutRefDate = log.date
-      ? new Date(log.date)
-      : log.startedAt
-      ? new Date(log.startedAt)
-      : new Date();
 
     const eligibility = getCalorieEstimateEligibility({
       birthDate: user?.birthDate,
@@ -245,17 +250,6 @@ export class WorkoutLogsService {
     } else {
       finalCaloriesBurned = null;
       finalGrossCaloriesBurned = null;
-    }
-
-    // Se la misurazione utilizzata ha recordedAt più vecchio di 90 giorni rispetto alla sessione:
-    // segnalare warning consultivo "peso non aggiornato" (senza bloccare la stima)
-    let weightWarning: string | null = null;
-    if (measurement && measurement.recordedAt) {
-      const diffMs = Math.abs(new Date(log.date).getTime() - new Date(measurement.recordedAt).getTime());
-      const diffDays = diffMs / (1000 * 60 * 60 * 24);
-      if (diffDays > 90) {
-        weightWarning = 'peso non aggiornato';
-      }
     }
 
     const updatedLog = await this.prisma.workoutLog.update({

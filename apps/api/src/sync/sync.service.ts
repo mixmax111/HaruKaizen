@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MutationType, OfflineMutationDto } from './dto/batch-sync.dto.js';
-import { DocumentCategory, calculateAge, getCalorieEstimateEligibility, isEligibleForCalorieEstimate } from '@harukaizen/shared';
+import { DocumentCategory, calculateAge, getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
 import {
   calculateWorkoutExpenditure,
   BiomechanicalSetInput,
@@ -434,16 +434,15 @@ export class SyncService {
           });
         }
 
-        // 3. Altrimenti peso sconosciuto (null, MAI fallback fisso 75)
-        const userWeightKg = measurement?.weightKg ?? null;
+        // Risoluzione deterministica pura tramite motore condiviso packages/shared
+        const weightResolution = resolveUserWeightKg({
+          measurements: measurement ? [measurement] : [],
+          workoutDate: startedAt,
+        });
+        const userWeightKg = weightResolution.weightKg;
 
-        // Warning consultivo se misurazione più vecchia di 90 giorni rispetto al workout
-        if (measurement && measurement.recordedAt) {
-          const diffMs = Math.abs(startedAt.getTime() - new Date(measurement.recordedAt).getTime());
-          const diffDays = diffMs / (1000 * 60 * 60 * 24);
-          if (diffDays > 90) {
-            this.logger.warn(`Offline sync: peso non aggiornato (>90 giorni) per utente ${userId}`);
-          }
+        if (weightResolution.weightWarning) {
+          this.logger.warn(`Offline sync: ${weightResolution.weightWarning} (>90 giorni) per utente ${userId}`);
         }
 
         const rawWallClock = p.durationMinutes

@@ -27,6 +27,7 @@ import {
   calculateWorkoutExpenditure,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
+  resolveUserWeightKg,
   BiomechanicalSetInput,
 } from '@harukaizen/shared';
 
@@ -83,7 +84,7 @@ export default function WorkoutScreen() {
 
   // Profilo utente per idoneità stima calorie
   const [userBirthDate, setUserBirthDate] = useState<string | null>(null);
-  const [userWeightKg, setUserWeightKg] = useState<number | null>(null);
+  const [userMeasurements, setUserMeasurements] = useState<any[]>([]);
 
   // Stato Sessione Attiva
   const [workoutTitle, setWorkoutTitle] = useState('Sessione Palestra - Spinta / Push');
@@ -115,13 +116,8 @@ export default function WorkoutScreen() {
         }
 
         const measurements = measRes.data?.data || measRes.data;
-        if (Array.isArray(measurements) && measurements.length > 0) {
-          const sorted = [...measurements].sort(
-            (a: any, b: any) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime(),
-          );
-          if (sorted[0]?.weightKg) {
-            setUserWeightKg(Number(sorted[0].weightKg));
-          }
+        if (Array.isArray(measurements)) {
+          setUserMeasurements(measurements);
         }
       } catch {
         // Fallback silenzioso su sessione libera
@@ -308,8 +304,17 @@ export default function WorkoutScreen() {
     }
   };
 
+  // Risoluzione pura fisiologica del peso utente (packages/shared)
+  const weightResolution = React.useMemo(() => {
+    return resolveUserWeightKg({
+      measurements: userMeasurements,
+      workoutDate: sessionStartTime ? new Date(sessionStartTime) : new Date(),
+    });
+  }, [userMeasurements, sessionStartTime]);
+  const userWeightKg = weightResolution.weightKg;
+
   // Calcolo volume e calorie stimate fisiologiche
-  const { totalVolumeKg, completedSetsCount, estimatedCalories, eligibilityMessage } = React.useMemo(() => {
+  const { totalVolumeKg, completedSetsCount, estimatedCalories, eligibilityMessage, weightWarning } = React.useMemo(() => {
     let setsCount = 0;
     const setsInput: BiomechanicalSetInput[] = [];
 
@@ -338,7 +343,7 @@ export default function WorkoutScreen() {
 
     const result = calculateWorkoutExpenditure({
       sets: setsInput,
-      userWeightKg: isEligible && userWeightKg ? userWeightKg : 75,
+      userWeightKg: userWeightKg ?? undefined,
     });
 
     return {
@@ -346,8 +351,9 @@ export default function WorkoutScreen() {
       completedSetsCount: setsCount,
       estimatedCalories: isEligible ? result.caloriesBurned : null,
       eligibilityMessage: getEligibilityMessage(eligibility),
+      weightWarning: weightResolution.weightWarning,
     };
-  }, [exercises, userBirthDate, userWeightKg, sessionStartTime]);
+  }, [exercises, userBirthDate, userWeightKg, sessionStartTime, weightResolution.weightWarning]);
 
   // Fine Allenamento: salvataggio offline idempotente
   const handleFinishWorkout = async () => {
@@ -444,13 +450,17 @@ export default function WorkoutScreen() {
                 <Text style={styles.statValue}>{completedSetsCount}</Text>
               </View>
               <View style={styles.statBox}>
-                <Text style={styles.statLabel}>CALORIE (ACSM)</Text>
+                <Text style={styles.statLabel}>CALORIE NETTE (ACSM)</Text>
                 <Text style={[styles.statValue, { color: COLORS.secondary }]}>
                   {estimatedCalories !== null ? `~${estimatedCalories} kcal` : '— kcal'}
                 </Text>
                 {estimatedCalories === null && eligibilityMessage ? (
                   <Text style={{ fontSize: 9, color: COLORS.tertiary, marginTop: 2, textAlign: 'center' }}>
                     {eligibilityMessage}
+                  </Text>
+                ) : weightWarning ? (
+                  <Text style={{ fontSize: 9, color: COLORS.tertiary, marginTop: 2, textAlign: 'center' }}>
+                    {weightWarning}
                   </Text>
                 ) : null}
               </View>

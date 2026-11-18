@@ -9,6 +9,7 @@ import {
   calculateWorkoutExpenditure,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
+  resolveUserWeightKg,
   BiomechanicalSetInput,
 } from '@harukaizen/shared';
 import {
@@ -99,7 +100,7 @@ export default function LiveGymLoggerPage() {
 
   // Auth & Profile state
   const { user } = useAuth();
-  const [userWeightKg, setUserWeightKg] = useState<number | null>(null);
+  const [measurements, setMeasurements] = useState<any[]>([]);
 
   // Session Finish Modal
   const [finishSummary, setFinishSummary] = useState<{
@@ -124,14 +125,9 @@ export default function LiveGymLoggerPage() {
 
         if (!mounted) return;
 
-        const measurements = measRes.data.data || measRes.data || [];
-        if (Array.isArray(measurements) && measurements.length > 0) {
-          const sorted = [...measurements].sort(
-            (a: any, b: any) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime(),
-          );
-          if (sorted[0]?.weightKg) {
-            setUserWeightKg(Number(sorted[0].weightKg));
-          }
+        const measData = measRes.data.data || measRes.data || [];
+        if (Array.isArray(measData)) {
+          setMeasurements(measData);
         }
 
         const availablePlans = plansRes.data.data || plansRes.data || [];
@@ -565,9 +561,18 @@ export default function LiveGymLoggerPage() {
     }
   };
 
+  // Risoluzione pura fisiologica del peso utente (packages/shared)
+  const weightResolution = useMemo(() => {
+    return resolveUserWeightKg({
+      measurements,
+      workoutDate: session?.startedAt ? new Date(session.startedAt) : new Date(),
+    });
+  }, [measurements, session?.startedAt]);
+  const userWeightKg = weightResolution.weightKg;
+
   // Stima fisiologica biomeccanica calorie bruciate in tempo reale
   const liveExpenditure = useMemo(() => {
-    if (!session) return { caloriesBurned: null, eligibility: 'AGE_UNKNOWN', eligibilityMessage: null, effectiveDurationMinutes: 0, totalVolumeKg: 0 };
+    if (!session) return { caloriesBurned: null, eligibility: 'AGE_UNKNOWN', eligibilityMessage: null, effectiveDurationMinutes: 0, totalVolumeKg: 0, weightWarning: null };
     const savedSets: BiomechanicalSetInput[] = [];
     session.exercises.forEach((ex) => {
       ex.sets.forEach((s) => {
@@ -594,17 +599,19 @@ export default function LiveGymLoggerPage() {
 
     const result = calculateWorkoutExpenditure({
       sets: savedSets,
-      userWeightKg: isEligible && userWeightKg ? userWeightKg : 75,
+      userWeightKg: userWeightKg || 75,
     });
 
     return {
       caloriesBurned: isEligible ? result.caloriesBurned : null,
+      grossCaloriesBurned: isEligible ? result.grossCaloriesBurned : null,
       eligibility,
       eligibilityMessage: getEligibilityMessage(eligibility),
+      weightWarning: weightResolution.weightWarning,
       effectiveDurationMinutes: result.effectiveDurationMinutes,
       totalVolumeKg: result.totalWorkingVolumeKg,
     };
-  }, [session, user, userWeightKg]);
+  }, [session, user, userWeightKg, weightResolution.weightWarning]);
 
   // Formatta Secondi in MM:SS o HH:MM:SS
   const formatTime = (totalSec: number) => {
@@ -786,12 +793,15 @@ export default function LiveGymLoggerPage() {
 
                 <div className="p-3 rounded-2xl bg-surface-container border border-surface-container-high/60">
                   <span className="text-[10px] uppercase font-semibold text-outline block">
-                    Calorie Stimate
+                    Calorie Nette (ACSM)
                   </span>
                   <span className="text-lg font-bold text-secondary font-label-data-sm">
                     {finishSummary.caloriesBurned !== null
                       ? `~${finishSummary.caloriesBurned} kcal`
                       : '— kcal'}
+                  </span>
+                  <span className="text-[9px] text-outline/80 block mt-0.5">
+                    Al netto del metabolismo basale
                   </span>
                   {finishSummary.caloriesBurned === null && liveExpenditure.eligibilityMessage && (
                     <span className="text-[10px] text-amber-400 block mt-0.5">
@@ -847,7 +857,7 @@ export default function LiveGymLoggerPage() {
                   <span>•</span>
                   <span>Volume: <strong className="text-primary">{calculateCurrentVolume().toLocaleString()} kg</strong></span>
                   <span>•</span>
-                  <span>Calorie Stimate: <strong className="text-secondary font-bold">
+                  <span>Calorie Nette: <strong className="text-secondary font-bold" title="Stima al netto del metabolismo basale (formula ACSM)">
                     {liveExpenditure.caloriesBurned !== null
                       ? `~${liveExpenditure.caloriesBurned} kcal`
                       : '— kcal'}
@@ -855,6 +865,11 @@ export default function LiveGymLoggerPage() {
                   {liveExpenditure.caloriesBurned === null && liveExpenditure.eligibilityMessage && (
                     <span className="text-[10px] text-amber-400 ml-1">
                       ({liveExpenditure.eligibilityMessage})
+                    </span>
+                  )}
+                  {liveExpenditure.weightWarning && (
+                    <span className="text-[10px] text-amber-400 ml-1">
+                      ({liveExpenditure.weightWarning})
                     </span>
                   )}</span>
                 </div>

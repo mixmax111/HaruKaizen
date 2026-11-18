@@ -29,6 +29,7 @@ config.resolver.nodeModulesPaths = [
 
 // 4. Blocca la risoluzione di react-native e react fuori dalla versione certificata in apps/mobile
 config.resolver.extraNodeModules = {
+  '@harukaizen/shared': sharedPkg,
   'react-native': path.resolve(projectRoot, 'node_modules/react-native'),
   'react': path.resolve(projectRoot, 'node_modules/react'),
   'react/jsx-runtime': path.resolve(projectRoot, 'node_modules/react/jsx-runtime'),
