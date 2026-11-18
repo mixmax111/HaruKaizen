@@ -49,6 +49,33 @@ describe('Unified Biomechanical Expenditure Engine (packages/shared)', () => {
       // Tolleranza +/- 1 kcal dovuta all'arrotondamento
       expect(Math.abs(delta - expectedBasalKcal)).toBeLessThanOrEqual(1.5);
     });
+
+    it('verifies formula coherence: grossKcal = averageMet * 1.05 * kg * hours and netKcal = (averageMet - 1) * 1.05 * kg * hours', () => {
+      const weight = 75;
+      const res = calculateWorkoutExpenditure({
+        userWeightKg: weight,
+        exercises: [
+          {
+            name: 'Squat e Stacco',
+            executionType: 'REPETITIONS',
+            metBase: 5.0,
+            sets: [
+              { repsCompleted: 10, weightKg: 75, rpe: 8, actualRestSeconds: 90 },
+              { repsCompleted: 8, weightKg: 85, rpe: 8.5, actualRestSeconds: 90 },
+              { repsCompleted: 8, weightKg: 85, rpe: 9, actualRestSeconds: 120 },
+            ],
+          },
+        ],
+      });
+
+      const hours = res.finalDurationMinutes / 60;
+      const expectedGross = res.averageMet * 1.05 * weight * hours;
+      const expectedNet = Math.max(0, (res.averageMet - 1) * 1.05 * weight * hours);
+
+      // Tolleranza 1% (o +/- 2 kcal per discretizzazione)
+      expect(Math.abs(res.grossKcal - expectedGross) / expectedGross).toBeLessThan(0.02);
+      expect(Math.abs(res.netKcal - expectedNet) / expectedNet).toBeLessThan(0.02);
+    });
   });
 
   describe('Analytical Plausibility Benchmarks (Rev. 4/5 Table)', () => {
@@ -172,6 +199,27 @@ describe('Unified Biomechanical Expenditure Engine (packages/shared)', () => {
 
       // TUT clamped a 3600 s (60 min) + 60s rest = 61 min
       expect(res.effectiveDurationMinutes).toBe(61);
+    });
+
+    it('caps defaultMetValue at 8.5 MET max for time-based exercises', () => {
+      const res = calculateWorkoutExpenditure({
+        userWeightKg: 70,
+        exercises: [
+          {
+            name: 'Extreme High Intensity Sprint',
+            executionType: 'TIME',
+            defaultMetValue: 14.0, // Requested 14 METs
+            sets: [
+              { durationSeconds: 60, repsCompleted: 1, actualRestSeconds: 30 },
+            ],
+          },
+        ],
+      });
+
+      // Active MET must be capped at 8.5
+      // With 60s active at 8.5 and 30s rest at 1.8:
+      // averageMet = ((8.5 * 60) + (1.8 * 30)) / 90 = 6.27 MET
+      expect(res.averageMet).toBeLessThanOrEqual(6.3);
     });
   });
 

@@ -85,6 +85,30 @@ describe('Calorie Estimate Eligibility Engine (packages/shared)', () => {
       ).toBe('AGE_UNKNOWN');
     });
 
+    it('returns AGE_UNKNOWN if birthDate is in the future relative to referenceDate', () => {
+      const futureDate = new Date(refDate.getTime() + 10 * 24 * 60 * 60 * 1000);
+      expect(
+        getCalorieEstimateEligibility({
+          birthDate: futureDate,
+          weightKg: 75,
+          referenceDate: refDate,
+        }),
+      ).toBe('AGE_UNKNOWN');
+    });
+
+    it('returns AGE_UNKNOWN if age is greater than 120 years', () => {
+      // 130 years old
+      const superOldDate = new Date(refDate);
+      superOldDate.setFullYear(superOldDate.getFullYear() - 130);
+      expect(
+        getCalorieEstimateEligibility({
+          birthDate: superOldDate,
+          weightKg: 75,
+          referenceDate: refDate,
+        }),
+      ).toBe('AGE_UNKNOWN');
+    });
+
     it('returns WEIGHT_UNKNOWN if weightKg is null or undefined for adult', () => {
       expect(
         getCalorieEstimateEligibility({

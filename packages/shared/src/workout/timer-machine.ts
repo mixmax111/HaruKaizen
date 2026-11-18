@@ -109,7 +109,7 @@ export function timerMachineReducer(
         secondsRemaining: dur,
         targetEndTime: nowMs + dur * 1000,
         pausedAtMs: null,
-        pausedAccumulatedMs: 0,
+        pausedAccumulatedMs: state.pausedAccumulatedMs,
         canStartNextSet: false,
         currentExerciseIndex: event.exerciseIndex ?? state.currentExerciseIndex,
         currentSetIndex: event.setIndex ?? state.currentSetIndex,
@@ -245,6 +245,7 @@ export function timerMachineReducer(
     case 'SUBTRACT_SECONDS': {
       if (!state.targetEndTime) return state;
       const deltaMs = event.seconds * 1000;
+      const newTotal = Math.max(0, state.totalDurationSeconds - event.seconds);
       // Non scendere sotto nowMs
       const newTarget = Math.max(nowMs, state.targetEndTime - deltaMs);
       const newRemaining = Math.max(0, Math.ceil((newTarget - nowMs) / 1000));
@@ -252,6 +253,7 @@ export function timerMachineReducer(
       return {
         ...state,
         targetEndTime: newTarget,
+        totalDurationSeconds: newTotal,
         secondsRemaining: newRemaining,
       };
     }
@@ -328,6 +330,8 @@ export function timerMachineReducer(
         status: 'DONE',
         targetEndTime: null,
         secondsRemaining: 0,
+        restStartedAtMs: null,
+        actualRestSeconds: null,
         canStartNextSet: false,
       };
     }

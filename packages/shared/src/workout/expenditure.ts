@@ -49,6 +49,7 @@ export interface WorkoutExpenditureResult {
   grossKcal: number;
   netKcal: number;
   caloriesBurned: number;
+  grossCaloriesBurned: number;
   effectiveDurationMinutes: number;
   finalDurationMinutes: number;
   averageMet: number;
@@ -107,7 +108,7 @@ export function calculateWorkoutExpenditure(
               ? 60
               : 90;
 
-          const clampedRest = rawRest === 0 ? 0 : Math.min(180, Math.max(30, rawRest));
+          const clampedRest = Math.min(180, Math.max(30, rawRest));
           normalizedSets.push({
             setType: s.setType || 'WORKING',
             reps: typeof s.repsCompleted === 'number' && s.repsCompleted > 0 ? s.repsCompleted : 10,
@@ -139,7 +140,7 @@ export function calculateWorkoutExpenditure(
           ? 60
           : 90;
 
-      const clampedRest = rawRest === 0 ? 0 : Math.min(180, Math.max(30, rawRest));
+      const clampedRest = Math.min(180, Math.max(30, rawRest));
       normalizedSets.push({
         setType: s.setType || 'WORKING',
         reps: typeof s.repsCompleted === 'number' && s.repsCompleted > 0 ? s.repsCompleted : 10,
@@ -163,6 +164,7 @@ export function calculateWorkoutExpenditure(
       grossKcal: 0,
       netKcal: 0,
       caloriesBurned: 0,
+      grossCaloriesBurned: 0,
       effectiveDurationMinutes: 0,
       finalDurationMinutes: rawWallClock,
       averageMet: 0,
@@ -249,6 +251,7 @@ export function calculateWorkoutExpenditure(
     grossKcal,
     netKcal,
     caloriesBurned: netKcal,
+    grossCaloriesBurned: grossKcal,
     effectiveDurationMinutes,
     finalDurationMinutes,
     averageMet,

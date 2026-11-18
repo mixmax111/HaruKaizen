@@ -34,10 +34,19 @@ export function getCalorieEstimateEligibility(
       ? new Date(referenceDate)
       : new Date();
 
+  const birth = new Date(birthDate);
+  if (isNaN(birth.getTime()) || birth.getTime() > safeRefDate.getTime()) {
+    return 'AGE_UNKNOWN';
+  }
+
   let age: number;
   try {
     age = calculateAge(birthDate, safeRefDate);
   } catch {
+    return 'AGE_UNKNOWN';
+  }
+
+  if (age > 120) {
     return 'AGE_UNKNOWN';
   }
 

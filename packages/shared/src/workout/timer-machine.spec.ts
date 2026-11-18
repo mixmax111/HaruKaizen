@@ -149,6 +149,7 @@ describe('Live Workout Timer State Machine (packages/shared)', () => {
       state = timerMachineReducer(state, { type: 'ADD_SECONDS', seconds: 15 }, baseTime);
       expect(state.secondsRemaining).toBe(75);
       expect(state.targetEndTime).toBe(baseTime + 75000);
+      expect(state.totalDurationSeconds).toBe(75);
     });
 
     it('SUBTRACT_SECONDS decreases remaining time clamped to current time', () => {
@@ -162,6 +163,7 @@ describe('Live Workout Timer State Machine (packages/shared)', () => {
       state = timerMachineReducer(state, { type: 'SUBTRACT_SECONDS', seconds: 15 }, baseTime);
       expect(state.secondsRemaining).toBe(5);
       expect(state.targetEndTime).toBe(baseTime + 5000);
+      expect(state.totalDurationSeconds).toBe(5);
     });
   });
 
@@ -206,7 +208,7 @@ describe('Live Workout Timer State Machine (packages/shared)', () => {
     });
   });
 
-  describe('Last Set Without Rest (restSeconds = 0)', () => {
+  describe('Last Set Without Rest & FINISH_SESSION Behavior', () => {
     it('transitions immediately to NEXT_SET if restSeconds is 0', () => {
       const state = createInitialTimerState({ mode: 'FORCED' });
       const nextState = timerMachineReducer(
@@ -219,6 +221,62 @@ describe('Live Workout Timer State Machine (packages/shared)', () => {
       expect(nextState.canStartNextSet).toBe(true);
       expect(nextState.targetEndTime).toBeNull();
       expect(nextState.secondsRemaining).toBe(0);
+    });
+
+    it('FINISH_SESSION without START_WORK has null actualRestSeconds', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      state = timerMachineReducer(state, { type: 'FINISH_SET', clientSideId: 'final-set', restSeconds: 60 }, baseTime);
+
+      // User finishes session directly without starting another work set
+      state = timerMachineReducer(state, { type: 'FINISH_SESSION' }, baseTime + 15000);
+      expect(state.status).toBe('DONE');
+      expect(state.actualRestSeconds).toBeNull();
+      expect(state.canStartNextSet).toBe(false);
+    });
+  });
+
+  describe('PREPARATION and Recovery Measurement Continuity', () => {
+    it('PREPARATION between REST and WORK does not reset restStartedAtMs', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      // Finish set 1 at t0, rest 60s
+      state = timerMachineReducer(state, { type: 'FINISH_SET', clientSideId: 'set-1', restSeconds: 60 }, baseTime);
+
+      // Advance by 30s
+      state = timerMachineReducer(state, { type: 'TICK', nowMs: baseTime + 30000 }, baseTime + 30000);
+
+      // Start preparation for next set (10s)
+      state = timerMachineReducer(state, { type: 'START_PREPARATION', durationSeconds: 10 }, baseTime + 30000);
+      expect(state.status).toBe('PREPARATION');
+      expect(state.restStartedAtMs).toBe(baseTime); // Non azzerato!
+
+      // Preparation finishes at t0 + 40s -> START_WORK
+      state = timerMachineReducer(state, { type: 'START_WORK', clientSideId: 'set-2' }, baseTime + 40000);
+      expect(state.status).toBe('WORK');
+      expect(state.actualRestSeconds).toBe(40); // 30s rest + 10s prep
+      expect(state.lastCompletedSetClientId).toBe('set-1');
+    });
+  });
+
+  describe('TICK Idempotence and Invalid Event Rejection', () => {
+    it('repeated TICK at same nowMs is idempotent', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      state = timerMachineReducer(state, { type: 'FINISH_SET', clientSideId: 'set-1', restSeconds: 60 }, baseTime);
+
+      const tick1 = timerMachineReducer(state, { type: 'TICK', nowMs: baseTime + 10000 }, baseTime + 10000);
+      const tick2 = timerMachineReducer(tick1, { type: 'TICK', nowMs: baseTime + 10000 }, baseTime + 10000);
+      expect(tick1).toEqual(tick2);
+    });
+
+    it('ignores invalid events for the current state without side effects', () => {
+      const state = createInitialTimerState(); // IDLE
+      const afterResume = timerMachineReducer(state, { type: 'RESUME' });
+      expect(afterResume).toBe(state);
+
+      const afterPause = timerMachineReducer(state, { type: 'PAUSE' });
+      expect(afterPause).toBe(state);
+
+      const afterSkip = timerMachineReducer(state, { type: 'SKIP_REST' });
+      expect(afterSkip).toBe(state);
     });
   });
 });
