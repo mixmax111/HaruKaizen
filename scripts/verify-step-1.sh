@@ -11,15 +11,15 @@
 
 set -e
 
-# Porta reale predefinita dell'API: 3000 (prefisso: /api/v1)
-# Sovrascrivibile via variabile d'ambiente: API_URL="http://127.0.0.1:3000/api/v1" bash scripts/verify-step-1.sh
-API_URL="${API_URL:-http://localhost:3000/api/v1}"
+# Porta reale predefinita dell'API in sviluppo: 8002 (prefisso: /api/v1)
+# Sovrascrivibile via variabile d'ambiente: API_URL="http://127.0.0.1:8002/api/v1" bash scripts/verify-step-1.sh
+API_URL="${API_URL:-http://localhost:8002/api/v1}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 echo "================================================================="
 echo " HaruKaizen - Step 1 Verification Script"
-echo " Target API: $API_URL (Porta default: 3000)"
+echo " Target API: $API_URL (Porta default: 8002)"
 echo "================================================================="
 
 FAILURES=0

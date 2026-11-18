@@ -151,14 +151,18 @@ pg_dump -U harukaizen -h localhost -d harukaizen_db -Fc -f backup_pre_baseline.d
 # 2. Se l'istanza include l'enum SetType non canonico ('DROP'), applicare lo script SQL dedicato:
 psql -U harukaizen -h localhost -d harukaizen_db -f scripts/migrate-settype.sql
 
-# 3. Pulizia di eventuali vecchie registrazioni non canoniche in _prisma_migrations:
-#    (Necessario solo se la tabella _prisma_migrations contiene record storici disallineati)
-psql -U harukaizen -h localhost -d harukaizen_db -c "DELETE FROM \"_prisma_migrations\" WHERE \"migration_name\" <> '0_init';"
+# 3. Rimozione MIRATA delle sole migrazioni obsolete di ottobre da _prisma_migrations:
+#    (Necessario SOLO prima della baseline se la tabella contiene i vecchi riferimenti 'add_ai_rag_sandbox' o 'add_offline_sync_idempotency')
+#    ⚠️ ATTENZIONE: Questo comando NON va MAI eseguito su un database già migrato (ad es. dopo aver applicato 0_init o calorie_model_v2)!
+psql -U harukaizen -h localhost -d harukaizen_db -c "DELETE FROM \"_prisma_migrations\" WHERE \"migration_name\" IN ('20261020225712_add_ai_rag_sandbox', '20261021001500_add_offline_sync_idempotency');"
 
 # 4. Registra la baseline 0_init come già applicata (operazione da eseguire una sola volta):
 npx prisma migrate resolve --applied 0_init
 
-# 5. Verifica lo stato di perfetto allineamento:
+# 5. Applica le migrazioni incrementali successive (es. calorie_model_v2):
+npx prisma migrate deploy
+
+# 6. Verifica lo stato di perfetto allineamento:
 npm run db:migrate:status
 # Risultato atteso: "Database schema is up to date!"
 ```
