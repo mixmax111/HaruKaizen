@@ -71,11 +71,22 @@ jobs:
           DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
         run: npx prisma migrate deploy
 
+      - name: 🔍 Verify Migration Schema Drift (Prisma Diff)
+        env:
+          DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+        run: npx prisma migrate diff --from-config-datasource --to-migrations ./prisma/migrations --exit-code
+
       - name: 📦 Build Shared Packages (@harukaizen/shared)
         run: npm run build --workspace=@harukaizen/shared
 
+      - name: 🧪 Run Shared Unit Tests (@harukaizen/shared)
+        run: npm test --workspace=@harukaizen/shared
+
       - name: 🛡️ Typecheck Mobile App (TypeScript)
         run: npx tsc --noEmit -p apps/mobile/tsconfig.json
+
+      - name: 📱 Mobile Bundle Export Check (Metro Bundler)
+        run: npm run build:bundle --workspace=mobile
 
       - name: 🧪 Run Vitest Test Suite (Apps API)
         env:
