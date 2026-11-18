@@ -40,12 +40,15 @@ export interface TimerMachineState {
 export type TimerEvent =
   | { type: 'START_PREPARATION'; durationSeconds: number; exerciseIndex?: number; setIndex?: number }
   | { type: 'START_WORK'; clientSideId?: string; isTimeBased?: boolean; durationSeconds?: number }
+  | { type: 'FINISH_WORK'; clientSideId?: string }
+  | { type: 'START_REST'; clientSideId?: string; restSeconds: number; mode?: RestTimerMode }
   | { type: 'FINISH_SET'; clientSideId: string; restSeconds: number; mode?: RestTimerMode }
   | { type: 'SKIP_REST' }
   | { type: 'PAUSE' }
   | { type: 'RESUME' }
   | { type: 'ADD_SECONDS'; seconds: number }
   | { type: 'SUBTRACT_SECONDS'; seconds: number }
+  | { type: 'EXTEND_REST'; targetRestSeconds?: number; additionalSeconds?: number }
   | { type: 'TICK'; nowMs: number }
   | { type: 'FINISH_EXERCISE' }
   | { type: 'FINISH_SESSION' };
@@ -79,12 +82,12 @@ export function createInitialTimerState(
  * Reducer puro deterministico per la macchina a stati del timer di workout.
  * @param state Stato attuale
  * @param event Evento scatenante
- * @param nowMs Timestamp corrente in ms (se omesso o non fornito dall'evento, usa Date.now())
+ * @param nowMs Timestamp corrente in ms (obbligatorio, deterministico)
  */
 export function timerMachineReducer(
   state: TimerMachineState,
   event: TimerEvent,
-  nowMs: number = Date.now(),
+  nowMs: number,
 ): TimerMachineState {
   switch (event.type) {
     case 'START_PREPARATION': {
@@ -141,9 +144,27 @@ export function timerMachineReducer(
       };
     }
 
+    case 'FINISH_WORK': {
+      if (state.status !== 'WORK') {
+        return state;
+      }
+
+      return {
+        ...state,
+        status: 'NEXT_SET',
+        lastCompletedSetClientId: event.clientSideId ?? state.lastCompletedSetClientId,
+        targetEndTime: null,
+        secondsRemaining: 0,
+        totalDurationSeconds: 0,
+        canStartNextSet: true,
+      };
+    }
+
+    case 'START_REST':
     case 'FINISH_SET': {
       const activeMode = event.mode ?? state.mode;
       const restDur = Math.max(0, event.restSeconds);
+      const clientId = event.clientSideId ?? state.lastCompletedSetClientId;
 
       if (restDur === 0) {
         // Ultima serie o nessun recupero configurato
@@ -151,7 +172,7 @@ export function timerMachineReducer(
           ...state,
           status: 'NEXT_SET',
           mode: activeMode,
-          lastCompletedSetClientId: event.clientSideId,
+          lastCompletedSetClientId: clientId,
           restStartedAtMs: null,
           targetEndTime: null,
           secondsRemaining: 0,
@@ -166,7 +187,7 @@ export function timerMachineReducer(
         ...state,
         status: 'REST',
         mode: activeMode,
-        lastCompletedSetClientId: event.clientSideId,
+        lastCompletedSetClientId: clientId,
         restStartedAtMs: nowMs,
         pausedAtMs: null,
         pausedAccumulatedMs: 0,
@@ -175,6 +196,31 @@ export function timerMachineReducer(
         targetEndTime: nowMs + restDur * 1000,
         // In FORCED, bloccato finché il timer non scade o non si preme SKIP_REST. In ADVISORY, sempre libero.
         canStartNextSet: activeMode === 'ADVISORY',
+      };
+    }
+
+    case 'EXTEND_REST': {
+      if ((state.status !== 'REST' && state.status !== 'PAUSED') || !state.targetEndTime) {
+        return state;
+      }
+      let addedSeconds = 0;
+      if (event.additionalSeconds !== undefined) {
+        addedSeconds = Math.max(0, event.additionalSeconds);
+      } else if (event.targetRestSeconds !== undefined) {
+        addedSeconds = Math.max(0, event.targetRestSeconds - state.totalDurationSeconds);
+      }
+      if (addedSeconds <= 0) return state;
+
+      const deltaMs = addedSeconds * 1000;
+      const newTarget = state.targetEndTime + deltaMs;
+      const newTotal = state.totalDurationSeconds + addedSeconds;
+      const newRemaining = Math.max(0, Math.ceil((newTarget - nowMs) / 1000));
+
+      return {
+        ...state,
+        targetEndTime: newTarget,
+        totalDurationSeconds: newTotal,
+        secondsRemaining: newRemaining,
       };
     }
 

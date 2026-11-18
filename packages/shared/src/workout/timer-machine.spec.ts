@@ -269,14 +269,160 @@ describe('Live Workout Timer State Machine (packages/shared)', () => {
 
     it('ignores invalid events for the current state without side effects', () => {
       const state = createInitialTimerState(); // IDLE
-      const afterResume = timerMachineReducer(state, { type: 'RESUME' });
+      const afterResume = timerMachineReducer(state, { type: 'RESUME' }, baseTime);
       expect(afterResume).toBe(state);
 
-      const afterPause = timerMachineReducer(state, { type: 'PAUSE' });
+      const afterPause = timerMachineReducer(state, { type: 'PAUSE' }, baseTime);
       expect(afterPause).toBe(state);
 
-      const afterSkip = timerMachineReducer(state, { type: 'SKIP_REST' });
+      const afterSkip = timerMachineReducer(state, { type: 'SKIP_REST' }, baseTime);
       expect(afterSkip).toBe(state);
+    });
+
+    it('natural rest expiry transitions to NEXT_SET with canStart true and keeps rest measurement open until START_WORK', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      // Inizia recupero di 60s
+      state = timerMachineReducer(
+        state,
+        { type: 'START_REST', clientSideId: 'set-alpha', restSeconds: 60 },
+        baseTime,
+      );
+      expect(state.status).toBe('REST');
+      expect(state.canStartNextSet).toBe(false);
+      expect(state.restStartedAtMs).toBe(baseTime);
+
+      // TICK dopo 65s (scadenza naturale del recupero)
+      const afterExpiry = timerMachineReducer(
+        state,
+        { type: 'TICK', nowMs: baseTime + 65000 },
+        baseTime + 65000,
+      );
+      expect(afterExpiry.status).toBe('NEXT_SET');
+      expect(afterExpiry.canStartNextSet).toBe(true);
+      expect(afterExpiry.secondsRemaining).toBe(0);
+      expect(afterExpiry.targetEndTime).toBeNull();
+      // Misurazione NON chiusa: restStartedAtMs è preservato e actualRestSeconds non è ancora calcolato
+      expect(afterExpiry.restStartedAtMs).toBe(baseTime);
+      expect(afterExpiry.actualRestSeconds).toBeNull();
+
+      // Quando l'utente avvia la serie successiva a t0 + 75s (ha atteso 15s in più dopo la fine del timer)
+      const nextWork = timerMachineReducer(
+        afterExpiry,
+        { type: 'START_WORK', clientSideId: 'set-beta' },
+        baseTime + 75000,
+      );
+      expect(nextWork.status).toBe('WORK');
+      expect(nextWork.actualRestSeconds).toBe(75); // Misurazione chiusa correttamente a 75s
+      expect(nextWork.lastCompletedSetClientId).toBe('set-alpha');
+    });
+
+    it('FINISH_WORK without START_REST transitions to NEXT_SET without starting rest timer and ignores invalid sequences safely', () => {
+      let state = createInitialTimerState();
+      state = timerMachineReducer(state, { type: 'START_WORK', clientSideId: 'set-1' }, baseTime);
+      expect(state.status).toBe('WORK');
+
+      // FINISH_WORK senza START_REST (es. utente salta o non pianifica recupero)
+      state = timerMachineReducer(state, { type: 'FINISH_WORK', clientSideId: 'set-1' }, baseTime + 45000);
+      expect(state.status).toBe('NEXT_SET');
+      expect(state.lastCompletedSetClientId).toBe('set-1');
+      expect(state.canStartNextSet).toBe(true);
+      expect(state.restStartedAtMs).toBeNull();
+      expect(state.targetEndTime).toBeNull();
+
+      // Sequenze non valide ignorate senza eccezioni:
+      // 1. FINISH_WORK chiamato quando non in WORK
+      const finishWorkAgain = timerMachineReducer(state, { type: 'FINISH_WORK', clientSideId: 'set-1' }, baseTime + 46000);
+      expect(finishWorkAgain).toBe(state);
+
+      // 2. SKIP_REST quando non in REST o PAUSED
+      const skipWhenNotRest = timerMachineReducer(state, { type: 'SKIP_REST' }, baseTime + 47000);
+      expect(skipWhenNotRest).toBe(state);
+
+      // 3. RESUME quando non in PAUSED
+      const resumeWhenNotPaused = timerMachineReducer(state, { type: 'RESUME' }, baseTime + 48000);
+      expect(resumeWhenNotPaused).toBe(state);
+
+      // 4. ADD_SECONDS / SUBTRACT_SECONDS senza targetEndTime
+      const addWithoutTarget = timerMachineReducer(state, { type: 'ADD_SECONDS', seconds: 15 }, baseTime + 49000);
+      expect(addWithoutTarget).toBe(state);
+
+      // 5. EXTEND_REST quando non in REST
+      const extendWhenNotRest = timerMachineReducer(state, { type: 'EXTEND_REST', additionalSeconds: 30 }, baseTime + 50000);
+      expect(extendWhenNotRest).toBe(state);
+    });
+
+    it('START_WORK after PREPARATION with pause resets pause accumulator and sets work state correctly', () => {
+      let state = createInitialTimerState();
+      // Avvia preparazione di 30s
+      state = timerMachineReducer(
+        state,
+        { type: 'START_PREPARATION', durationSeconds: 30 },
+        baseTime,
+      );
+      expect(state.status).toBe('PREPARATION');
+      expect(state.secondsRemaining).toBe(30);
+      expect(state.targetEndTime).toBe(baseTime + 30000);
+
+      // Pausa a 10s dall'inizio
+      state = timerMachineReducer(state, { type: 'PAUSE' }, baseTime + 10000);
+      expect(state.status).toBe('PAUSED');
+      expect(state.previousStatus).toBe('PREPARATION');
+      expect(state.pausedAtMs).toBe(baseTime + 10000);
+
+      // Ripresa dopo 15s di pausa (a baseTime + 25000)
+      state = timerMachineReducer(state, { type: 'RESUME' }, baseTime + 25000);
+      expect(state.status).toBe('PREPARATION');
+      expect(state.pausedAccumulatedMs).toBe(15000);
+      expect(state.targetEndTime).toBe(baseTime + 45000); // 30s durata + 15s pausa
+
+      // TICK a baseTime + 45000 (completamento naturale preparazione)
+      state = timerMachineReducer(state, { type: 'TICK', nowMs: baseTime + 45000 }, baseTime + 45000);
+      expect(state.status).toBe('WORK');
+      expect(state.canStartNextSet).toBe(true);
+
+      // Avvio esplicito di START_WORK a tempo (es. isometrico 45s)
+      state = timerMachineReducer(
+        state,
+        { type: 'START_WORK', clientSideId: 'time-set-1', isTimeBased: true, durationSeconds: 45 },
+        baseTime + 45000,
+      );
+      expect(state.status).toBe('WORK');
+      expect(state.targetEndTime).toBe(baseTime + 45000 + 45000);
+      expect(state.secondsRemaining).toBe(45);
+      // pausedAccumulatedMs azzerato per la nuova serie di lavoro
+      expect(state.pausedAccumulatedMs).toBe(0);
+    });
+
+    it('distinguishes EXTEND_REST (modifying planned rest target) from ADD_SECONDS (delta offset)', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      // Inizia recupero di 60s
+      state = timerMachineReducer(
+        state,
+        { type: 'START_REST', clientSideId: 'set-1', restSeconds: 60 },
+        baseTime,
+      );
+      expect(state.totalDurationSeconds).toBe(60);
+      expect(state.targetEndTime).toBe(baseTime + 60000);
+
+      // A 20s, l'utente estende il recupero portandolo a 90s totali (EXTEND_REST)
+      state = timerMachineReducer(
+        state,
+        { type: 'EXTEND_REST', targetRestSeconds: 90 },
+        baseTime + 20000,
+      );
+      expect(state.totalDurationSeconds).toBe(90);
+      expect(state.targetEndTime).toBe(baseTime + 90000);
+      expect(state.secondsRemaining).toBe(70);
+
+      // ADD_SECONDS aggiunge un incremento secco di +15s (portando il target a 105s totali)
+      state = timerMachineReducer(
+        state,
+        { type: 'ADD_SECONDS', seconds: 15 },
+        baseTime + 20000,
+      );
+      expect(state.totalDurationSeconds).toBe(105);
+      expect(state.targetEndTime).toBe(baseTime + 105000);
+      expect(state.secondsRemaining).toBe(85);
     });
   });
 });
