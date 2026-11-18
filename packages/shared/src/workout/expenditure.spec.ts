@@ -16,6 +16,7 @@ describe('Unified Biomechanical Expenditure Engine (packages/shared)', () => {
       grossKcal: 0,
       netKcal: 0,
       caloriesBurned: 0,
+      grossCaloriesBurned: 0,
       effectiveDurationMinutes: 0,
       finalDurationMinutes: 0,
       averageMet: 0,
