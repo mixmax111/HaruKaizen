@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Image } from 'expo-image';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { COLORS, API_BASE_URL } from '../../config';
@@ -173,14 +173,14 @@ export function GhostingCameraModal({
   return (
     <View style={styles.container}>
       {/* 1. Live Camera Feed */}
-      <CameraView ref={cameraRef} style={StyleSheet.absoluteFillObject} facing={facing} />
+      <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} />
 
       {/* 2. Previous Photo Overlay (Ghost Layer) with pointerEvents="none" */}
       {previousPhotoUrl && currentOpacity > 0 ? (
-        <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Image
             source={{ uri: previousPhotoUrl }}
-            style={[StyleSheet.absoluteFillObject, { opacity: currentOpacity }]}
+            style={[StyleSheet.absoluteFill, { opacity: currentOpacity }]}
             contentFit="cover"
           />
         </View>
@@ -240,19 +240,19 @@ export function GhostingCameraModal({
 
 const styles = StyleSheet.create({
   container: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: '#000000',
     zIndex: 9999,
   },
   fullscreenCenter: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: '#000000',
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 9999,
   },
   permissionBox: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: COLORS.background,
     justifyContent: 'center',
     alignItems: 'center',

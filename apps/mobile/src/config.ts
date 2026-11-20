@@ -132,4 +132,5 @@ export const COLORS = {
   textDim: '#86948a',          // Outline Dim
   outline: '#86948a',
   outlineVariant: '#3c4a42',
+  onSurfaceVariant: '#86948a',
 };

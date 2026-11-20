@@ -1,5 +1,6 @@
 const { getDefaultConfig } = require('expo/metro-config');
 const path = require('path');
+const fs = require('fs');
 
 // Trova la root del progetto mobile e la root del monorepo
 const projectRoot = __dirname;
@@ -27,13 +28,19 @@ config.resolver.nodeModulesPaths = [
   path.resolve(monorepoRoot, 'node_modules'),
 ];
 
-// 4. Blocca la risoluzione di react-native e react fuori dalla versione certificata in apps/mobile
+const resolvePackage = (pkg) => {
+  const local = path.resolve(projectRoot, 'node_modules', pkg);
+  if (fs.existsSync(local)) return local;
+  return path.resolve(monorepoRoot, 'node_modules', pkg);
+};
+
+// 4. Blocca la risoluzione di react-native e react alla versione monorepo coerente
 config.resolver.extraNodeModules = {
   '@harukaizen/shared': sharedPkg,
-  'react-native': path.resolve(projectRoot, 'node_modules/react-native'),
-  'react': path.resolve(projectRoot, 'node_modules/react'),
-  'react/jsx-runtime': path.resolve(projectRoot, 'node_modules/react/jsx-runtime'),
-  'react/jsx-dev-runtime': path.resolve(projectRoot, 'node_modules/react/jsx-dev-runtime'),
+  'react-native': resolvePackage('react-native'),
+  'react': resolvePackage('react'),
+  'react/jsx-runtime': resolvePackage('react/jsx-runtime'),
+  'react/jsx-dev-runtime': resolvePackage('react/jsx-dev-runtime'),
 };
 
 module.exports = config;

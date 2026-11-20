@@ -343,7 +343,7 @@ export default function WorkoutScreen() {
 
     const result = calculateWorkoutExpenditure({
       sets: setsInput,
-      userWeightKg: userWeightKg ?? undefined,
+      userWeightKg: userWeightKg ?? 75,
     });
 
     return {

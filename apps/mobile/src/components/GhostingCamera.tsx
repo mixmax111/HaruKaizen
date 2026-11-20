@@ -13,7 +13,7 @@ import {
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Image } from 'expo-image';
 import Slider from '@react-native-community/slider';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { COLORS } from '../config';
 import { hapticFeedback } from '../utils/haptics';
 import { BaselineSilhouetteGuide } from './BaselineSilhouetteGuide';
@@ -173,13 +173,13 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
 
   return (
     <View style={styles.container}>
-      <CameraView ref={cameraRef} style={StyleSheet.absoluteFillObject} facing={facing}>
+      <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing}>
         {/* Layer 1: Ghosting Overlay con la foto precedente in cache su disco */}
         {previousPhotoUri ? (
-          <View style={[StyleSheet.absoluteFillObject, { opacity: ghostOpacity }]} pointerEvents="none">
+          <View style={[StyleSheet.absoluteFill, { opacity: ghostOpacity }]} pointerEvents="none">
             <Image
               source={{ uri: previousPhotoUri }}
-              style={StyleSheet.absoluteFillObject}
+              style={StyleSheet.absoluteFill}
               contentFit="cover"
               cachePolicy="disk"
               transition={150}

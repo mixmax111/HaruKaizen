@@ -243,7 +243,7 @@ export function BarcodeScannerModal({
     <View style={styles.overlayContainer}>
       {/* Camera Feed */}
       <CameraView
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
         barcodeScannerSettings={{
           barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'],
         }}
@@ -405,12 +405,12 @@ export function BarcodeScannerModal({
 
 const styles = StyleSheet.create({
   overlayContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'black',
     zIndex: 9999,
   },
   permissionContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: COLORS.background,
     justifyContent: 'center',
     alignItems: 'center',
