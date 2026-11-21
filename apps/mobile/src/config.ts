@@ -13,6 +13,13 @@ export const CUSTOM_API_URL_KEY = '@harukaizen:custom_api_url';
  * Su smartphone fisici con Expo Go, l'IP LAN viene estratto dinamicamente da hostUri.
  */
 function extractLanHostIp(): string | null {
+  // Prova 0: expoGoConfig.debuggerHost (Expo Go SDK 50-58)
+  const expoGoHost = (Constants as any).expoGoConfig?.debuggerHost;
+  if (expoGoHost && typeof expoGoHost === 'string') {
+    const rawIp = expoGoHost.split(':')[0];
+    if (rawIp && rawIp !== 'localhost' && rawIp !== '127.0.0.1') return rawIp;
+  }
+
   // Prova 1: hostUri da expoConfig
   const hostUri = Constants.expoConfig?.hostUri;
   if (hostUri) {
@@ -20,7 +27,16 @@ function extractLanHostIp(): string | null {
     if (rawIp && rawIp !== 'localhost' && rawIp !== '127.0.0.1') return rawIp;
   }
 
-  // Prova 2: linkingUri o experienceUrl (es. exp://192.168.1.6:8081)
+  // Prova 2: manifest2 / manifest debuggerHost
+  const debuggerHost =
+    (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ||
+    (Constants as any).manifest?.debuggerHost;
+  if (debuggerHost && typeof debuggerHost === 'string') {
+    const rawIp = debuggerHost.split(':')[0];
+    if (rawIp && rawIp !== 'localhost' && rawIp !== '127.0.0.1') return rawIp;
+  }
+
+  // Prova 3: linkingUri o experienceUrl (es. exp://192.168.1.55:8081)
   const uri = Constants.linkingUri || (Constants as any).experienceUrl;
   if (uri && typeof uri === 'string') {
     const match = uri.match(/:\/\/([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)/);
@@ -29,7 +45,7 @@ function extractLanHostIp(): string | null {
     }
   }
 
-  return '192.168.1.6';
+  return '192.168.1.55';
 }
 
 function resolveDefaultApiBaseUrl(): string {
