@@ -50,19 +50,19 @@ interface CalorieBalanceBannerProps {
 }
 
 export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
-  if (!summary) return null;
+  if (!summary || !summary.consumed || !summary.targets || !summary.balance) return null;
 
-  const { consumed, burnedCalories, targets, balance } = summary;
+  const { consumed, burnedCalories = 0, targets, balance } = summary;
 
-  const netBalance = balance.netEstimatedBalance !== undefined ? balance.netEstimatedBalance : balance.estimatedNetBalance;
+  const netBalance = balance.netEstimatedBalance !== undefined ? balance.netEstimatedBalance : (balance.estimatedNetBalance ?? null);
   const isHidden = balance.isBalanceHidden !== undefined ? balance.isBalanceHidden : Boolean(balance.isNetBalanceHidden);
   const recoveredBurned = balance.recoveredBurnedCalories !== undefined ? balance.recoveredBurnedCalories : (balance.burnedCaloriesRecovered ?? 0);
 
   // Calcolo percentuali macro rispetto ai target
-  const pPct = targets.proteinG > 0 ? Math.min(100, Math.round((consumed.protein / targets.proteinG) * 100)) : 0;
-  const cPct = targets.carbsG > 0 ? Math.min(100, Math.round((consumed.carbs / targets.carbsG) * 100)) : 0;
-  const fPct = targets.fatG > 0 ? Math.min(100, Math.round((consumed.fat / targets.fatG) * 100)) : 0;
-  const fibPct = targets.fiberG > 0 ? Math.min(100, Math.round((consumed.fiber / targets.fiberG) * 100)) : 0;
+  const pPct = (targets.proteinG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.protein ?? 0) / targets.proteinG) * 100)) : 0;
+  const cPct = (targets.carbsG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.carbs ?? 0) / targets.carbsG) * 100)) : 0;
+  const fPct = (targets.fatG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.fat ?? 0) / targets.fatG) * 100)) : 0;
+  const fibPct = (targets.fiberG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.fiber ?? 0) / targets.fiberG) * 100)) : 0;
 
   return (
     <div className="flex flex-col gap-3">
@@ -115,7 +115,7 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
             <Sparkles size={14} className="text-pink-400" />
           </span>
           <div className="mt-2">
-            <span className="text-2xl font-bold text-slate-100">{balance.effectiveTargetCalories}</span>
+            <span className="text-2xl font-bold text-slate-100">{balance.effectiveTargetCalories ?? targets.calories ?? 0}</span>
             <span className="text-slate-500 text-xs ml-1">kcal</span>
           </div>
           <span className="text-[10px] text-slate-500 mt-1">
@@ -132,16 +132,16 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
             <span className="w-2 h-2 rounded-full bg-emerald-400" />
           </span>
           <div className="mt-2">
-            <span className="text-2xl font-bold text-emerald-400">{consumed.calories}</span>
+            <span className="text-2xl font-bold text-emerald-400">{consumed.calories ?? 0}</span>
             <span className="text-slate-500 text-xs ml-1">kcal</span>
           </div>
           <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2 overflow-hidden">
             <div
               className={`h-full ${
-                consumed.calories > balance.effectiveTargetCalories ? 'bg-amber-400' : 'bg-emerald-400'
+                (consumed.calories ?? 0) > (balance.effectiveTargetCalories ?? targets.calories ?? 0) ? 'bg-amber-400' : 'bg-emerald-400'
               }`}
               style={{
-                width: `${Math.min(100, Math.round((consumed.calories / balance.effectiveTargetCalories) * 100))}%`,
+                width: `${Math.min(100, Math.round(((consumed.calories ?? 0) / Math.max(1, balance.effectiveTargetCalories ?? targets.calories ?? 1)) * 100))}%`,
               }}
             />
           </div>
@@ -154,7 +154,7 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
             <Flame size={14} className="text-orange-400" />
           </span>
           <div className="mt-2">
-            <span className="text-2xl font-bold text-orange-400">{burnedCalories}</span>
+            <span className="text-2xl font-bold text-orange-400">{burnedCalories ?? 0}</span>
             <span className="text-slate-500 text-xs ml-1">kcal</span>
           </div>
           <span className="text-[10px] text-slate-500 mt-1">

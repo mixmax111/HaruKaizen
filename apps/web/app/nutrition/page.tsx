@@ -47,9 +47,15 @@ export default function NutritionPage() {
     setIsLoading(true);
     try {
       const res = await apiClient.get(`/nutrition/summary?date=${selectedDate}`);
-      setSummary(res.data.data || res.data || null);
+      const payload = res.data?.data || res.data;
+      if (payload && !payload.error && payload.consumed && payload.balance && payload.targets) {
+        setSummary(payload);
+      } else {
+        setSummary(null);
+      }
     } catch (err) {
       console.error('Failed to fetch nutrition summary:', err);
+      setSummary(null);
     } finally {
       setIsLoading(false);
     }
@@ -335,6 +341,10 @@ export default function NutritionPage() {
                 )}
               </div>
             ))
+          ) : isLoading ? (
+            <div className="p-8 text-center bg-[#131b26] border border-[#1f2b3d] rounded-2xl text-slate-500 text-xs animate-pulse">
+              Caricamento diario nutrizionale...
+            </div>
           ) : (
             <div className="p-8 text-center bg-[#131b26] border border-[#1f2b3d] rounded-2xl text-slate-400 text-xs">
               Nessun pasto configurato. Clicca su "Pasti" in alto a destra per creare gli slot della tua giornata.
