@@ -13,6 +13,7 @@ export default defineConfig({
       "postgresql://harukaizen:harukaizen_local_secret@localhost:5432/harukaizen_shadow_db?schema=public",
   },
   migrations: {
+    path: "prisma/migrations",
     seed: "npx tsx prisma/seed.ts",
   },
 });

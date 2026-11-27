@@ -20,8 +20,10 @@ export default function WorkoutsPage() {
         apiClient.get('/workout/plans'),
         apiClient.get('/workout/logs'),
       ]);
-      setPlans(plansRes.data.data || []);
-      setLogs(logsRes.data.data || []);
+      setPlans(plansRes.data?.data || plansRes.data || []);
+      setLogs(logsRes.data?.data || logsRes.data || []);
+    } catch (err) {
+      console.error('Failed to fetch workouts:', err);
     } finally {
       setLoading(false);
     }
