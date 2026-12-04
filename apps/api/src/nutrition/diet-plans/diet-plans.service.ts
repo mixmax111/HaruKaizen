@@ -7,9 +7,11 @@ export class DietPlansService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(userId: string, dto: CreateDietPlanDto) {
+    const activate = dto.isActive ?? true;
+
     return this.prisma.$transaction(async (tx) => {
       // Se il nuovo piano è impostato come attivo, disattiva gli altri piani dell'utente
-      if (dto.isActive) {
+      if (activate) {
         await tx.dietPlan.updateMany({
           where: { userId, isActive: true },
           data: { isActive: false },
@@ -20,7 +22,7 @@ export class DietPlansService {
         data: {
           userId,
           name: dto.name,
-          isActive: dto.isActive ?? true,
+          isActive: activate,
           isPublic: dto.isPublic ?? false,
           dietDays: {
             create: dto.dietDays.map((day) => ({

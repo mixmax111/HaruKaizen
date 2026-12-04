@@ -31,11 +31,18 @@ export class AllExceptionsFilter implements ExceptionFilter {
       code = `HTTP_${status}`;
     } else if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       switch (exception.code) {
-        case 'P2002':
+        case 'P2002': {
           status  = HttpStatus.CONFLICT;
-          message = `Il campo '${(exception.meta?.target as string[])?.join(', ')}' è già in uso.`;
+          const target = exception.meta?.target;
+          const targetLabel = Array.isArray(target)
+            ? target.join(', ')
+            : typeof target === 'string'
+              ? target
+              : 'univoco';
+          message = `Il campo '${targetLabel}' è già in uso.`;
           code    = 'UNIQUE_CONSTRAINT';
           break;
+        }
         case 'P2025':
           status  = HttpStatus.NOT_FOUND;
           message = 'Risorsa non trovata.';
@@ -52,7 +59,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
           code    = `PRISMA_${exception.code}`;
       }
     } else if (exception instanceof Error) {
-      message = exception.message;
+      if (process.env.NODE_ENV !== 'production') {
+        message = exception.message;
+      }
     }
 
     this.logger.error(

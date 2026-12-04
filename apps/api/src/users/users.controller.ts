@@ -5,8 +5,11 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { Throttle } from '@nestjs/throttler';
+import { IsOptional, IsString } from 'class-validator';
 
 export class PasswordConfirmationDto {
+  @IsOptional()
+  @IsString()
   confirmPassword?: string;
 }
 

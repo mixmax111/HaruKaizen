@@ -15,7 +15,7 @@ const TypedStack: any = Stack;
 export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
-  const { isAuthenticated, isReady, initializeAuth, token } = useAuthStore();
+  const { isAuthenticated, isReady, initializeAuth } = useAuthStore();
   const notificationResponseListener = useRef<{ remove: () => void } | null>(null);
 
   useEffect(() => {
@@ -25,11 +25,12 @@ export default function RootLayout() {
     (async () => {
       await initApiBaseUrl();
       const hasToken = await initializeAuth();
-      if (mounted && hasToken && token) {
+      const activeToken = useAuthStore.getState().token;
+      if (mounted && hasToken && activeToken) {
         try {
           const pushToken = await registerForPushNotificationsAsync();
           if (pushToken) {
-            await syncPushTokenWithBackend(pushToken, token);
+            await syncPushTokenWithBackend(pushToken, activeToken);
           }
         } catch (err) {
           console.warn('[Push] Registrazione token ignorata:', err);
@@ -64,7 +65,7 @@ export default function RootLayout() {
         notificationResponseListener.current.remove();
       }
     };
-  }, [router, initializeAuth, token]);
+  }, [router, initializeAuth]);
 
   // 3. Auth Guard reattivo: se l'operatore non ha un token, reindirizza al login
   useEffect(() => {

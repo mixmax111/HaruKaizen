@@ -74,6 +74,9 @@ export class RecipesService {
         ingredients: {
           include: { foodItem: true },
         },
+        _count: {
+          select: { ingredients: true },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -86,6 +89,8 @@ export class RecipesService {
         finishedWeightG: r.finishedWeightG,
       });
 
+      const ingredientsCount = r._count?.ingredients ?? r.ingredients.length;
+
       return {
         id: r.id,
         clientSideId: r.clientSideId,
@@ -95,6 +100,8 @@ export class RecipesService {
         finishedWeightG: r.finishedWeightG,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
+        _count: { ingredients: ingredientsCount },
+        ingredientsCount,
         calculation: calculated,
       };
     });
@@ -166,16 +173,16 @@ export class RecipesService {
     }
 
     // Verifica che tutti i foodItemId esistano e siano accessibili
-    const foodItemIds = dto.ingredients.map((i) => i.foodItemId);
+    const distinctFoodItemIds = Array.from(new Set(dto.ingredients.map((i) => i.foodItemId)));
     const foodItems = await this.prisma.foodItem.findMany({
       where: {
-        id: { in: foodItemIds },
+        id: { in: distinctFoodItemIds },
         OR: [{ userId }, { userId: null }],
         deletedAt: null,
       },
     });
 
-    if (foodItems.length !== foodItemIds.length) {
+    if (foodItems.length !== distinctFoodItemIds.length) {
       throw new BadRequestException('Uno o più alimenti selezionati non sono validi o non appartengono all’utente.');
     }
 
@@ -246,6 +253,25 @@ export class RecipesService {
       return { status: 'REJECTED_STALE', winner: existing };
     }
 
+    if (dto.ingredients) {
+      if (dto.ingredients.length === 0) {
+        throw new BadRequestException('Una ricetta non può avere 0 ingredienti.');
+      }
+
+      const distinctFoodItemIds = Array.from(new Set(dto.ingredients.map((i) => i.foodItemId)));
+      const foodItems = await this.prisma.foodItem.findMany({
+        where: {
+          id: { in: distinctFoodItemIds },
+          OR: [{ userId }, { userId: null }],
+          deletedAt: null,
+        },
+      });
+
+      if (foodItems.length !== distinctFoodItemIds.length) {
+        throw new BadRequestException('Uno o più alimenti selezionati non sono validi o non appartengono all’utente.');
+      }
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.recipe.update({
         where: { id },
@@ -260,10 +286,6 @@ export class RecipesService {
       });
 
       if (dto.ingredients) {
-        if (dto.ingredients.length === 0) {
-          throw new BadRequestException('Una ricetta non può avere 0 ingredienti.');
-        }
-
         // Sostituzione atomica degli ingredienti
         await tx.recipeIngredient.deleteMany({ where: { recipeId: id } });
         await tx.recipeIngredient.createMany({
@@ -324,6 +346,14 @@ export class RecipesService {
    */
   async logRecipe(userId: string, dto: LogRecipeDto) {
     const recipe = await this.findById(userId, dto.recipeId);
+
+    if (dto.mealSlotId) {
+      const slot = await this.prisma.mealSlot.findUnique({ where: { id: dto.mealSlotId } });
+      if (!slot || slot.deletedAt || slot.userId !== userId) {
+        throw new BadRequestException('Slot pasto specificato non valido.');
+      }
+    }
+
     const loggedAt = dto.loggedAt ? new Date(dto.loggedAt) : new Date();
 
     // Calcolo porzione consumata

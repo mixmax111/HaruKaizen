@@ -134,5 +134,21 @@ describe('AltchaService (PoW & Crypto Verification)', () => {
     // Secondo uso (replay) -> rifiutato
     expect(() => altchaService.verifySolution(solution)).toThrow(BadRequestException);
   });
+
+  it('dovrebbe rifiutare payload JSON non-oggetto (null o array) con BadRequestException', () => {
+    const nullB64 = Buffer.from('null').toString('base64');
+    const arrB64 = Buffer.from('[]').toString('base64');
+
+    expect(() => altchaService.verifySolution(nullB64)).toThrow(BadRequestException);
+    expect(() => altchaService.verifySolution(arrB64)).toThrow(BadRequestException);
+    expect(() => altchaService.verifySolution([] as any)).toThrow(BadRequestException);
+  });
+
+  it('dovrebbe fallire in produzione se ALTCHA_HMAC_KEY è mancante o usa il fallback di sviluppo', () => {
+    const prodMissingConfig = {
+      get: (key: string) => (key === 'NODE_ENV' ? 'production' : undefined),
+    };
+    expect(() => new AltchaService(prodMissingConfig as any)).toThrow();
+  });
 });
 

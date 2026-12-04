@@ -1,6 +1,6 @@
-﻿'use client';
+'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { UploadCloud, CheckCircle2, AlertCircle, FileText, X } from 'lucide-react';
 
 interface SmartModalProps {
@@ -10,10 +10,71 @@ interface SmartModalProps {
   onSave: (data: any) => Promise<void>;
 }
 
+function parseCsvRows(rawText: string): string[][] {
+  const text = rawText.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        currentCell += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      currentRow.push(currentCell.trim());
+      currentCell = '';
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && text[i + 1] === '\n') {
+        i++;
+      }
+      currentRow.push(currentCell.trim());
+      if (currentRow.some((c) => c.length > 0)) {
+        rows.push(currentRow);
+      }
+      currentRow = [];
+      currentCell = '';
+    } else {
+      currentCell += ch;
+    }
+  }
+
+  currentRow.push(currentCell.trim());
+  if (currentRow.some((c) => c.length > 0)) {
+    rows.push(currentRow);
+  }
+  return rows;
+}
+
 export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [parsedData, setParsedData] = useState<any[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setStep(1);
+      setParsedData([]);
+      setIsSaving(false);
+      setError(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -23,20 +84,28 @@ export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalP
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const text = event.target?.result as string;
-      // Parsing rapido righe CSV
-      const lines = text.split('\n').filter((l) => l.trim().length > 0);
-      const rows = lines.slice(1).map((line, idx) => {
-        const parts = line.split(',').map((p) => p.trim());
-        return {
-          id: idx,
-          day: parts[0] || 'Giorno A',
-          exercise: parts[1] || 'Esercizio',
-          sets: Number(parts[2]) || 3,
-          reps: parts[3] || '8-12',
-          weight: parts[4] || '50kg',
-        };
-      });
+      const text = (event.target?.result as string) || '';
+      const allRows = parseCsvRows(text);
+      const dataRows = allRows.slice(1);
+
+      if (dataRows.length === 0) {
+        setParsedData([]);
+        setError('Il file CSV non contiene alcuna riga di esercizi valida oltre all\'intestazione.');
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+        return;
+      }
+
+      const rows = dataRows.map((parts, idx) => ({
+        id: idx,
+        day: parts[0] || 'Giorno A',
+        exercise: parts[1] || 'Esercizio',
+        sets: Math.max(1, Number(parts[2]) || 3),
+        reps: parts[3] || '8-12',
+        weight: parts[4] || '50kg',
+      }));
+      setError(null);
       setParsedData(rows);
       setStep(3); // Vai direttamente all'anteprima e modifica
     };
@@ -44,10 +113,21 @@ export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalP
   };
 
   const handleSave = async () => {
+    if (parsedData.length === 0) {
+      setError('Nessuna riga valida da salvare.');
+      return;
+    }
     setIsSaving(true);
+    setError(null);
     try {
       await onSave(parsedData);
       onClose();
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Errore durante il salvataggio della scheda.'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -72,6 +152,13 @@ export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalP
 
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto flex-1">
+          {error && (
+            <div className="mb-4 p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-300 text-xs flex items-center gap-2">
+              <AlertCircle size={16} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
           {step === 1 && (
             <div className="flex flex-col gap-4">
               <div className="bg-pink-500/10 border border-pink-500/20 p-4 rounded-xl flex items-start gap-3">
@@ -84,6 +171,7 @@ export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalP
 
               <div className="border-2 border-dashed border-slate-700 hover:border-pink-500/50 rounded-xl p-8 flex flex-col items-center justify-center gap-3 bg-slate-900/30 transition text-center cursor-pointer relative">
                 <input
+                  ref={fileInputRef}
                   type="file"
                   accept=".csv,.txt"
                   onChange={handleFileUpload}
@@ -144,7 +232,7 @@ export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalP
           {step === 3 && (
             <button
               onClick={handleSave}
-              disabled={isSaving}
+              disabled={isSaving || parsedData.length === 0}
               className="px-4 py-2 rounded-xl text-xs font-semibold bg-pink-500 hover:bg-pink-600 text-white shadow-lg shadow-pink-500/20 transition disabled:opacity-50"
             >
               {isSaving ? 'Salvataggio...' : 'Conferma e Salva'}

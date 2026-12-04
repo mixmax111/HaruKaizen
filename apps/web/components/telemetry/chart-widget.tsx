@@ -36,10 +36,27 @@ export function ChartWidget({
 
   const metrics = ['Weight (kg)', 'Body Fat %'];
   const ranges = ['7D', '30D', '90D', '1Y'];
+  const isWeightMetric = selectedMetric === 'Weight (kg)';
 
-  // Ordina i dati cronologicamente (dal più vecchio al più recente per l'asse X)
-  const sortedData = [...measurements]
-    .filter((m) => m && m.weightKg > 0)
+  const rangeDaysMap: Record<string, number> = {
+    '7D': 7,
+    '30D': 30,
+    '90D': 90,
+    '1Y': 365,
+  };
+  const rangeDays = rangeDaysMap[selectedRange] ?? 30;
+  const cutoffDate = new Date();
+  cutoffDate.setUTCHours(0, 0, 0, 0);
+  cutoffDate.setUTCDate(cutoffDate.getUTCDate() - rangeDays);
+  const cutoffMs = cutoffDate.getTime();
+
+  // Ordina e filtra i dati cronologicamente (dal più vecchio al più recente per l'asse X)
+  const rangeSortedData = [...measurements]
+    .filter((m) => {
+      if (!m) return false;
+      const ts = new Date(m.recordedAt || m.date || 0).getTime();
+      return Number.isFinite(ts) && ts >= cutoffMs;
+    })
     .sort((a, b) => {
       const dateA = new Date(a.recordedAt || a.date || 0).getTime();
       const dateB = new Date(b.recordedAt || b.date || 0).getTime();
@@ -49,14 +66,21 @@ export function ChartWidget({
       return createdA - createdB;
     });
 
+  const sortedData = rangeSortedData.filter((m) =>
+    isWeightMetric
+      ? Number(m.weightKg) > 0
+      : m.bodyFatPercentage != null && Number.isFinite(Number(m.bodyFatPercentage))
+  );
+
+  const weightRangeData = rangeSortedData.filter((m) => Number(m.weightKg) > 0);
   const hasEnoughData = sortedData.length >= 2;
 
   // Calcola metriche di riepilogo dinamiche se ci sono dati reali
   let computedSummary: MetricStripItem[] = summaryMetrics || [];
-  if (hasEnoughData && (!summaryMetrics || summaryMetrics.length === 0)) {
-    const starting = sortedData[0];
-    const latest = sortedData[sortedData.length - 1];
-    const weights = sortedData.map((d) => Number(d.weightKg));
+  if (weightRangeData.length >= 2 && (!summaryMetrics || summaryMetrics.length === 0)) {
+    const starting = weightRangeData[0];
+    const latest = weightRangeData[weightRangeData.length - 1];
+    const weights = weightRangeData.map((d) => Number(d.weightKg));
     const minWeight = Math.min(...weights);
     const netLoss = (latest.weightKg - starting.weightKg).toFixed(2);
     const startDate = new Date(starting.recordedAt || starting.date || '').toLocaleDateString('it-IT', {
@@ -98,31 +122,36 @@ export function ChartWidget({
   const paddingX = 40;
   const paddingY = 25;
 
-  // Calcolo scala Y
-  const isWeightMetric = selectedMetric === 'Weight (kg)';
-  const values = sortedData.map((d) =>
-    isWeightMetric ? Number(d.weightKg) : Number(d.bodyFatPercentage || 15),
-  );
+  // Calcolo scala Y e coordinate SVG dei punti
+  const values = hasEnoughData
+    ? sortedData.map((d) =>
+        isWeightMetric ? Number(d.weightKg) : Number(d.bodyFatPercentage)
+      )
+    : [];
 
-  const rawMin = Math.min(...values);
-  const rawMax = Math.max(...values);
+  const rawMin = values.length > 0 ? Math.min(...values) : 0;
+  const rawMax = values.length > 0 ? Math.max(...values) : 100;
   const buffer = rawMax === rawMin ? 2 : (rawMax - rawMin) * 0.15;
   const minY = Math.floor(rawMin - buffer);
   const maxY = Math.ceil(rawMax + buffer);
   const rangeY = maxY - minY || 1;
 
-  // Coordinate SVG dei punti
-  const points = sortedData.map((d, idx) => {
-    const val = isWeightMetric ? Number(d.weightKg) : Number(d.bodyFatPercentage || 15);
-    const x = paddingX + (idx / (sortedData.length - 1)) * (svgWidth - paddingX * 2);
-    const y = svgHeight - paddingY - ((val - minY) / rangeY) * (svgHeight - paddingY * 2);
-    return { x, y, data: d, val };
-  });
+  const points = hasEnoughData
+    ? sortedData.map((d, idx) => {
+        const val = isWeightMetric ? Number(d.weightKg) : Number(d.bodyFatPercentage);
+        const x = paddingX + (idx / (sortedData.length - 1)) * (svgWidth - paddingX * 2);
+        const y = svgHeight - paddingY - ((val - minY) / rangeY) * (svgHeight - paddingY * 2);
+        return { x, y, data: d, val };
+      })
+    : [];
 
   const polylinePoints = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   const polygonPoints = `10,${svgHeight} ${polylinePoints} ${svgWidth - 10},${svgHeight}`;
 
-  const activePoint = hoverIndex !== null && points[hoverIndex] ? points[hoverIndex] : points[points.length - 1];
+  const activePoint =
+    hoverIndex !== null && points[hoverIndex]
+      ? points[hoverIndex]
+      : points[points.length - 1];
 
   return (
     <div className="rounded-xl bg-surface-container-low p-space-lg flex flex-col gap-space-md shadow-sm border border-outline-variant/20">
@@ -144,7 +173,10 @@ export function ChartWidget({
               <button
                 key={metric}
                 type="button"
-                onClick={() => setSelectedMetric(metric)}
+                onClick={() => {
+                  setSelectedMetric(metric);
+                  setHoverIndex(null);
+                }}
                 className={`px-2.5 py-1 rounded font-label-data-sm text-label-data-sm transition-colors ${
                   selectedMetric === metric
                     ? 'bg-surface-container-highest text-on-surface'
@@ -162,7 +194,10 @@ export function ChartWidget({
               <button
                 key={range}
                 type="button"
-                onClick={() => setSelectedRange(range)}
+                onClick={() => {
+                  setSelectedRange(range);
+                  setHoverIndex(null);
+                }}
                 className={`px-2 py-1 rounded font-label-data-sm text-label-data-sm transition-colors ${
                   selectedRange === range
                     ? 'bg-surface-container-highest text-primary font-semibold'

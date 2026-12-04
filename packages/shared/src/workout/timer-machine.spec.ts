@@ -424,5 +424,79 @@ describe('Live Workout Timer State Machine (packages/shared)', () => {
       expect(state.targetEndTime).toBe(baseTime + 105000);
       expect(state.secondsRemaining).toBe(85);
     });
+
+    it('preserves accurate secondsRemaining on EXTEND_REST, ADD_SECONDS, SUBTRACT_SECONDS, and RESUME while PAUSED', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      state = timerMachineReducer(
+        state,
+        { type: 'FINISH_SET', clientSideId: 'set-1', restSeconds: 60 },
+        baseTime,
+      );
+
+      // Pause after 10s (50s remaining)
+      state = timerMachineReducer(state, { type: 'PAUSE' }, baseTime + 10000);
+      expect(state.status).toBe('PAUSED');
+
+      // While paused for 60s (nowMs = baseTime + 70000 > targetEndTime), adjust timer
+      state = timerMachineReducer(
+        state,
+        { type: 'EXTEND_REST', additionalSeconds: 30 },
+        baseTime + 70000,
+      );
+      expect(state.secondsRemaining).toBe(80);
+
+      state = timerMachineReducer(state, { type: 'ADD_SECONDS', seconds: 10 }, baseTime + 70000);
+      expect(state.secondsRemaining).toBe(90);
+
+      state = timerMachineReducer(state, { type: 'SUBTRACT_SECONDS', seconds: 25 }, baseTime + 70000);
+      expect(state.secondsRemaining).toBe(65);
+
+      // Resume at baseTime + 70000 -> 60s pause added to targetEndTime
+      state = timerMachineReducer(state, { type: 'RESUME' }, baseTime + 70000);
+      expect(state.status).toBe('REST');
+      expect(state.secondsRemaining).toBe(65);
+      expect(state.pausedAccumulatedMs).toBe(60000);
+    });
+
+    it('recomputes secondsRemaining on RESUME even when PAUSE occurred between ticks', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      state = timerMachineReducer(
+        state,
+        { type: 'FINISH_SET', clientSideId: 'set-1', restSeconds: 60 },
+        baseTime,
+      );
+
+      // Pause at +12s without an intervening TICK (secondsRemaining was 60)
+      state = timerMachineReducer(state, { type: 'PAUSE' }, baseTime + 12000);
+      // Resume after 20s pause
+      state = timerMachineReducer(state, { type: 'RESUME' }, baseTime + 32000);
+
+      expect(state.status).toBe('REST');
+      expect(state.secondsRemaining).toBe(48);
+    });
+
+    it('accounts for paused duration and clears previousStatus when SKIP_REST is dispatched while PAUSED', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      state = timerMachineReducer(
+        state,
+        { type: 'FINISH_SET', clientSideId: 'set-1', restSeconds: 60 },
+        baseTime,
+      );
+
+      // Pause at +10s
+      state = timerMachineReducer(state, { type: 'PAUSE' }, baseTime + 10000);
+      expect(state.previousStatus).toBe('REST');
+
+      // Skip rest after 30s pause (at +40s)
+      state = timerMachineReducer(state, { type: 'SKIP_REST' }, baseTime + 40000);
+      expect(state.status).toBe('NEXT_SET');
+      expect(state.previousStatus).toBeUndefined();
+      expect(state.pausedAtMs).toBeNull();
+      expect(state.pausedAccumulatedMs).toBe(30000);
+
+      // Start work 5s later (at +45s): actual rest = 10s + 5s = 15s (30s pause excluded)
+      state = timerMachineReducer(state, { type: 'START_WORK', clientSideId: 'set-2' }, baseTime + 45000);
+      expect(state.actualRestSeconds).toBe(15);
+    });
   });
 });

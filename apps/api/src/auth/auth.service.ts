@@ -29,8 +29,9 @@ export class AuthService {
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthTokens> {
+    const normalizedEmail = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email: normalizedEmail },
     });
     if (existing) {
       throw new ConflictException('Email già in uso.');
@@ -40,7 +41,7 @@ export class AuthService {
 
     const user = await this.prisma.user.create({
       data: {
-        email:        dto.email,
+        email:        normalizedEmail,
         passwordHash,
         authProvider: 'local',
         userSettings: { create: {} },
@@ -51,8 +52,9 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<AuthTokens> {
+    const normalizedEmail = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email: normalizedEmail },
     });
 
     if (!user || !user.passwordHash) {
@@ -68,8 +70,16 @@ export class AuthService {
   }
 
   async refreshTokens(payload: JwtPayload): Promise<Pick<AuthTokens, 'accessToken'>> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+    });
+
+    if (!user || user.deletedAt) {
+      throw new UnauthorizedException('Utente non trovato o disabilitato.');
+    }
+
     const accessToken = await this.jwt.signAsync(
-      { sub: payload.sub, email: payload.email, role: payload.role },
+      { sub: user.id, email: user.email, role: user.role },
       {
         secret:    this.config.getOrThrow('JWT_SECRET'),
         expiresIn: ACCESS_TOKEN_TTL,

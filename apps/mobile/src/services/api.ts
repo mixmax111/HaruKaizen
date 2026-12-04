@@ -61,7 +61,7 @@ export const clearAuthTokens = async (): Promise<void> => {
   cachedRefreshToken = null;
   try {
     await AsyncStorage.multiRemove([AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY]);
-    useAuthStore.getState().logout();
+    await useAuthStore.getState().logout();
   } catch (err) {
     console.warn('[API] Errore rimozione token di autenticazione:', err);
   }
@@ -122,13 +122,13 @@ apiClient.interceptors.response.use(
     try {
       if (!refreshPromise) {
         refreshPromise = (async () => {
-          const refreshToken = await getRefreshToken();
-          if (!refreshToken) {
-            await clearAuthTokens();
-            return null;
-          }
-
           try {
+            const refreshToken = await getRefreshToken();
+            if (!refreshToken) {
+              await clearAuthTokens();
+              return null;
+            }
+
             const refreshRes = await axios.post(
               `${API_BASE_URL}/auth/refresh`,
               { refreshToken },

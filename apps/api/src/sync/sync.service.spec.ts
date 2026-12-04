@@ -49,6 +49,7 @@ describe('SyncService', () => {
       },
       recipe: {
         findUnique: vi.fn(),
+        findFirst: vi.fn(),
         create: vi.fn(),
       },
       recipeIngredient: {
@@ -63,10 +64,11 @@ describe('SyncService', () => {
     service = new SyncService(mockPrisma as unknown as PrismaService);
   });
 
-  it('should return ALREADY_SYNCED if mutation clientSideId already exists', async () => {
+  it('should return ALREADY_SYNCED if mutation clientSideId already exists for same user', async () => {
     mockPrisma.measurement.findUnique.mockResolvedValueOnce({
       id: 'server-m-1',
       clientSideId: 'client-m-1',
+      userId: 'user-1',
     });
 
     const mutation: OfflineMutationDto = {
@@ -363,6 +365,97 @@ describe('SyncService', () => {
       expect(mockPrisma.workoutLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           caloriesBurned: null,
+        }),
+      });
+    });
+
+    it('preserves caloriesBurned = 0 and clamps finite durationMinutes', async () => {
+      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.measurement.findFirst.mockResolvedValueOnce({ weightKg: 80 });
+      mockPrisma.user.findUnique.mockResolvedValueOnce({ birthDate: new Date('1990-01-01') });
+      mockPrisma.workoutLog.create.mockResolvedValueOnce({ id: 'srv-log-zero-cal' });
+
+      const mutation: OfflineMutationDto = {
+        id: 'client-workout-zero-cal',
+        type: MutationType.CREATE_WORKOUT_LOG,
+        timestamp: '2026-10-21T10:00:00Z',
+        payload: {
+          workoutName: 'Rest Day Stretch',
+          caloriesBurned: 0,
+          durationMinutes: 99999,
+          exercises: [],
+        },
+      };
+
+      const res = await service.processBatchSync('user-1', [mutation]);
+      expect(res.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.workoutLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          caloriesBurned: 0,
+          durationMinutes: 1440,
+        }),
+      });
+    });
+  });
+
+  describe('Multi-tenant clientSideId & FK ownership & nullable macro guards', () => {
+    it('rejects foreign clientSideId collisions in CREATE_MEASUREMENT, CREATE_WORKOUT_LOG, and CREATE_DOCUMENT_TEXT', async () => {
+      mockPrisma.measurement.findUnique.mockResolvedValueOnce({ id: 'foreign-m', userId: 'user-2' });
+      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce({ id: 'foreign-w', userId: 'user-2' });
+      mockPrisma.userDocument.findUnique.mockResolvedValueOnce({ id: 'foreign-d', userId: 'user-2' });
+
+      const res = await service.processBatchSync('user-1', [
+        { id: 'c-1', type: MutationType.CREATE_MEASUREMENT, timestamp: '2026-10-21T10:00:00Z', payload: { weightKg: 75 } },
+        { id: 'c-2', type: MutationType.CREATE_WORKOUT_LOG, timestamp: '2026-10-21T10:00:00Z', payload: {} },
+        { id: 'c-3', type: MutationType.CREATE_DOCUMENT_TEXT, timestamp: '2026-10-21T10:00:00Z', payload: { content: 'hi' } },
+      ]);
+
+      expect(res.results.every((r) => r.status === 'FAILED')).toBe(true);
+      expect(res.results.every((r) => r.serverId === undefined)).toBe(true);
+    });
+
+    it('fails CREATE_RECIPE when foodItemClientSideId does not resolve or foodItemId is unauthorized', async () => {
+      mockPrisma.recipe.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.foodItem.findUnique.mockResolvedValueOnce(null);
+
+      const resUnresolved = await service.processBatchSync('user-1', [
+        {
+          id: 'rec-1',
+          type: MutationType.CREATE_RECIPE,
+          timestamp: '2026-10-21T10:00:00Z',
+          payload: {
+            name: 'Pasta',
+            ingredients: [{ foodItemClientSideId: 'missing-food', quantity: 100, unit: 'g' }],
+          },
+        },
+      ]);
+      expect(resUnresolved.results[0].status).toBe('FAILED');
+    });
+
+    it('preserves null macros in CREATE_NUTRITION_LOG instead of coercing null to 0', async () => {
+      mockPrisma.nutritionLog.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.nutritionLog.create.mockResolvedValueOnce({ id: 'log-null-macros' });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'nutr-null',
+          type: MutationType.CREATE_NUTRITION_LOG,
+          timestamp: '2026-10-21T10:00:00Z',
+          payload: {
+            caloriesConsumed: 300,
+            proteinConsumed: null,
+            carbsConsumed: null,
+            fatConsumed: null,
+          },
+        },
+      ]);
+
+      expect(res.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.nutritionLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          proteinConsumed: null,
+          carbsConsumed: null,
+          fatConsumed: null,
         }),
       });
     });

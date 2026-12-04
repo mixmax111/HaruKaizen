@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { DEV_ALTCHA_HMAC_KEY } from '../config/env.validation.js';
 
 export interface AltchaChallenge {
   algorithm: 'SHA-256';
@@ -26,10 +27,19 @@ export class AltchaService {
   private readonly usedSignatures = new Map<string, number>();
 
   constructor(private readonly config: ConfigService) {
-    this.hmacKey =
+    const configuredKey =
       this.config.get<string>('ALTCHA_HMAC_KEY') ||
-      process.env.ALTCHA_HMAC_KEY ||
-      'harukaizen_local_altcha_hmac_secret_key_32_chars_2026';
+      process.env.ALTCHA_HMAC_KEY;
+    const isProduction =
+      (this.config.get<string>('NODE_ENV') || process.env.NODE_ENV) === 'production';
+
+    if (isProduction && (!configuredKey || configuredKey === DEV_ALTCHA_HMAC_KEY)) {
+      throw new Error(
+        'ALTCHA_HMAC_KEY deve essere configurata in produzione senza il fallback di sviluppo.',
+      );
+    }
+
+    this.hmacKey = configuredKey || DEV_ALTCHA_HMAC_KEY;
   }
 
   /**
@@ -86,6 +96,10 @@ export class AltchaService {
       }
     } else {
       solution = payload;
+    }
+
+    if (!solution || typeof solution !== 'object' || Array.isArray(solution)) {
+      throw new BadRequestException('Formato payload ALTCHA non valido.');
     }
 
     const { algorithm, challenge, number, salt, signature } = solution;

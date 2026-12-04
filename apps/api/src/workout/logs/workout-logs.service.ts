@@ -1,6 +1,13 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  ConflictException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { StartWorkoutLogDto, AddLogExerciseDto, AddLogSetDto, FinishWorkoutLogDto } from './dto/workout-log.dto.js';
+import { mapPublicWorkoutPlan } from '../plans/dto/public-workout-plan.dto.js';
 import { SetType, calculateAge, getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
 import { calculateWorkoutExpenditure, BiomechanicalSetInput } from '../expenditure/biomechanical-expenditure.js';
 
@@ -9,7 +16,25 @@ export class WorkoutLogsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async startSession(userId: string, dto: StartWorkoutLogDto) {
-    return this.prisma.workoutLog.create({
+    let isForeignPublicPlan = false;
+
+    if (dto.planId) {
+      const plan = await this.prisma.workoutPlan.findUnique({
+        where: { id: dto.planId },
+      });
+
+      if (!plan || plan.deletedAt) {
+        throw new NotFoundException('Scheda di allenamento non trovata.');
+      }
+
+      if (plan.userId !== userId && !plan.isPublic) {
+        throw new ForbiddenException('Non hai accesso a questa scheda.');
+      }
+
+      isForeignPublicPlan = plan.userId !== userId && plan.isPublic;
+    }
+
+    const created = await this.prisma.workoutLog.create({
       data: {
         userId,
         dayNameSnapshot: dto.dayNameSnapshot,
@@ -18,7 +43,19 @@ export class WorkoutLogsService {
         startedAt: new Date(),
       },
       include: {
-        workoutPlan: true,
+        workoutPlan: isForeignPublicPlan
+          ? {
+              include: {
+                workoutDays: {
+                  include: {
+                    exercises: {
+                      include: { exercise: true },
+                    },
+                  },
+                },
+              },
+            }
+          : true,
         logExercises: {
           include: {
             logSets: true,
@@ -27,6 +64,15 @@ export class WorkoutLogsService {
         },
       },
     });
+
+    if (isForeignPublicPlan && created.workoutPlan) {
+      return {
+        ...created,
+        workoutPlan: mapPublicWorkoutPlan(created.workoutPlan as any),
+      };
+    }
+
+    return created;
   }
 
   async addExercise(userId: string, logId: string, dto: AddLogExerciseDto) {
@@ -88,8 +134,22 @@ export class WorkoutLogsService {
     if (dto.clientSideId) {
       const existing = await this.prisma.workoutLogSet.findUnique({
         where: { clientSideId: dto.clientSideId },
+        include: {
+          logExercise: {
+            include: { workoutLog: true },
+          },
+        },
       });
       if (existing) {
+        if (existing.logExercise?.workoutLog && existing.logExercise.workoutLog.userId !== userId) {
+          throw new ForbiddenException('Non autorizzato a modificare questa serie.');
+        }
+        if (existing.logExercise?.workoutLog?.finishedAt) {
+          throw new BadRequestException('Sessione già terminata.');
+        }
+        if (existing.workoutLogExerciseId !== logExerciseId) {
+          throw new ConflictException('clientSideId già associato a un altro esercizio o sessione.');
+        }
         return this.prisma.workoutLogSet.update({
           where: { id: existing.id },
           data: {

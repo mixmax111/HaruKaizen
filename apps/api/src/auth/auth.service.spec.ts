@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AuthService } from './auth.service.js';
 import { UnauthorizedException, ConflictException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
@@ -100,6 +100,71 @@ describe('AuthService (Unit & Security Spec)', () => {
           password: 'Password123!',
         }),
       ).rejects.toThrow(ConflictException);
+    });
+
+    it('dovrebbe normalizzare email (trim + lowercase) in register e login', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValueOnce(null);
+      mockPrismaService.user.create.mockResolvedValueOnce({
+        id: 'user-norm-1',
+        email: 'utente@harukaizen.dev',
+        role: 'USER',
+      });
+
+      await authService.register({
+        email: '  Utente@HaruKaizen.DEV ',
+        password: 'Password123!',
+      });
+
+      expect(mockPrismaService.user.findUnique).toHaveBeenCalledWith({
+        where: { email: 'utente@harukaizen.dev' },
+      });
+      expect(mockPrismaService.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: 'utente@harukaizen.dev',
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('refreshTokens', () => {
+    it('dovrebbe rifiutare con UnauthorizedException se utente mancante o eliminato', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValueOnce(null);
+      await expect(
+        authService.refreshTokens({ sub: 'missing', email: 'a@b.c', role: 'USER' }),
+      ).rejects.toThrow(UnauthorizedException);
+
+      mockPrismaService.user.findUnique.mockResolvedValueOnce({
+        id: 'deleted-1',
+        email: 'a@b.c',
+        role: 'USER',
+        deletedAt: new Date(),
+      });
+      await expect(
+        authService.refreshTokens({ sub: 'deleted-1', email: 'a@b.c', role: 'USER' }),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('dovrebbe emettere token usando email e role correnti dal DB', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        email: 'updated@harukaizen.dev',
+        role: 'ADMIN',
+        deletedAt: null,
+      });
+
+      const res = await authService.refreshTokens({
+        sub: 'user-1',
+        email: 'old@harukaizen.dev',
+        role: 'USER',
+      });
+
+      expect(res).toEqual({ accessToken: 'mocked.jwt.token' });
+      expect(mockJwtService.signAsync).toHaveBeenCalledWith(
+        { sub: 'user-1', email: 'updated@harukaizen.dev', role: 'ADMIN' },
+        expect.any(Object),
+      );
     });
   });
 });

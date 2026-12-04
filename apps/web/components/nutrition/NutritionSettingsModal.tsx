@@ -39,30 +39,71 @@ export function NutritionSettingsModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setIsLoading(true);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setIsLoading(true);
+        setError(null);
+      }
+    });
     apiClient.get('/settings')
       .then((res) => {
-        const s = res.data;
+        if (cancelled) return;
+        const s = res.data?.data ?? res.data;
         if (s) {
-          if (s.targetMode) setTargetMode(s.targetMode);
-          if (s.goalType) setGoalType(s.goalType);
-          if (s.deficitPct) setDeficitPct(s.deficitPct);
-          if (s.surplusPct) setSurplusPct(s.surplusPct);
-          if (s.proteinPerKg) setProteinPerKg(s.proteinPerKg);
-          if (s.fatPct) setFatPct(s.fatPct);
-          if (s.calorieBalanceMode) setCalorieBalanceMode(s.calorieBalanceMode);
-          if (s.burnedCalorieRecoveryPct !== undefined) setBurnedCalorieRecoveryPct(s.burnedCalorieRecoveryPct);
+          if (s.targetMode !== undefined && s.targetMode !== null) setTargetMode(s.targetMode);
+          if (s.goalType !== undefined && s.goalType !== null) setGoalType(s.goalType);
+          if (s.deficitPct !== undefined && s.deficitPct !== null) setDeficitPct(Number(s.deficitPct));
+          if (s.surplusPct !== undefined && s.surplusPct !== null) setSurplusPct(Number(s.surplusPct));
+          if (s.proteinPerKg !== undefined && s.proteinPerKg !== null) setProteinPerKg(Number(s.proteinPerKg));
+          if (s.fatPct !== undefined && s.fatPct !== null) setFatPct(Number(s.fatPct));
+          if (s.calorieBalanceMode !== undefined && s.calorieBalanceMode !== null) setCalorieBalanceMode(s.calorieBalanceMode);
+          if (s.burnedCalorieRecoveryPct !== undefined && s.burnedCalorieRecoveryPct !== null) {
+            setBurnedCalorieRecoveryPct(Number(s.burnedCalorieRecoveryPct));
+          }
           if (s.isPregnant !== undefined) setIsPregnant(Boolean(s.isPregnant));
           if (s.isLactating !== undefined) setIsLactating(Boolean(s.isLactating));
-          if (s.targetCalories) setTargetCalories(String(s.targetCalories));
-          if (s.targetProteinG) setTargetProteinG(String(s.targetProteinG));
-          if (s.targetCarbsG) setTargetCarbsG(String(s.targetCarbsG));
-          if (s.targetFatG) setTargetFatG(String(s.targetFatG));
-          if (s.targetFiberG) setTargetFiberG(String(s.targetFiberG));
+          setTargetCalories(
+            s.targetCalories !== undefined && s.targetCalories !== null
+              ? String(s.targetCalories)
+              : ''
+          );
+          setTargetProteinG(
+            s.targetProteinG !== undefined && s.targetProteinG !== null
+              ? String(s.targetProteinG)
+              : ''
+          );
+          setTargetCarbsG(
+            s.targetCarbsG !== undefined && s.targetCarbsG !== null
+              ? String(s.targetCarbsG)
+              : ''
+          );
+          setTargetFatG(
+            s.targetFatG !== undefined && s.targetFatG !== null
+              ? String(s.targetFatG)
+              : ''
+          );
+          setTargetFiberG(
+            s.targetFiberG !== undefined && s.targetFiberG !== null
+              ? String(s.targetFiberG)
+              : ''
+          );
         }
       })
-      .catch((err) => setError(err?.response?.data?.message || 'Errore caricamento impostazioni.'))
-      .finally(() => setIsLoading(false));
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err?.response?.data?.message || 'Errore caricamento impostazioni.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;

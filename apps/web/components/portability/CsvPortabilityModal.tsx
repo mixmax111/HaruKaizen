@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '../../lib/api';
 import {
   downloadWorkoutTemplateCsv,
@@ -63,6 +63,7 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
   const [csvContent, setCsvContent] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [previewHeaders, setPreviewHeaders] = useState<string[]>([]);
   const [previewRows, setPreviewRows] = useState<string[][]>([]);
   const [isImporting, setIsImporting] = useState(false);
@@ -76,10 +77,22 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
 
   if (!isOpen) return null;
 
+  const clearFileSelection = () => {
+    setSelectedFile(null);
+    setFileName(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   // Client-side quick preview of CSV
-  const handleCsvTextChange = (text: string, name?: string) => {
+  const handleCsvTextChange = (text: string, name?: string, keepFile: boolean = false) => {
+    if (!keepFile) {
+      clearFileSelection();
+    } else if (name) {
+      setFileName(name);
+    }
     setCsvContent(text);
-    if (name) setFileName(name);
     setImportSummary(null);
     setImportError(null);
 
@@ -115,7 +128,7 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
       const reader = new FileReader();
       reader.onload = (event) => {
         const text = event.target?.result as string;
-        handleCsvTextChange(text, file.name);
+        handleCsvTextChange(text, file.name, true);
       };
       reader.readAsText(file);
     }
@@ -460,6 +473,7 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
 
                 <div className="border-2 border-dashed border-surface-container-highest rounded-xl p-4 text-center hover:border-primary/50 transition-colors bg-surface-container-lowest/50">
                   <input
+                    ref={fileInputRef}
                     type="file"
                     id="csv-file-input"
                     accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
@@ -483,10 +497,10 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                 <div className="mt-3">
                   <div className="flex justify-between items-center mb-1">
                     <span className="text-[11px] text-outline">Oppure incolla il testo CSV qui:</span>
-                    {csvContent && (
+                    {(csvContent || selectedFile || fileName) && (
                       <button
                         type="button"
-                        onClick={() => handleCsvTextChange('', undefined)}
+                        onClick={() => handleCsvTextChange('')}
                         className="text-[11px] text-error hover:underline"
                       >
                         Pulisci
@@ -616,7 +630,7 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
               <button
                 type="button"
                 onClick={handleExecuteImport}
-                disabled={isImporting || !csvContent.trim()}
+                disabled={isImporting || (!selectedFile && !csvContent.trim())}
                 className="w-full py-2.5 px-4 rounded-lg bg-primary hover:bg-primary/90 text-on-primary font-semibold text-xs flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_16px_-2px_rgba(16,185,129,0.35)]"
               >
                 {isImporting ? (

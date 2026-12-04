@@ -70,7 +70,7 @@ export function MealSlotsManagerModal({
     try {
       await apiClient.delete(`/nutrition/meal-slots/${deleteCandidate.id}`, {
         data: {
-          reassignLogsToSlotId: reassignSlotId || undefined,
+          fallbackMealSlotId: reassignSlotId || undefined,
         },
       });
       setDeleteCandidate(null);

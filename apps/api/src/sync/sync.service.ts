@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MutationType, OfflineMutationDto } from './dto/batch-sync.dto.js';
 import { DocumentCategory, calculateAge, getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
@@ -238,30 +238,51 @@ export class SyncService {
           });
 
           for (const ing of rawIngredients) {
-            let targetFoodItemId = ing.foodItemId;
+            let targetFoodItemId: string | undefined;
 
-            if (!targetFoodItemId && ing.foodItemClientSideId) {
+            if (ing.foodItemId) {
+              const food = await tx.foodItem.findFirst({
+                where: {
+                  id: String(ing.foodItemId),
+                  deletedAt: null,
+                  OR: [{ userId }, { userId: null }],
+                },
+              });
+              if (!food) {
+                throw new ForbiddenException(
+                  `Alimento non trovato o non autorizzato per la ricetta (${ing.foodItemId}).`,
+                );
+              }
+              targetFoodItemId = food.id;
+            } else if (ing.foodItemClientSideId) {
               const localFood = await tx.foodItem.findUnique({
                 where: {
                   userId_clientSideId: {
                     userId,
-                    clientSideId: ing.foodItemClientSideId,
+                    clientSideId: String(ing.foodItemClientSideId),
                   },
                 },
               });
-              targetFoodItemId = localFood?.id;
+              if (!localFood || localFood.deletedAt) {
+                throw new BadRequestException(
+                  `Ingrediente foodItemClientSideId non risolto: ${ing.foodItemClientSideId}`,
+                );
+              }
+              targetFoodItemId = localFood.id;
+            } else {
+              throw new BadRequestException(
+                'Ingrediente ricetta privo di foodItemId o foodItemClientSideId.',
+              );
             }
 
-            if (targetFoodItemId) {
-              await tx.recipeIngredient.create({
-                data: {
-                  recipeId: recipe.id,
-                  foodItemId: targetFoodItemId,
-                  quantity: Number(ing.quantity || 100),
-                  unit: ing.unit || 'g',
-                },
-              });
-            }
+            await tx.recipeIngredient.create({
+              data: {
+                recipeId: recipe.id,
+                foodItemId: targetFoodItemId,
+                quantity: Number(ing.quantity || 100),
+                unit: ing.unit || 'g',
+              },
+            });
           }
 
           return recipe;
@@ -276,6 +297,9 @@ export class SyncService {
         });
 
         if (existing) {
+          if (existing.userId !== userId) {
+            throw new ConflictException('Conflitto clientSideId: misurazione già associata a un altro utente.');
+          }
           return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existing.id };
         }
 
@@ -320,8 +344,20 @@ export class SyncService {
         const loggedAt = p.loggedAt || p.date ? new Date(p.loggedAt || p.date) : new Date(mutation.timestamp);
 
         // Risoluzione flessibile FoodItem (via id, clientSideId o (source, externalId))
-        let resolvedFoodItemId = p.foodItemId;
-        if (!resolvedFoodItemId && p.foodItemClientSideId) {
+        let resolvedFoodItemId: string | undefined;
+        if (p.foodItemId) {
+          const food = await this.prisma.foodItem.findFirst({
+            where: {
+              id: String(p.foodItemId),
+              deletedAt: null,
+              OR: [{ userId }, { userId: null }],
+            },
+          });
+          if (!food) {
+            throw new ForbiddenException(`Alimento non trovato o non autorizzato (${p.foodItemId}).`);
+          }
+          resolvedFoodItemId = food.id;
+        } else if (p.foodItemClientSideId) {
           const food = await this.prisma.foodItem.findUnique({
             where: {
               userId_clientSideId: {
@@ -330,9 +366,11 @@ export class SyncService {
               },
             },
           });
-          resolvedFoodItemId = food?.id;
-        }
-        if (!resolvedFoodItemId && (p.source || p.externalSource) && (p.externalId || p.barcode)) {
+          if (!food || food.deletedAt) {
+            throw new BadRequestException(`Alimento offline non trovato (${p.foodItemClientSideId}).`);
+          }
+          resolvedFoodItemId = food.id;
+        } else if ((p.source || p.externalSource) && (p.externalId || p.barcode)) {
           const source = p.source || p.externalSource || 'OPEN_FOOD_FACTS';
           const externalId = String(p.externalId || p.barcode).trim();
           const globalFood = await this.prisma.foodItem.findFirst({
@@ -347,8 +385,20 @@ export class SyncService {
         }
 
         // Risoluzione flessibile MealSlot
-        let resolvedMealSlotId = p.mealSlotId;
-        if (!resolvedMealSlotId && p.mealSlotClientSideId) {
+        let resolvedMealSlotId: string | undefined;
+        if (p.mealSlotId) {
+          const slot = await this.prisma.mealSlot.findFirst({
+            where: {
+              id: String(p.mealSlotId),
+              userId,
+              deletedAt: null,
+            },
+          });
+          if (!slot) {
+            throw new ForbiddenException(`Slot pasto non trovato o non autorizzato (${p.mealSlotId}).`);
+          }
+          resolvedMealSlotId = slot.id;
+        } else if (p.mealSlotClientSideId) {
           const slot = await this.prisma.mealSlot.findUnique({
             where: {
               userId_clientSideId: {
@@ -357,12 +407,27 @@ export class SyncService {
               },
             },
           });
-          resolvedMealSlotId = slot?.id;
+          if (!slot || slot.deletedAt) {
+            throw new BadRequestException(`Slot pasto offline non trovato (${p.mealSlotClientSideId}).`);
+          }
+          resolvedMealSlotId = slot.id;
         }
 
         // Risoluzione flessibile Recipe
-        let resolvedRecipeId = p.recipeId;
-        if (!resolvedRecipeId && p.recipeClientSideId) {
+        let resolvedRecipeId: string | undefined;
+        if (p.recipeId) {
+          const recipe = await this.prisma.recipe.findFirst({
+            where: {
+              id: String(p.recipeId),
+              userId,
+              deletedAt: null,
+            },
+          });
+          if (!recipe) {
+            throw new ForbiddenException(`Ricetta non trovata o non autorizzata (${p.recipeId}).`);
+          }
+          resolvedRecipeId = recipe.id;
+        } else if (p.recipeClientSideId) {
           const recipe = await this.prisma.recipe.findUnique({
             where: {
               userId_clientSideId: {
@@ -371,8 +436,17 @@ export class SyncService {
               },
             },
           });
-          resolvedRecipeId = recipe?.id;
+          if (!recipe || recipe.deletedAt) {
+            throw new BadRequestException(`Ricetta offline non trovata (${p.recipeClientSideId}).`);
+          }
+          resolvedRecipeId = recipe.id;
         }
+
+        const toOptionalFiniteNumber = (val: unknown): number | null => {
+          if (val === undefined || val === null || val === '') return null;
+          const num = Number(val);
+          return Number.isFinite(num) ? num : null;
+        };
 
         const created = await this.prisma.nutritionLog.create({
           data: {
@@ -388,10 +462,10 @@ export class SyncService {
             recipeNameSnapshot: p.recipeNameSnapshot,
             quantityG: Number(p.quantityG || 100),
             caloriesConsumed: Number(p.caloriesConsumed || p.calories || 0),
-            proteinConsumed: p.proteinConsumed !== undefined ? Number(p.proteinConsumed) : null,
-            carbsConsumed: p.carbsConsumed !== undefined ? Number(p.carbsConsumed) : null,
-            fatConsumed: p.fatConsumed !== undefined ? Number(p.fatConsumed) : null,
-            fiberConsumed: p.fiberConsumed !== undefined && p.fiberConsumed !== null ? Number(p.fiberConsumed) : null,
+            proteinConsumed: toOptionalFiniteNumber(p.proteinConsumed),
+            carbsConsumed: toOptionalFiniteNumber(p.carbsConsumed),
+            fatConsumed: toOptionalFiniteNumber(p.fatConsumed),
+            fiberConsumed: toOptionalFiniteNumber(p.fiberConsumed),
             clientUpdatedAt: safeClientUpdatedAt,
           },
         });
@@ -405,6 +479,9 @@ export class SyncService {
         });
 
         if (existing) {
+          if (existing.userId !== userId) {
+            throw new ConflictException('Conflitto clientSideId: workout log già associato a un altro utente.');
+          }
           return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existing.id };
         }
 
@@ -445,13 +522,9 @@ export class SyncService {
           this.logger.warn(`Offline sync: ${weightResolution.weightWarning} (>90 giorni) per utente ${userId}`);
         }
 
-        const rawWallClock = p.durationMinutes
-          ? Number(p.durationMinutes)
-          : Math.max(1, Math.round((finishedAt.getTime() - startedAt.getTime()) / 60000));
-
         // Clamping non-critical fields con warning nel logger (per non bloccare sync utente)
         const clamp = (val: number | null | undefined, min: number, max: number, field: string): number | null => {
-          if (val === undefined || val === null || isNaN(val)) return null;
+          if (val === undefined || val === null || !Number.isFinite(val)) return null;
           if (val < min) {
             this.logger.warn(`Offline sync clamped ${field} from ${val} to min ${min} for user ${userId}`);
             return min;
@@ -462,6 +535,20 @@ export class SyncService {
           }
           return val;
         };
+
+        const hasValidDurationMinutes =
+          p.durationMinutes !== undefined &&
+          p.durationMinutes !== null &&
+          p.durationMinutes !== '' &&
+          Number.isFinite(Number(p.durationMinutes));
+        const clampedDurationMinutes = hasValidDurationMinutes
+          ? clamp(Math.round(Number(p.durationMinutes)), 1, 1440, 'durationMinutes')
+          : null;
+
+        const diffMinutesRaw = Math.round((finishedAt.getTime() - startedAt.getTime()) / 60000);
+        const rawWallClock =
+          clampedDurationMinutes ??
+          (Number.isFinite(diffMinutesRaw) ? Math.max(1, Math.min(1440, diffMinutesRaw)) : 60);
 
         const ALLOWED_SET_TYPES = ['WARMUP', 'WORKING', 'DROPSET', 'FAILURE'];
         const exercises = Array.isArray(p.exercises) ? p.exercises : [];
@@ -551,7 +638,7 @@ export class SyncService {
           wallClockDurationMinutes: rawWallClock,
         });
 
-        const finalDurationMinutes = p.durationMinutes ? Number(p.durationMinutes) : expenditure.finalDurationMinutes;
+        const finalDurationMinutes = clampedDurationMinutes ?? expenditure.finalDurationMinutes;
 
         // Tutela fisiologica: se età sconosciuta (birthDate == null), minorenne (<18) o peso sconosciuto => stima MET adulti bloccata
         const user = await this.prisma.user.findUnique({
@@ -573,6 +660,15 @@ export class SyncService {
           ? clamp(rawManualCalories, 0, 10000, 'manualCaloriesBurned')
           : null;
 
+        const hasValidCaloriesBurned =
+          p.caloriesBurned !== undefined &&
+          p.caloriesBurned !== null &&
+          p.caloriesBurned !== '' &&
+          Number.isFinite(Number(p.caloriesBurned));
+        const clampedCaloriesBurned = hasValidCaloriesBurned
+          ? clamp(Number(p.caloriesBurned), 0, 10000, 'caloriesBurned')
+          : null;
+
         let finalCalories: number | null = null;
         let finalGrossCalories: number | null = null;
         let calorieModelVersion = 1;
@@ -582,7 +678,7 @@ export class SyncService {
           finalGrossCalories = null;
           calorieModelVersion = 2;
         } else if (isEligibleForAutoCalories) {
-          finalCalories = p.caloriesBurned ? Number(p.caloriesBurned) : expenditure.caloriesBurned;
+          finalCalories = clampedCaloriesBurned !== null ? clampedCaloriesBurned : expenditure.caloriesBurned;
           finalGrossCalories = expenditure.grossCaloriesBurned;
           calorieModelVersion = 2;
         } else {
@@ -644,6 +740,9 @@ export class SyncService {
         });
 
         if (existing) {
+          if (existing.userId !== userId) {
+            throw new ConflictException('Conflitto clientSideId: documento già associato a un altro utente.');
+          }
           return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existing.id };
         }
 

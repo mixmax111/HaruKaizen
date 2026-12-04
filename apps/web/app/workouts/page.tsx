@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
 import { apiClient } from '../../lib/api';
-import { Dumbbell, Plus, CheckCircle, Play, UploadCloud } from 'lucide-react';
+import { Dumbbell, Plus, Play, UploadCloud, AlertCircle } from 'lucide-react';
 import { SmartImportModal } from '../../components/modals/smart-import-modal';
 import { CsvPortabilityModal } from '../../components/portability/CsvPortabilityModal';
 
@@ -13,6 +13,7 @@ export default function WorkoutsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPortabilityModalOpen, setIsPortabilityModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const fetchWorkouts = async () => {
     try {
@@ -20,57 +21,146 @@ export default function WorkoutsPage() {
         apiClient.get('/workout/plans'),
         apiClient.get('/workout/logs'),
       ]);
+      setErrorMessage(null);
       setPlans(plansRes.data?.data || plansRes.data || []);
       setLogs(logsRes.data?.data || logsRes.data || []);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch workouts:', err);
+      setErrorMessage(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Impossibile caricare le schede di allenamento.'
+      );
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchWorkouts();
+    void fetchWorkouts();
   }, []);
 
   const handleActivatePlan = async (planId: string) => {
-    await apiClient.post(`/workout/plans/${planId}/activate`);
-    fetchWorkouts();
+    setErrorMessage(null);
+    try {
+      await apiClient.post(`/workout/plans/${planId}/activate`);
+      await fetchWorkouts();
+    } catch (err: any) {
+      console.error('Failed to activate workout plan:', err);
+      setErrorMessage(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Errore durante l\'attivazione della scheda.'
+      );
+    }
   };
 
   const handleSaveImportedPlan = async (parsedData: any[]) => {
-    // Raggruppa per giorno
-    const daysMap: Record<string, any[]> = {};
-    parsedData.forEach((row) => {
-      if (!daysMap[row.day]) daysMap[row.day] = [];
-      daysMap[row.day].push({
-        exerciseId: 'seed-panca-piana-con-bilanciere', // Fallback ID esercizio verificato
-        orderIndex: 1,
-        sets: row.sets,
-        repsTarget: row.reps,
-        weightTarget: row.weight,
-        restSeconds: 90,
+    setErrorMessage(null);
+    try {
+      const exercisesRes = await apiClient.get('/exercises');
+      const catalog: Array<{ id: string; name: string }> =
+        exercisesRes.data?.data || exercisesRes.data || [];
+
+      const exerciseLookup = new Map<string, string>();
+      for (const ex of catalog) {
+        if (ex?.name && ex?.id) {
+          exerciseLookup.set(ex.name.trim().toLowerCase(), ex.id);
+        }
+      }
+
+      const resolveExerciseId = async (rawName: string): Promise<string> => {
+        const cleanName = String(rawName || '').trim() || 'Esercizio';
+        const normalized = cleanName.toLowerCase();
+
+        const exact = exerciseLookup.get(normalized);
+        if (exact) return exact;
+
+        const partial = catalog.find((ex) => {
+          const catalogName = ex.name?.trim().toLowerCase() || '';
+          return (
+            catalogName.includes(normalized) || normalized.includes(catalogName)
+          );
+        });
+        if (partial?.id) {
+          exerciseLookup.set(normalized, partial.id);
+          return partial.id;
+        }
+
+        try {
+          const createdRes = await apiClient.post('/exercises', {
+            name: cleanName,
+            category: 'CHEST',
+            defaultMetValue: 5.0,
+          });
+          const created = createdRes.data?.data || createdRes.data;
+          if (created?.id) {
+            exerciseLookup.set(normalized, created.id);
+            catalog.push({ id: created.id, name: created.name || cleanName });
+            return created.id;
+          }
+        } catch (createErr) {
+          console.warn(`Impossibile creare esercizio "${cleanName}":`, createErr);
+        }
+
+        if (catalog[0]?.id) {
+          return catalog[0].id;
+        }
+
+        throw new Error(
+          `Impossibile risolvere l'esercizio "${cleanName}" dal catalogo.`
+        );
+      };
+
+      // Raggruppa per giorno con orderIndex sequenziale
+      const daysMap: Record<string, any[]> = {};
+      for (const row of parsedData) {
+        const dayName = String(row.day || 'Giorno A').trim() || 'Giorno A';
+        if (!daysMap[dayName]) daysMap[dayName] = [];
+        const exerciseId = await resolveExerciseId(row.exercise);
+        daysMap[dayName].push({
+          exerciseId,
+          orderIndex: daysMap[dayName].length + 1,
+          sets: Math.min(50, Math.max(1, Math.round(Number(row.sets) || 3))),
+          repsTarget: String(row.reps || '8-12'),
+          weightTarget: row.weight ? String(row.weight) : undefined,
+          restSeconds: 90,
+        });
+      }
+
+      const workoutDays = Object.keys(daysMap).map((dayName, idx) => ({
+        name: dayName,
+        orderIndex: idx + 1,
+        exercises: daysMap[dayName],
+      }));
+
+      await apiClient.post('/workout/plans', {
+        name: 'Nuova Scheda Importata',
+        isActive: true,
+        workoutDays,
       });
-    });
 
-    const workoutDays = Object.keys(daysMap).map((dayName, idx) => ({
-      name: dayName,
-      orderIndex: idx + 1,
-      exercises: daysMap[dayName],
-    }));
-
-    await apiClient.post('/workout/plans', {
-      name: 'Nuova Scheda Importata',
-      isActive: true,
-      workoutDays,
-    });
-
-    fetchWorkouts();
+      await fetchWorkouts();
+    } catch (err: any) {
+      console.error('Failed to save imported workout plan:', err);
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        'Errore durante il salvataggio della scheda importata.';
+      setErrorMessage(msg);
+      throw err;
+    }
   };
 
   return (
     <AppLayout>
       <div className="flex flex-col gap-6">
+        {errorMessage && (
+          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center gap-2">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">

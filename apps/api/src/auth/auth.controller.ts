@@ -75,6 +75,7 @@ export class AuthController {
     return this.authService.refreshTokens(user);
   }
 
+  @Public()
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   logout(@Res({ passthrough: true }) res: Response) {

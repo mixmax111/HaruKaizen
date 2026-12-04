@@ -12,7 +12,6 @@ import {
   Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   COLORS,
   API_BASE_URL,
@@ -20,7 +19,7 @@ import {
   setDynamicApiBaseUrl,
   resetDynamicApiBaseUrl,
 } from '../../src/config';
-import { clearAuthTokens } from '../../src/services/api';
+import { apiClient, clearAuthTokens, getAccessToken } from '../../src/services/api';
 import { offlineSyncService } from '../../src/services/offlineSyncQueue';
 import { hapticFeedback } from '../../src/utils/haptics';
 
@@ -107,47 +106,34 @@ export default function MobileProfileScreen() {
   const loadProfileData = async () => {
     setIsLoading(true);
     try {
-      const token = await AsyncStorage.getItem('@harukaizen:auth_token');
+      const token = await getAccessToken();
       if (!token) {
         router.replace('/(auth)/login');
         return;
       }
 
-      // 1. Fetch Dati Utente
-      const userRes = await fetch(`${API_BASE_URL}/users/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      if (userRes.status === 401) {
-        await clearAuthTokens();
-        router.replace('/(auth)/login');
-        return;
-      }
-
-      if (userRes.ok) {
-        const userData = await userRes.json();
-        const user = userData?.data || userData;
-
+      // 1. Fetch Dati Utente tramite apiClient centralizzato (con refresh token automatico su 401)
+      const userRes = await apiClient.get('/users/me');
+      const user = userRes.data?.data || userRes.data;
+      if (user) {
         setEmail(user.email || '');
         setRole(user.role || 'USER');
         if (user.heightCm) setHeightCm(String(user.heightCm));
         if (user.sex) setSex(user.sex);
         if (user.birthDate) {
           const d = new Date(user.birthDate);
-          setBirthDate(d.toISOString().split('T')[0]);
+          if (!isNaN(d.getTime())) {
+            setBirthDate(d.toISOString().split('T')[0]);
+          }
         }
         if (user.lifestyleMultiplier) setLifestyleMultiplier(String(user.lifestyleMultiplier));
         if (user.userSettings?.targetWeightKg) setTargetWeightKg(String(user.userSettings.targetWeightKg));
       }
 
       // 2. Fetch Impostazioni AI & BYOK
-      const settingsRes = await fetch(`${API_BASE_URL}/settings`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      if (settingsRes.ok) {
-        const sData = await settingsRes.json();
-        const settings = sData?.data || sData;
+      try {
+        const settingsRes = await apiClient.get('/settings');
+        const settings = settingsRes.data?.data || settingsRes.data;
         if (settings) {
           const prov = settings.preferredLlmProvider || 'gemini';
           setPreferredProvider(prov);
@@ -159,24 +145,29 @@ export default function MobileProfileScreen() {
             setModelPreset('custom');
           }
         }
+      } catch (settingsErr: any) {
+        if (settingsErr?.response?.status === 401) throw settingsErr;
       }
 
       // 3. Fetch Ultima Misurazione Peso
-      const measRes = await fetch(`${API_BASE_URL}/measurements`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      if (measRes.ok) {
-        const measData = await measRes.json();
-        const list = measData?.data || measData;
+      try {
+        const measRes = await apiClient.get('/measurements');
+        const list = measRes.data?.data || measRes.data;
         if (Array.isArray(list) && list.length > 0) {
           const latest = list[0];
           if (latest.weightKg) {
             setWeightKg(String(latest.weightKg));
           }
         }
+      } catch (measErr: any) {
+        if (measErr?.response?.status === 401) throw measErr;
       }
     } catch (err: any) {
+      if (err?.response?.status === 401) {
+        await clearAuthTokens();
+        router.replace('/(auth)/login');
+        return;
+      }
       console.warn('Errore caricamento profilo:', err);
     } finally {
       setIsLoading(false);
@@ -189,7 +180,7 @@ export default function MobileProfileScreen() {
     await hapticFeedback.medium();
 
     try {
-      const token = await AsyncStorage.getItem('@harukaizen:auth_token');
+      const token = await getAccessToken();
       if (!token) {
         router.replace('/(auth)/login');
         return;
@@ -197,50 +188,42 @@ export default function MobileProfileScreen() {
 
       // 1. Salva dati biometrici di base su /users/me
       const patchUser: Record<string, any> = {};
-      if (heightCm.trim()) patchUser.heightCm = Number(heightCm.trim());
+      if (heightCm.trim()) {
+        const parsedHeight = Number(heightCm.trim().replace(',', '.'));
+        if (isNaN(parsedHeight) || parsedHeight <= 0) {
+          throw new Error('Altezza non valida. Inserisci un numero positivo in cm.');
+        }
+        patchUser.heightCm = parsedHeight;
+      }
       if (sex) patchUser.sex = sex;
-      if (birthDate.trim()) patchUser.birthDate = birthDate.trim();
+      if (birthDate.trim()) {
+        const parsedBirth = new Date(birthDate.trim());
+        if (isNaN(parsedBirth.getTime())) {
+          throw new Error('Data di nascita non valida (usa formato YYYY-MM-DD).');
+        }
+        patchUser.birthDate = birthDate.trim();
+      }
       if (lifestyleMultiplier) patchUser.lifestyleMultiplier = Number(lifestyleMultiplier);
 
-      const userRes = await fetch(`${API_BASE_URL}/users/me`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(patchUser),
-      });
-
-      if (!userRes.ok) {
-        const errData = await userRes.json();
-        throw new Error(errData?.error?.message || errData?.message || 'Errore salvataggio biometria.');
-      }
+      await apiClient.patch('/users/me', patchUser);
 
       // 2. Salva peso corrente se modificato con outbox offline idempotente
       if (weightKg.trim()) {
         const parsedWeight = Number(weightKg.trim().replace(',', '.'));
         if (!isNaN(parsedWeight) && parsedWeight > 0) {
+          const measurementPayload = {
+            weightKg: parsedWeight,
+            recordedAt: new Date().toISOString(),
+          };
           try {
-            const mRes = await fetch(`${API_BASE_URL}/measurements`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({
-                weightKg: parsedWeight,
-                recordedAt: new Date().toISOString(),
-              }),
-            });
-            if (!mRes.ok) {
-              throw new Error(`HTTP ${mRes.status}`);
+            await apiClient.post('/measurements', measurementPayload);
+          } catch (e: any) {
+            const status = e?.response?.status;
+            if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+              throw e;
             }
-          } catch (e) {
             console.warn('Rete non disponibile: inserimento misurazione in Outbox offline');
-            await offlineSyncService.enqueue('CREATE_MEASUREMENT', {
-              weightKg: parsedWeight,
-              recordedAt: new Date().toISOString(),
-            });
+            await offlineSyncService.enqueue('CREATE_MEASUREMENT', measurementPayload);
           }
         }
       }
@@ -276,14 +259,7 @@ export default function MobileProfileScreen() {
         settingsPayload.llmApiKey = llmApiKey.trim();
       }
 
-      await fetch(`${API_BASE_URL}/settings`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(settingsPayload),
-      });
+      await apiClient.patch('/settings', settingsPayload);
 
       if (llmApiKey.trim()) {
         setHasExistingKey(true);
@@ -294,7 +270,12 @@ export default function MobileProfileScreen() {
       setStatusMessage('✓ Telemetria e Sovereign AI sincronizzate con successo.');
       Alert.alert('Salvataggio Completato', 'I parametri biometrici e la configurazione AI del nodo sono stati aggiornati.');
     } catch (err: any) {
-      Alert.alert('Errore Salvataggio', err.message || 'Impossibile aggiornare i parametri.');
+      const msg =
+        err?.response?.data?.error?.message ||
+        err?.response?.data?.message ||
+        err?.message ||
+        'Impossibile aggiornare i parametri.';
+      Alert.alert('Errore Salvataggio', msg);
     } finally {
       setIsSaving(false);
     }
@@ -312,13 +293,7 @@ export default function MobileProfileScreen() {
           onPress: async () => {
             await hapticFeedback.medium();
             try {
-              const token = await AsyncStorage.getItem('@harukaizen:auth_token');
-              if (token) {
-                await fetch(`${API_BASE_URL}/auth/logout`, {
-                  method: 'POST',
-                  headers: { Authorization: `Bearer ${token}` },
-                });
-              }
+              await apiClient.post('/auth/logout');
             } catch {
               // Ignore network error on logout
             } finally {

@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueuedWorkoutLog, QueuedPhotoUpload, QueuedNutritionLog } from '../types/sync';
 import * as FileSystem from 'expo-file-system/legacy';
 import { API_BASE_URL } from '../config';
+import { apiClient, getAccessToken } from '../services/api';
 import { syncTracer, SyncLogEntry } from '../utils/syncTracer';
 
 const STORAGE_KEY = 'harukaizen_offline_sync_store_v1';
@@ -55,14 +56,16 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
   },
 
   enqueueWorkout: async (workout) => {
-    const nextQueue = [...get().workoutQueue, { ...workout, retryCount: 0 }];
-    set({ workoutQueue: nextQueue });
+    set((state) => ({
+      workoutQueue: [...state.workoutQueue, { ...workout, retryCount: 0 }],
+    }));
     await saveStateToStorage(get());
   },
 
   addPendingWorkoutLog: async (workout) => {
-    const nextQueue = [...get().workoutQueue, { ...workout, retryCount: 0 }];
-    set({ workoutQueue: nextQueue });
+    set((state) => ({
+      workoutQueue: [...state.workoutQueue, { ...workout, retryCount: 0 }],
+    }));
     await saveStateToStorage(get());
 
     await syncTracer.recordEvent({
@@ -76,15 +79,17 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
   },
 
   enqueuePhoto: async (photo) => {
-    const nextQueue = [...get().photoQueue, { ...photo, retryCount: 0 }];
-    set({ photoQueue: nextQueue });
+    set((state) => ({
+      photoQueue: [...state.photoQueue, { ...photo, retryCount: 0 }],
+    }));
     await saveStateToStorage(get());
   },
 
   // Action ufficiale per Ghosting Camera: registra solo l'URI del file su disco (MAI Base64)
   addPendingMediaUpload: async (photo) => {
-    const nextQueue = [...get().photoQueue, { ...photo, retryCount: 0 }];
-    set({ photoQueue: nextQueue });
+    set((state) => ({
+      photoQueue: [...state.photoQueue, { ...photo, retryCount: 0 }],
+    }));
     await saveStateToStorage(get());
 
     await syncTracer.recordEvent({
@@ -98,8 +103,9 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
   },
 
   enqueueNutrition: async (nutrition) => {
-    const nextQueue = [...get().nutritionQueue, { ...nutrition, retryCount: 0 }];
-    set({ nutritionQueue: nextQueue });
+    set((state) => ({
+      nutritionQueue: [...state.nutritionQueue, { ...nutrition, retryCount: 0 }],
+    }));
     await saveStateToStorage(get());
   },
 
@@ -115,33 +121,40 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
     let successCount = 0;
     let failedCount = 0;
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-    };
+    const workoutSnapshot = get().workoutQueue;
+    const nutritionSnapshot = get().nutritionQueue;
+    const photoSnapshot = get().photoQueue;
 
-    // 1. Sincronizzazione Workouts
-    const remainingWorkouts: QueuedWorkoutLog[] = [];
-    for (const workout of get().workoutQueue) {
-      const startT = Date.now();
-      try {
-        const res = await fetch(`${API_BASE_URL}/workouts/logs`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            clientSyncId: workout.clientSyncId,
-            workoutPlanId: workout.workoutPlanId,
-            name: workout.name,
-            notes: workout.notes,
-            clientCapturedAt: workout.clientCapturedAt,
-            exercises: workout.exercises,
-          }),
-        });
+    const succeededWorkoutIds = new Set<string>();
+    const failedWorkoutIds = new Set<string>();
+    const succeededNutritionIds = new Set<string>();
+    const failedNutritionIds = new Set<string>();
+    const succeededPhotoIds = new Set<string>();
+    const failedPhotoIds = new Set<string>();
 
-        const durationMs = Date.now() - startT;
+    try {
+      const explicitAuthHeader = authToken ? { Authorization: `Bearer ${authToken}` } : undefined;
 
-        if (res.ok || res.status === 409) {
+      // 1. Sincronizzazione Workouts
+      for (const workout of workoutSnapshot) {
+        const startT = Date.now();
+        try {
+          const res = await apiClient.post(
+            '/workouts/logs',
+            {
+              clientSyncId: workout.clientSyncId,
+              workoutPlanId: workout.workoutPlanId,
+              name: workout.name,
+              notes: workout.notes,
+              clientCapturedAt: workout.clientCapturedAt,
+              exercises: workout.exercises,
+            },
+            explicitAuthHeader ? { headers: explicitAuthHeader } : undefined
+          );
+
+          const durationMs = Date.now() - startT;
           successCount++;
+          succeededWorkoutIds.add(workout.clientSyncId);
           await syncTracer.recordEvent({
             type: 'WORKOUT',
             status: 'SUCCESS',
@@ -149,57 +162,70 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
             clientSyncId: workout.clientSyncId,
             durationMs,
           });
-        } else {
-          remainingWorkouts.push({ ...workout, retryCount: workout.retryCount + 1 });
-          failedCount++;
-          await syncTracer.recordEvent({
-            type: 'WORKOUT',
-            status: 'FAILED',
-            httpStatus: res.status,
-            clientSyncId: workout.clientSyncId,
-            errorMessage: `HTTP ${res.status}: ${res.statusText}`,
-            durationMs,
-          });
+        } catch (err: any) {
+          const durationMs = Date.now() - startT;
+          const status = err?.response?.status;
+          if (status === 409) {
+            successCount++;
+            succeededWorkoutIds.add(workout.clientSyncId);
+            await syncTracer.recordEvent({
+              type: 'WORKOUT',
+              status: 'SUCCESS',
+              httpStatus: 409,
+              clientSyncId: workout.clientSyncId,
+              durationMs,
+            });
+          } else {
+            failedCount++;
+            failedWorkoutIds.add(workout.clientSyncId);
+            await syncTracer.recordEvent({
+              type: 'WORKOUT',
+              status: 'FAILED',
+              httpStatus: status,
+              clientSyncId: workout.clientSyncId,
+              errorMessage: status
+                ? `HTTP ${status}: ${err?.response?.data?.message || err?.message}`
+                : err?.message || 'Network request failed (offline / unreachable)',
+              durationMs,
+            });
+          }
         }
-      } catch (err: any) {
-        remainingWorkouts.push({ ...workout, retryCount: workout.retryCount + 1 });
-        failedCount++;
-        await syncTracer.recordEvent({
-          type: 'WORKOUT',
-          status: 'FAILED',
-          clientSyncId: workout.clientSyncId,
-          errorMessage: err?.message || 'Network request failed (offline / unreachable)',
-          durationMs: Date.now() - startT,
-        });
       }
-    }
 
-    // 2. Sincronizzazione Nutrizione
-    const remainingNutrition: QueuedNutritionLog[] = [];
-    for (const item of get().nutritionQueue) {
-      const startT = Date.now();
-      try {
-        const res = await fetch(`${API_BASE_URL}/nutrition/logs`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            clientSyncId: item.clientSyncId,
-            foodName: item.foodName,
-            barcode: item.barcode,
-            calories: item.calories,
-            proteins: item.proteins,
-            carbs: item.carbs,
-            fats: item.fats,
-            grams: item.grams,
+      // 2. Sincronizzazione Nutrizione (chiavi allineate a CreateNutritionLogDto)
+      for (const item of nutritionSnapshot) {
+        const startT = Date.now();
+        try {
+          const nutritionPayload: Record<string, any> = {
+            clientSideId: item.clientSyncId,
+            clientUpdatedAt: item.clientUpdatedAt || item.clientCapturedAt,
+            loggedAt: item.clientCapturedAt,
+            customFoodName: item.customFoodName || item.foodName || 'Alimento',
+            caloriesConsumed: item.calories,
+            proteinConsumed: item.proteins,
+            carbsConsumed: item.carbs,
+            fatConsumed: item.fats,
+            quantityG: item.grams,
             mealType: item.mealType,
-            date: item.clientCapturedAt,
-          }),
-        });
+          };
+          if (item.fiberConsumed !== undefined) {
+            nutritionPayload.fiberConsumed = item.fiberConsumed;
+          }
+          if (item.foodItemId) nutritionPayload.foodItemId = item.foodItemId;
+          if (item.mealSlotId) nutritionPayload.mealSlotId = item.mealSlotId;
+          if (item.recipeId) nutritionPayload.recipeId = item.recipeId;
+          if (item.entryType) nutritionPayload.entryType = item.entryType;
+          if (item.recipeNameSnapshot) nutritionPayload.recipeNameSnapshot = item.recipeNameSnapshot;
 
-        const durationMs = Date.now() - startT;
+          const res = await apiClient.post(
+            '/nutrition/logs',
+            nutritionPayload,
+            explicitAuthHeader ? { headers: explicitAuthHeader } : undefined
+          );
 
-        if (res.ok || res.status === 409) {
+          const durationMs = Date.now() - startT;
           successCount++;
+          succeededNutritionIds.add(item.clientSyncId);
           await syncTracer.recordEvent({
             type: 'NUTRITION',
             status: 'SUCCESS',
@@ -207,119 +233,155 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
             clientSyncId: item.clientSyncId,
             durationMs,
           });
-        } else {
-          remainingNutrition.push({ ...item, retryCount: item.retryCount + 1 });
-          failedCount++;
-          await syncTracer.recordEvent({
-            type: 'NUTRITION',
-            status: 'FAILED',
-            httpStatus: res.status,
-            clientSyncId: item.clientSyncId,
-            errorMessage: `HTTP ${res.status}`,
-            durationMs,
-          });
+        } catch (err: any) {
+          const durationMs = Date.now() - startT;
+          const status = err?.response?.status;
+          if (status === 409) {
+            successCount++;
+            succeededNutritionIds.add(item.clientSyncId);
+            await syncTracer.recordEvent({
+              type: 'NUTRITION',
+              status: 'SUCCESS',
+              httpStatus: 409,
+              clientSyncId: item.clientSyncId,
+              durationMs,
+            });
+          } else {
+            failedCount++;
+            failedNutritionIds.add(item.clientSyncId);
+            await syncTracer.recordEvent({
+              type: 'NUTRITION',
+              status: 'FAILED',
+              httpStatus: status,
+              clientSyncId: item.clientSyncId,
+              errorMessage: status
+                ? `HTTP ${status}: ${err?.response?.data?.message || err?.message}`
+                : err?.message || 'Network request failed',
+              durationMs,
+            });
+          }
         }
-      } catch (err: any) {
-        remainingNutrition.push({ ...item, retryCount: item.retryCount + 1 });
-        failedCount++;
-        await syncTracer.recordEvent({
-          type: 'NUTRITION',
-          status: 'FAILED',
-          clientSyncId: item.clientSyncId,
-          errorMessage: err?.message || 'Network request failed',
-          durationMs: Date.now() - startT,
-        });
       }
-    }
 
-    // 3. Sincronizzazione Foto Progressi (Multipart upload con expo-file-system)
-    const remainingPhotos: QueuedPhotoUpload[] = [];
-    for (const photo of get().photoQueue) {
-      const startT = Date.now();
-      try {
-        const fileInfo = await FileSystem.getInfoAsync(photo.localFileUri);
-        if (!fileInfo.exists) {
-          // File non trovato su disco, rimuovi per non bloccare la coda
-          continue;
-        }
-
-        const uploadParameters: Record<string, string> = {
-          clientSyncId: photo.clientSyncId,
-          clientCapturedAt: photo.clientCapturedAt,
-          category: photo.category,
-          notes: photo.notes || '',
-        };
-
-        if (photo.weightKg !== undefined && photo.weightKg !== null) {
-          uploadParameters.weightKg = String(photo.weightKg);
-        }
-
-        const uploadResponse = await FileSystem.uploadAsync(
-          `${API_BASE_URL}/media/progress/upload`,
-          photo.localFileUri,
-          {
-            httpMethod: 'POST',
-            uploadType: FileSystem.FileSystemUploadType.MULTIPART,
-            fieldName: 'file',
-            parameters: uploadParameters,
-            headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+      // 3. Sincronizzazione Foto Progressi (Multipart upload con expo-file-system)
+      for (const photo of photoSnapshot) {
+        const startT = Date.now();
+        try {
+          const fileInfo = await FileSystem.getInfoAsync(photo.localFileUri);
+          if (!fileInfo.exists) {
+            // File non trovato su disco, rimuovi per non bloccare la coda
+            succeededPhotoIds.add(photo.clientSyncId);
+            continue;
           }
-        );
 
-        const durationMs = Date.now() - startT;
+          const uploadParameters: Record<string, string> = {
+            clientSyncId: photo.clientSyncId,
+            clientCapturedAt: photo.clientCapturedAt,
+            category: photo.category,
+            notes: photo.notes || '',
+          };
 
-        if (uploadResponse.status >= 200 && uploadResponse.status < 300) {
-          // REGOLA DI BUSINESS: Garbage Collection manuale - elimina fisicamente il file solo dopo il 200 OK
-          try {
-            await FileSystem.deleteAsync(photo.localFileUri, { idempotent: true });
-          } catch (delErr) {
-            console.warn('Errore eliminazione file temporaneo post-upload:', delErr);
+          if (photo.weightKg !== undefined && photo.weightKg !== null) {
+            uploadParameters.weightKg = String(photo.weightKg);
           }
-          successCount++;
+
+          let activeToken = authToken || (await getAccessToken());
+          let uploadResponse = await FileSystem.uploadAsync(
+            `${API_BASE_URL}/media/progress/upload`,
+            photo.localFileUri,
+            {
+              httpMethod: 'POST',
+              uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+              fieldName: 'file',
+              parameters: uploadParameters,
+              headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
+            }
+          );
+
+          // Se 401 su upload multipart e non è stato passato token fisso, forza il refresh tramite apiClient e riprova una volta
+          if (uploadResponse.status === 401 && !authToken) {
+            await apiClient.get('/users/me').catch(() => null);
+            const refreshedToken = await getAccessToken();
+            if (refreshedToken && refreshedToken !== activeToken) {
+              activeToken = refreshedToken;
+              uploadResponse = await FileSystem.uploadAsync(
+                `${API_BASE_URL}/media/progress/upload`,
+                photo.localFileUri,
+                {
+                  httpMethod: 'POST',
+                  uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+                  fieldName: 'file',
+                  parameters: uploadParameters,
+                  headers: { Authorization: `Bearer ${activeToken}` },
+                }
+              );
+            }
+          }
+
+          const durationMs = Date.now() - startT;
+
+          if (uploadResponse.status >= 200 && uploadResponse.status < 300) {
+            // REGOLA DI BUSINESS: Garbage Collection manuale - elimina fisicamente il file solo dopo il 200 OK
+            try {
+              await FileSystem.deleteAsync(photo.localFileUri, { idempotent: true });
+            } catch (delErr) {
+              console.warn('Errore eliminazione file temporaneo post-upload:', delErr);
+            }
+            successCount++;
+            succeededPhotoIds.add(photo.clientSyncId);
+            await syncTracer.recordEvent({
+              type: 'PHOTO',
+              status: 'SUCCESS',
+              httpStatus: uploadResponse.status,
+              clientSyncId: photo.clientSyncId,
+              durationMs,
+            });
+          } else {
+            failedCount++;
+            failedPhotoIds.add(photo.clientSyncId);
+            await syncTracer.recordEvent({
+              type: 'PHOTO',
+              status: 'FAILED',
+              httpStatus: uploadResponse.status,
+              clientSyncId: photo.clientSyncId,
+              errorMessage: `Upload status ${uploadResponse.status}`,
+              durationMs,
+            });
+          }
+        } catch (err: any) {
+          failedCount++;
+          failedPhotoIds.add(photo.clientSyncId);
           await syncTracer.recordEvent({
             type: 'PHOTO',
-            status: 'SUCCESS',
-            httpStatus: uploadResponse.status,
-            clientSyncId: photo.clientSyncId,
-            durationMs,
-          });
-        } else {
-          remainingPhotos.push({ ...photo, retryCount: photo.retryCount + 1 });
-          failedCount++;
-          await syncTracer.recordEvent({
-            type: 'PHOTO',
             status: 'FAILED',
-            httpStatus: uploadResponse.status,
             clientSyncId: photo.clientSyncId,
-            errorMessage: `Upload status ${uploadResponse.status}`,
-            durationMs,
+            errorMessage: err?.message || 'Upload failed',
+            durationMs: Date.now() - startT,
           });
         }
-      } catch (err: any) {
-        remainingPhotos.push({ ...photo, retryCount: photo.retryCount + 1 });
-        failedCount++;
-        await syncTracer.recordEvent({
-          type: 'PHOTO',
-          status: 'FAILED',
-          clientSyncId: photo.clientSyncId,
-          errorMessage: err?.message || 'Upload failed',
-          durationMs: Date.now() - startT,
-        });
       }
+    } finally {
+      const updatedLogs = await syncTracer.getLogs();
+
+      // Filtra contro le code più recenti in get() per preservare eventuali mutazioni aggiunte durante le richieste async
+      set((state) => ({
+        workoutQueue: state.workoutQueue
+          .filter((w) => !succeededWorkoutIds.has(w.clientSyncId))
+          .map((w) => (failedWorkoutIds.has(w.clientSyncId) ? { ...w, retryCount: w.retryCount + 1 } : w)),
+        nutritionQueue: state.nutritionQueue
+          .filter((n) => !succeededNutritionIds.has(n.clientSyncId))
+          .map((n) => (failedNutritionIds.has(n.clientSyncId) ? { ...n, retryCount: n.retryCount + 1 } : n)),
+        photoQueue: state.photoQueue
+          .filter((p) => !succeededPhotoIds.has(p.clientSyncId))
+          .map((p) => (failedPhotoIds.has(p.clientSyncId) ? { ...p, retryCount: p.retryCount + 1 } : p)),
+        isSyncing: false,
+        lastSyncAt: new Date().toISOString(),
+        syncLogs: updatedLogs,
+      }));
+
+      await saveStateToStorage(get());
     }
 
-    const updatedLogs = await syncTracer.getLogs();
-
-    set({
-      workoutQueue: remainingWorkouts,
-      nutritionQueue: remainingNutrition,
-      photoQueue: remainingPhotos,
-      isSyncing: false,
-      lastSyncAt: new Date().toISOString(),
-      syncLogs: updatedLogs,
-    });
-
-    await saveStateToStorage(get());
     return { success: successCount, failed: failedCount };
   },
 

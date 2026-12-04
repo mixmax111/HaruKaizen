@@ -214,7 +214,8 @@ export function timerMachineReducer(
       const deltaMs = addedSeconds * 1000;
       const newTarget = state.targetEndTime + deltaMs;
       const newTotal = state.totalDurationSeconds + addedSeconds;
-      const newRemaining = Math.max(0, Math.ceil((newTarget - nowMs) / 1000));
+      const referenceMs = state.status === 'PAUSED' ? (state.pausedAtMs ?? nowMs) : nowMs;
+      const newRemaining = Math.max(0, Math.ceil((newTarget - referenceMs) / 1000));
 
       return {
         ...state,
@@ -229,13 +230,18 @@ export function timerMachineReducer(
         return state;
       }
 
+      const additionalPauseMs =
+        state.status === 'PAUSED' && state.pausedAtMs ? Math.max(0, nowMs - state.pausedAtMs) : 0;
+
       // Sblocca immediatamente la serie successiva ma preserva restStartedAtMs per actualRestSeconds
       return {
         ...state,
         status: 'NEXT_SET',
+        previousStatus: undefined,
         targetEndTime: null,
         secondsRemaining: 0,
         pausedAtMs: null,
+        pausedAccumulatedMs: state.pausedAccumulatedMs + additionalPauseMs,
         canStartNextSet: true,
       };
     }
@@ -262,6 +268,9 @@ export function timerMachineReducer(
       const newAccumulated = state.pausedAccumulatedMs + pauseDuration;
       const newTargetEndTime = state.targetEndTime ? state.targetEndTime + pauseDuration : null;
       const resumedStatus = state.previousStatus ?? 'REST';
+      const newRemaining = newTargetEndTime
+        ? Math.max(0, Math.min(state.totalDurationSeconds, Math.ceil((newTargetEndTime - nowMs) / 1000)))
+        : 0;
 
       return {
         ...state,
@@ -270,6 +279,7 @@ export function timerMachineReducer(
         pausedAtMs: null,
         pausedAccumulatedMs: newAccumulated,
         targetEndTime: newTargetEndTime,
+        secondsRemaining: newRemaining,
       };
     }
 
@@ -278,7 +288,8 @@ export function timerMachineReducer(
       const deltaMs = event.seconds * 1000;
       const newTarget = state.targetEndTime + deltaMs;
       const newTotal = state.totalDurationSeconds + event.seconds;
-      const newRemaining = Math.max(0, Math.ceil((newTarget - nowMs) / 1000));
+      const referenceMs = state.status === 'PAUSED' ? (state.pausedAtMs ?? nowMs) : nowMs;
+      const newRemaining = Math.max(0, Math.ceil((newTarget - referenceMs) / 1000));
 
       return {
         ...state,
@@ -292,9 +303,10 @@ export function timerMachineReducer(
       if (!state.targetEndTime) return state;
       const deltaMs = event.seconds * 1000;
       const newTotal = Math.max(0, state.totalDurationSeconds - event.seconds);
-      // Non scendere sotto nowMs
-      const newTarget = Math.max(nowMs, state.targetEndTime - deltaMs);
-      const newRemaining = Math.max(0, Math.ceil((newTarget - nowMs) / 1000));
+      const referenceMs = state.status === 'PAUSED' ? (state.pausedAtMs ?? nowMs) : nowMs;
+      // Non scendere sotto referenceMs
+      const newTarget = Math.max(referenceMs, state.targetEndTime - deltaMs);
+      const newRemaining = Math.max(0, Math.ceil((newTarget - referenceMs) / 1000));
 
       return {
         ...state,

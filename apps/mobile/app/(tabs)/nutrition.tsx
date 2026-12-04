@@ -15,7 +15,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { COLORS } from '../../src/config';
 import { BarcodeScannerModal, ScannedFoodResult } from '../../src/components/BarcodeScannerModal';
 import { QuickAddModal } from '../../src/components/nutrition/QuickAddModal';
-import { useSyncStore } from '../../src/stores/syncStore';
 import { useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
 import { apiClient } from '../../src/services/api';
 import { hapticFeedback } from '../../src/utils/haptics';
@@ -45,7 +44,6 @@ interface LoggedFoodItem {
 }
 
 export default function NutritionScreen() {
-  const { enqueueNutrition } = useSyncStore();
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [isServingModalOpen, setIsServingModalOpen] = useState(false);
@@ -178,7 +176,8 @@ export default function NutritionScreen() {
   const handleConfirmAddFood = async () => {
     if (!pendingFood) return;
 
-    const grams = parseFloat(servingGrams) || 100;
+    const parsedGrams = parseFloat(servingGrams.replace(',', '.'));
+    const grams = Number.isFinite(parsedGrams) && parsedGrams > 0 ? parsedGrams : 100;
     const factor = grams / 100;
 
     const calculatedCalories = Math.round(pendingFood.calories * factor);
@@ -190,6 +189,8 @@ export default function NutritionScreen() {
     const nowIso = new Date().toISOString();
 
     const serverPayload = {
+      clientSideId: clientSyncId,
+      clientUpdatedAt: nowIso,
       loggedAt: nowIso,
       mealType: selectedMealType,
       quantityG: grams,
@@ -200,27 +201,20 @@ export default function NutritionScreen() {
       fatConsumed: calculatedFats,
     };
 
-    const offlinePayload = {
-      clientSyncId,
-      clientCapturedAt: nowIso,
-      barcode: pendingFood.code,
-      foodName: pendingFood.name,
-      calories: calculatedCalories,
-      proteins: calculatedProteins,
-      carbs: calculatedCarbs,
-      fats: calculatedFats,
-      grams,
-      mealType: selectedMealType,
-    };
-
     try {
       await apiClient.post('/nutrition/logs', serverPayload);
-    } catch {
-      await useOfflineSyncStore.getState().enqueueMutation('CREATE_NUTRITION_LOG', {
-        ...offlinePayload,
-        quantityG: grams,
-      });
-      await enqueueNutrition(offlinePayload);
+    } catch (err: any) {
+      const status = err?.response?.status;
+      if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+        Alert.alert(
+          'Errore Salvataggio',
+          err?.response?.data?.message || 'Impossibile registrare il pasto.'
+        );
+        return;
+      }
+      await useOfflineSyncStore
+        .getState()
+        .enqueueMutation('CREATE_NUTRITION_LOG', serverPayload, clientSyncId);
     }
 
     // Salva tra i recenti

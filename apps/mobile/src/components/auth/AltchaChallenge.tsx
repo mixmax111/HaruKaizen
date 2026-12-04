@@ -35,6 +35,8 @@ export function AltchaChallenge({
   const [errorMessage, setErrorMessage] = useState<string>('');
   const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isComputingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const runGenRef = useRef(0);
   const statusRef = useRef(status);
   const onResetRef = useRef(onReset);
   const onVerifiedRef = useRef(onVerified);
@@ -60,12 +62,20 @@ export function AltchaChallenge({
   }, []);
 
   useEffect(() => {
-    return () => clearExpiryTimer();
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      runGenRef.current += 1;
+      clearExpiryTimer();
+    };
   }, [clearExpiryTimer]);
 
   const startComputation = useCallback(async (force = false) => {
-    if (isComputingRef.current) return;
+    if (!force && isComputingRef.current) return;
     if (!force && statusRef.current === 'verified') return;
+
+    const gen = ++runGenRef.current;
+    const isStale = () => !isMountedRef.current || runGenRef.current !== gen;
 
     clearExpiryTimer();
     isComputingRef.current = true;
@@ -78,10 +88,13 @@ export function AltchaChallenge({
     setNonce('0x00000000');
     setErrorMessage('');
     await hapticFeedback.light();
+    if (isStale()) return;
 
     try {
       // 1. Fetch live challenge via central apiClient
       const res = await apiClient.get('/auth/altcha-challenge', { timeout: 10000 });
+      if (isStale()) return;
+
       const challengeData: IAltchaChallenge = res.data?.data || res.data;
 
       if (!challengeData || !challengeData.challenge) {
@@ -92,11 +105,15 @@ export function AltchaChallenge({
       const { solution, base64Payload } = await solveAltcha(
         challengeData,
         (pct, curNum) => {
+          if (isStale()) return;
           setProgress(Math.max(5, pct));
           setNonce('0x' + curNum.toString(16).padStart(8, '0'));
           setCpuLoad(Math.floor(18 + Math.random() * 14));
-        }
+        },
+        isStale
       );
+
+      if (isStale()) return;
 
       // 3. Schedule local expiration slightly before server TTL (~4m45s)
       const expiresMatch = challengeData.salt?.match(/\?expires=(\d+)/);
@@ -104,6 +121,7 @@ export function AltchaChallenge({
         const expiresAt = parseInt(expiresMatch[1], 10);
         const msLeft = Math.max(5000, expiresAt - Date.now() - 15000);
         expiryTimerRef.current = setTimeout(() => {
+          if (isStale()) return;
           setStatus('expired');
           setNonce('0x00000000');
           if (onResetRef.current) onResetRef.current();
@@ -114,8 +132,12 @@ export function AltchaChallenge({
       setNonce('0x' + solution.number.toString(16).padStart(8, '0'));
       setStatus('verified');
       await hapticFeedback.success();
+      if (isStale()) return;
       onVerifiedRef.current(base64Payload);
     } catch (err: any) {
+      if (isStale() || err?.message === 'ALTCHA_ABORTED') {
+        return;
+      }
       console.warn('[AltchaChallenge] Errore risoluzione ALTCHA PoW:', err);
       setStatus('error');
       const rawMsg =
@@ -130,9 +152,11 @@ export function AltchaChallenge({
           : rawMsg
       );
       await hapticFeedback.warning();
-      if (onResetRef.current) onResetRef.current();
+      if (!isStale() && onResetRef.current) onResetRef.current();
     } finally {
-      isComputingRef.current = false;
+      if (runGenRef.current === gen) {
+        isComputingRef.current = false;
+      }
     }
   }, [clearExpiryTimer]);
 

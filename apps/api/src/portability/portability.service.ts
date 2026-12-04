@@ -240,15 +240,21 @@ export class PortabilityService {
           const match = String(rawMerged).match(/^(\d+)\s*[xX*]\s*(.+)$/);
 
           if (match) {
-            const numSets = parseInt(match[1], 10);
+            const rawNumSets = parseInt(match[1], 10);
+            const numSets = Math.min(50, Math.max(0, rawNumSets));
             const rawReps = match[2].trim();
             const { repsTarget, repsCompleted } = parseReps(rawReps);
 
             if (isPrescriptiveTemplate) {
-              rowObj['setOrder'] = String(numSets);
+              rowObj['setOrder'] = String(Math.max(1, numSets));
               rowObj['repsTarget'] = repsTarget;
               rowObj['repsCompleted'] = String(repsCompleted);
             } else {
+              if (rawNumSets > 50) {
+                this.logger.warn(
+                  `Riga ${idx + 2}: numero serie (${rawNumSets}) limitato al massimo consentito di 50.`,
+                );
+              }
               for (let s = 1; s <= numSets; s++) {
                 const expandedObj = {
                   ...rowObj,
@@ -259,7 +265,12 @@ export class PortabilityService {
                   repsTarget: repsTarget,
                 };
                 const parsed = CsvWorkoutRowSchema.safeParse(expandedObj);
-                if (parsed.success) {
+                if (!parsed.success) {
+                  errors.push({
+                    row: idx + 2,
+                    message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join(', '),
+                  });
+                } else {
                   validatedRows.push({ rowNumber: idx + 2, data: parsed.data });
                 }
               }
@@ -715,7 +726,16 @@ export class PortabilityService {
 
     const findHeader = (candidates: string[]): string | undefined => {
       for (const cand of candidates) {
-        const idx = lowerHeaders.findIndex((h) => h === cand || h.includes(cand));
+        const exactIdx = lowerHeaders.findIndex((h) => h === cand);
+        if (exactIdx !== -1) return headers[exactIdx];
+      }
+      for (const cand of candidates) {
+        const idx = lowerHeaders.findIndex((h) => {
+          if (cand === 'g') {
+            return /(?:^|[^a-z])g(?:$|[^a-z])/.test(h);
+          }
+          return h.includes(cand);
+        });
         if (idx !== -1) return headers[idx];
       }
       return undefined;

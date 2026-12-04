@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Public } from '../decorators/public.decorator.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -27,8 +27,8 @@ export class HealthController {
     const redisUrl = this.config.get<string>('REDIS_URL') || 'redis://localhost:6379';
     const redisStatus = await this.checkRedisConnection(redisUrl);
 
-    return {
-      status: 'ok',
+    const payload = {
+      status: dbStatus === 'CONNECTED' ? 'ok' : 'error',
       dbEngine: 'PostgreSQL 17 (Prisma 7)',
       dbStatus,
       dbLatencyMs,
@@ -36,6 +36,12 @@ export class HealthController {
       uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     };
+
+    if (dbStatus !== 'CONNECTED') {
+      throw new ServiceUnavailableException(payload);
+    }
+
+    return payload;
   }
 
   private async checkRedisConnection(url: string): Promise<'CONNECTED' | 'DEGRADED'> {

@@ -190,8 +190,6 @@ ${textDescription.slice(0, 1000)}
    * Stima da immagine (con rimozione EXIF automatica prima della chiamata).
    */
   async estimateFromImage(userId: string, imageBuffer: Buffer, userPromptText?: string): Promise<AiMealEstimate> {
-    const sanitizedBuffer = await this.sanitizeImageExif(imageBuffer);
-
     const settings = await this.prisma.userSettings.findUnique({
       where: { userId },
     });
@@ -203,6 +201,13 @@ ${textDescription.slice(0, 1000)}
     const apiKey = this.crypto.decrypt(settings.llmApiKey);
     const dailyLimit = settings.aiDailyRequestLimit || 20;
     this.checkAndIncrementQuota(userId, dailyLimit);
+
+    let sanitizedBuffer: Buffer;
+    try {
+      sanitizedBuffer = await this.sanitizeImageExif(imageBuffer);
+    } catch {
+      throw new BadRequestException('Formato immagine non valido o corrotto.');
+    }
 
     const model = this.getProviderModel(
       settings.preferredLlmProvider || 'gemini',

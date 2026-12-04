@@ -18,18 +18,31 @@ async function bootstrap() {
 
   // CORS autorizzato per host locale, LAN, subnet e client mobile nativi (senza origin)
   const allowedWebOrigin = process.env.WEB_ORIGIN || 'http://localhost:3001';
+  const ipv4Octet = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+  const localOrRfc1918HostRegex = new RegExp(
+    `^(?:localhost|127\\.0\\.0\\.1|\\[::1\\]|::1|10\\.${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}|192\\.168\\.${ipv4Octet}\\.${ipv4Octet}|172\\.(?:1[6-9]|2\\d|3[0-1])\\.${ipv4Octet}\\.${ipv4Octet})$`,
+  );
+
+  const isAllowedCorsOrigin = (origin: string | undefined): boolean => {
+    if (!origin || origin === allowedWebOrigin) {
+      return true;
+    }
+
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return false;
+      }
+      return localOrRfc1918HostRegex.test(parsed.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+
   app.enableCors({
     origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
       // Consenti richieste senza origin (app mobile Expo, curl, Docker probes) o provenienti dal frontend autorizzato
-      if (
-        !origin ||
-        origin === allowedWebOrigin ||
-        origin.startsWith('http://localhost:') ||
-        origin.startsWith('http://127.0.0.1:') ||
-        origin.startsWith('http://192.168.') ||
-        origin.startsWith('http://10.') ||
-        origin.startsWith('http://172.')
-      ) {
+      if (isAllowedCorsOrigin(origin)) {
         callback(null, true);
       } else {
         callback(new Error(`Origine bloccata dalle policy CORS: ${origin}`));

@@ -95,6 +95,30 @@ describe('UsdaFallbackService', () => {
       expect(result?.name).toBe('GREEK YOGURT PLAIN');
       expect(result?.kcalPer100g).toBe(59);
     });
+
+    it('should ignore kJ Energy rows and saturated/trans fatty acid sub-rows', async () => {
+      (axios.get as any).mockResolvedValueOnce({
+        data: {
+          foods: [
+            {
+              description: 'OLIVE OIL',
+              gtinUpc: '099999999999',
+              foodNutrients: [
+                { nutrientId: 1008, nutrientName: 'Energy', unitName: 'KCAL', value: 884 },
+                { nutrientId: 1062, nutrientName: 'Energy', unitName: 'kJ', value: 3699 },
+                { nutrientId: 1004, nutrientName: 'Total lipid (fat)', unitName: 'G', value: 100 },
+                { nutrientId: 1258, nutrientName: 'Fatty acids, total saturated', unitName: 'G', value: 14 },
+                { nutrientId: 1257, nutrientName: 'Fatty acids, total trans', unitName: 'G', value: 0 },
+              ],
+            },
+          ],
+        },
+      });
+
+      const result = await service.fetchByBarcode('099999999999');
+      expect(result?.kcalPer100g).toBe(884);
+      expect(result?.fatPer100g).toBe(100);
+    });
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { WorkoutLogsService } from './workout-logs.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SetType } from '@harukaizen/shared';
@@ -9,6 +10,9 @@ describe('WorkoutLogsService', () => {
 
   beforeEach(() => {
     mockPrisma = {
+      workoutPlan: {
+        findUnique: vi.fn(),
+      },
       workoutLog: {
         create: vi.fn(),
         findUnique: vi.fn(),
@@ -21,7 +25,9 @@ describe('WorkoutLogsService', () => {
         update: vi.fn(),
       },
       workoutLogSet: {
+        findUnique: vi.fn(),
         create: vi.fn(),
+        update: vi.fn(),
       },
       measurement: {
         findFirst: vi.fn(),
@@ -341,6 +347,92 @@ describe('WorkoutLogsService', () => {
       const res = await service.finishSession('user-test', 'log-test');
       expect(res.summary.caloriesBurned).not.toBeNull();
       expect(res.summary.weightWarning).toBeNull();
+    });
+  });
+
+  describe('Session & Set Ownership Guards', () => {
+    it('startSession blocks private foreign planId and sanitizes public foreign planId', async () => {
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce({
+        id: 'private-plan',
+        userId: 'other-user',
+        isPublic: false,
+        deletedAt: null,
+      });
+
+      await expect(
+        service.startSession('user-1', { dayNameSnapshot: 'Push', planId: 'private-plan' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce({
+        id: 'public-plan',
+        userId: 'other-user',
+        isPublic: true,
+        deletedAt: null,
+      });
+      mockPrisma.workoutLog.create.mockResolvedValueOnce({
+        id: 'log-pub',
+        userId: 'user-1',
+        planId: 'public-plan',
+        workoutPlan: {
+          id: 'public-plan',
+          userId: 'other-user',
+          name: 'Public Plan',
+          origin: 'USER',
+          isPublic: true,
+          aiReasoning: 'SECRET',
+          clinicalWarning: 'SECRET_WARNING',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          workoutDays: [],
+        },
+        logExercises: [],
+      });
+
+      const res = await service.startSession('user-1', {
+        dayNameSnapshot: 'Push',
+        planId: 'public-plan',
+      });
+      expect((res.workoutPlan as any).aiReasoning).toBeUndefined();
+      expect((res.workoutPlan as any).userId).toBeUndefined();
+      expect(res.workoutPlan?.name).toBe('Public Plan');
+    });
+
+    it('addSet rejects colliding clientSideId from a different exercise or user', async () => {
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'ex-1',
+        workoutLog: { userId: 'user-1', deletedAt: null, finishedAt: null },
+      });
+      mockPrisma.workoutLogSet.findUnique.mockResolvedValueOnce({
+        id: 'set-foreign',
+        workoutLogExerciseId: 'ex-other',
+        logExercise: { workoutLog: { userId: 'user-2', finishedAt: null } },
+      });
+
+      await expect(
+        service.addSet('user-1', 'ex-1', {
+          orderIndex: 1,
+          setType: SetType.WORKING,
+          clientSideId: 'dup-id',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'ex-1',
+        workoutLog: { userId: 'user-1', deletedAt: null, finishedAt: null },
+      });
+      mockPrisma.workoutLogSet.findUnique.mockResolvedValueOnce({
+        id: 'set-same-user-other-ex',
+        workoutLogExerciseId: 'ex-2',
+        logExercise: { workoutLog: { userId: 'user-1', finishedAt: null } },
+      });
+
+      await expect(
+        service.addSet('user-1', 'ex-1', {
+          orderIndex: 1,
+          setType: SetType.WORKING,
+          clientSideId: 'dup-id-2',
+        }),
+      ).rejects.toThrow(ConflictException);
     });
   });
 });

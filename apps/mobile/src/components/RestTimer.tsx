@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { COLORS } from '../config';
 import { hapticFeedback } from '../utils/haptics';
@@ -19,30 +19,51 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   onAddSeconds,
 }) => {
   const [secondsRemaining, setSecondsRemaining] = useState<number>(0);
+  const onFinishRef = useRef(onFinish);
+  const hasFinishedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    onFinishRef.current = onFinish;
+  }, [onFinish]);
 
   useEffect(() => {
     if (!endTime) {
       setSecondsRemaining(0);
+      hasFinishedRef.current = false;
       return;
     }
+
+    hasFinishedRef.current = false;
+    let interval: ReturnType<typeof setInterval> | null = null;
 
     const checkTimer = () => {
       const now = Date.now();
       const diff = Math.max(0, Math.ceil((endTime - now) / 1000));
       setSecondsRemaining(diff);
 
-      if (diff === 0) {
+      if (diff === 0 && !hasFinishedRef.current) {
+        hasFinishedRef.current = true;
+        if (interval) {
+          clearInterval(interval);
+          interval = null;
+        }
         hapticFeedback.success();
-        onFinish?.();
+        onFinishRef.current?.();
       }
     };
 
     // Controllo immediato all'avvio o re-render post-background
     checkTimer();
-    const interval = setInterval(checkTimer, 500);
+    if (!hasFinishedRef.current) {
+      interval = setInterval(checkTimer, 500);
+    }
 
-    return () => clearInterval(interval);
-  }, [endTime, onFinish]);
+    return () => {
+      if (interval) {
+        clearInterval(interval);
+      }
+    };
+  }, [endTime]);
 
   if (!endTime || secondsRemaining <= 0) {
     return null;

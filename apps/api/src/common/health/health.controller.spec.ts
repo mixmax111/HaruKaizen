@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { HealthController } from './health.controller.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { ConfigService } from '@nestjs/config';
@@ -34,13 +35,18 @@ describe('HealthController', () => {
     expect(mockPrisma.$queryRaw).toHaveBeenCalled();
   });
 
-  it('should handle database disconnection gracefully without throwing', async () => {
+  it('should throw ServiceUnavailableException (503) with health payload on database disconnection', async () => {
     mockPrisma.$queryRaw.mockRejectedValueOnce(new Error('Connection lost'));
 
-    const res = await controller.check();
-
-    expect(res.status).toBe('ok');
-    expect(res.dbStatus).toBe('DISCONNECTED');
+    try {
+      await controller.check();
+      expect.unreachable('Expected ServiceUnavailableException');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ServiceUnavailableException);
+      const response = (err as ServiceUnavailableException).getResponse() as Record<string, any>;
+      expect(response.status).toBe('error');
+      expect(response.dbStatus).toBe('DISCONNECTED');
+    }
   });
 });
 

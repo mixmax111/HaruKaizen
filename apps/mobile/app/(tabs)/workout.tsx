@@ -13,12 +13,10 @@ import {
 } from 'react-native';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { COLORS, API_BASE_URL } from '../../src/config';
+import { COLORS } from '../../src/config';
 import { apiClient } from '../../src/services/api';
 import { hapticFeedback } from '../../src/utils/haptics';
-import { useSyncStore } from '../../src/stores/syncStore';
-import { useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
+import { useOfflineSyncStore, generateClientSideId } from '../../src/services/offlineSyncQueue';
 import { LocalWorkoutExercise, LocalWorkoutSet } from '../../src/types/sync';
 import { useRestTimer } from '../../src/hooks/useRestTimer';
 import { CollapsibleExerciseCard } from '../../src/components/CollapsibleExerciseCard';
@@ -56,13 +54,20 @@ const DEFAULT_FREE_EXERCISES: LocalWorkoutExercise[] = [
   },
 ];
 
+function cloneDefaultFreeExercises(): LocalWorkoutExercise[] {
+  return DEFAULT_FREE_EXERCISES.map((ex) => ({
+    ...ex,
+    sets: ex.sets.map((s) => ({ ...s })),
+  }));
+}
+
 export default function WorkoutScreen() {
   // 1. Schermo sempre attivo per tutta la sessione di palestra
   useKeepAwake();
 
-  // 2. Offline Stores
-  const { addPendingWorkoutLog, processSyncQueue } = useSyncStore();
-  const { enqueueMutation: enqueueOfflineMutation } = useOfflineSyncStore();
+  // 2. Offline Store unificato (Outbox idempotente)
+  const { enqueueMutation: enqueueOfflineMutation, flushQueue: flushOfflineQueue } =
+    useOfflineSyncStore();
 
   // 3. Rest Timer Hook matematico
   const {
@@ -89,7 +94,9 @@ export default function WorkoutScreen() {
   // Stato Sessione Attiva
   const [workoutTitle, setWorkoutTitle] = useState('Sessione Palestra - Spinta / Push');
   const [notes, setNotes] = useState('');
-  const [exercises, setExercises] = useState<LocalWorkoutExercise[]>(DEFAULT_FREE_EXERCISES);
+  const [exercises, setExercises] = useState<LocalWorkoutExercise[]>(() =>
+    cloneDefaultFreeExercises()
+  );
 
   // Modale per aggiungere un esercizio custom
   const [isAddModalVisible, setIsAddModalVisible] = useState(false);
@@ -134,7 +141,7 @@ export default function WorkoutScreen() {
     setWorkoutTitle(dayName);
 
     if (dayId === 'FREE' || !dayExercises || dayExercises.length === 0) {
-      setExercises(DEFAULT_FREE_EXERCISES);
+      setExercises(cloneDefaultFreeExercises());
       return;
     }
 
@@ -180,11 +187,23 @@ export default function WorkoutScreen() {
 
   // Azioni sulle Serie: Toggle [✓] con Haptics Medium & Rest Timer automatico
   const handleToggleSet = async (exIdx: number, sIdx: number) => {
-    const next = [...exercises];
-    const targetSet = next[exIdx].sets[sIdx];
+    const targetEx = exercises[exIdx];
+    const targetSet = targetEx?.sets[sIdx];
+    if (!targetEx || !targetSet) return;
+
     const nextCompleted = !targetSet.completed;
-    targetSet.completed = nextCompleted;
-    setExercises(next);
+    setExercises((prev) =>
+      prev.map((ex, ei) =>
+        ei !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets.map((s, si) =>
+                si !== sIdx ? s : { ...s, completed: !s.completed }
+              ),
+            }
+      )
+    );
 
     if (nextCompleted) {
       // Feedback aptico Medium conforme alle specifiche
@@ -193,21 +212,8 @@ export default function WorkoutScreen() {
       } catch {}
 
       // Avvia Rest Timer con i secondi target dell'esercizio
-      const targetRest = next[exIdx]?.restSeconds || 90;
-      startTimer(targetRest, next[exIdx]?.exerciseName);
-
-      // Log immediato o accodamento offline
-      enqueueOfflineMutation('CREATE_WORKOUT_LOG', {
-        action: 'LOG_SINGLE_SET',
-        workoutTitle,
-        exerciseName: next[exIdx]?.exerciseName,
-        setNumber: targetSet.setNumber,
-        setType: targetSet.setType,
-        weightKg: targetSet.weightKg,
-        reps: targetSet.repsCompleted,
-        rpe: targetSet.rpe,
-        completedAt: new Date().toISOString(),
-      }).catch(() => {});
+      const targetRest = targetEx.restSeconds || 90;
+      startTimer(targetRest, targetEx.exerciseName);
     } else {
       await hapticFeedback.light();
     }
@@ -215,62 +221,105 @@ export default function WorkoutScreen() {
 
   const handleUpdateWeight = async (exIdx: number, sIdx: number, delta: number) => {
     await hapticFeedback.light();
-    const next = [...exercises];
-    const targetSet = next[exIdx].sets[sIdx];
-    targetSet.weightKg = Math.max(0, +(targetSet.weightKg + delta).toFixed(1));
-    setExercises(next);
+    setExercises((prev) =>
+      prev.map((ex, ei) =>
+        ei !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets.map((s, si) =>
+                si !== sIdx
+                  ? s
+                  : { ...s, weightKg: Math.max(0, +(s.weightKg + delta).toFixed(1)) }
+              ),
+            }
+      )
+    );
   };
 
   const handleUpdateReps = async (exIdx: number, sIdx: number, delta: number) => {
     await hapticFeedback.light();
-    const next = [...exercises];
-    const targetSet = next[exIdx].sets[sIdx];
-    targetSet.repsCompleted = Math.max(0, targetSet.repsCompleted + delta);
-    setExercises(next);
+    setExercises((prev) =>
+      prev.map((ex, ei) =>
+        ei !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets.map((s, si) =>
+                si !== sIdx
+                  ? s
+                  : { ...s, repsCompleted: Math.max(0, s.repsCompleted + delta) }
+              ),
+            }
+      )
+    );
   };
 
   const handleUpdateSetType = (exIdx: number, sIdx: number) => {
     hapticFeedback.light();
-    const next = [...exercises];
-    const targetSet = next[exIdx].sets[sIdx];
-    const current = targetSet.setType || 'WORKING';
     const order: Array<'WORKING' | 'WARMUP' | 'DROPSET' | 'FAILURE'> = [
       'WORKING',
       'WARMUP',
       'DROPSET',
       'FAILURE',
     ];
-    const nextIdx = (order.indexOf(current) + 1) % order.length;
-    targetSet.setType = order[nextIdx];
-    setExercises(next);
+    setExercises((prev) =>
+      prev.map((ex, ei) =>
+        ei !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets.map((s, si) => {
+                if (si !== sIdx) return s;
+                const current = s.setType || 'WORKING';
+                const nextIdx = (order.indexOf(current) + 1) % order.length;
+                return { ...s, setType: order[nextIdx] };
+              }),
+            }
+      )
+    );
   };
 
   const handleUpdateRpe = (exIdx: number, sIdx: number, delta: number) => {
     hapticFeedback.light();
-    const next = [...exercises];
-    const targetSet = next[exIdx].sets[sIdx];
-    let currentRpe = targetSet.rpe || 8;
-    currentRpe += delta;
-    if (currentRpe > 10) currentRpe = 5;
-    targetSet.rpe = +currentRpe.toFixed(1);
-    setExercises(next);
+    setExercises((prev) =>
+      prev.map((ex, ei) =>
+        ei !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets.map((s, si) => {
+                if (si !== sIdx) return s;
+                let currentRpe = s.rpe || 8;
+                currentRpe += delta;
+                if (currentRpe > 10) currentRpe = 5;
+                return { ...s, rpe: +currentRpe.toFixed(1) };
+              }),
+            }
+      )
+    );
   };
 
   const handleAddSet = (exIdx: number) => {
-    const next = [...exercises];
-    const ex = next[exIdx];
-    const last = ex.sets[ex.sets.length - 1];
-    const newSet: LocalWorkoutSet = {
-      id: `s_${Date.now()}`,
-      setNumber: ex.sets.length + 1,
-      setType: 'WORKING',
-      weightKg: last ? last.weightKg : 50,
-      repsCompleted: last ? last.repsCompleted : 10,
-      rpe: last ? last.rpe : 8,
-      completed: false,
-    };
-    ex.sets.push(newSet);
-    setExercises(next);
+    setExercises((prev) =>
+      prev.map((ex, ei) => {
+        if (ei !== exIdx) return ex;
+        const last = ex.sets[ex.sets.length - 1];
+        const newSet: LocalWorkoutSet = {
+          id: `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          setNumber: ex.sets.length + 1,
+          setType: 'WORKING',
+          weightKg: last ? last.weightKg : 50,
+          repsCompleted: last ? last.repsCompleted : 10,
+          rpe: last ? last.rpe : 8,
+          completed: false,
+        };
+        return {
+          ...ex,
+          sets: [...ex.sets, newSet],
+        };
+      })
+    );
   };
 
   const handleAddExerciseSubmit = () => {
@@ -285,7 +334,7 @@ export default function WorkoutScreen() {
         { id: `s_${Date.now()}`, setNumber: 1, setType: 'WORKING', weightKg: 20, repsCompleted: 10, rpe: 8, completed: false },
       ],
     };
-    setExercises([...exercises, newExercise]);
+    setExercises((prev) => [...prev, newExercise]);
     setNewExName('');
     setIsAddModalVisible(false);
   };
@@ -359,8 +408,9 @@ export default function WorkoutScreen() {
   const handleFinishWorkout = async () => {
     await hapticFeedback.success();
 
-    const clientSyncId = `workout_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const clientSyncId = generateClientSideId();
     const clientCapturedAt = new Date().toISOString();
+    const startedAtIso = new Date(sessionStartTime).toISOString();
 
     const durationMinutes = Math.max(1, Math.round((Date.now() - sessionStartTime) / 60000));
     const completedSetsOnly = exercises.map((ex) => ({
@@ -380,9 +430,14 @@ export default function WorkoutScreen() {
     })).filter((ex) => ex.sets.length > 0);
 
     const payload = {
-      clientSyncId,
+      clientSideId: clientSyncId,
+      clientUpdatedAt: clientCapturedAt,
       planId: selectedPlanId || undefined,
+      dayNameSnapshot: workoutTitle,
+      workoutName: workoutTitle,
       name: workoutTitle,
+      startedAt: startedAtIso,
+      finishedAt: clientCapturedAt,
       clientCapturedAt,
       notes,
       durationMinutes,
@@ -390,24 +445,8 @@ export default function WorkoutScreen() {
       exercises: completedSetsOnly,
     };
 
-    // Accoda nella nuova OfflineSyncQueue idempotente
-    await enqueueOfflineMutation('CREATE_WORKOUT_LOG', payload);
-    // Supporto per il tracer legacy
-    await addPendingWorkoutLog({
-      clientSyncId,
-      name: workoutTitle,
-      clientCapturedAt,
-      notes,
-      exercises: completedSetsOnly.map((ex) => ({
-        exerciseId: ex.exerciseId,
-        sets: ex.sets.map((s) => ({
-          setNumber: s.setNumber,
-          weightKg: s.weightKg,
-          repsCompleted: s.repsCompleted,
-          rpe: s.rpe,
-        })),
-      })),
-    });
+    // Accoda esclusivamente nella OfflineSyncQueue idempotente con clientSideId del chiamante
+    await enqueueOfflineMutation('CREATE_WORKOUT_LOG', payload, clientSyncId);
 
     Alert.alert(
       'Sessione Registrata!',
@@ -416,8 +455,8 @@ export default function WorkoutScreen() {
         {
           text: 'Sincronizza Ora',
           onPress: async () => {
-            const res = await processSyncQueue();
-            Alert.alert('Sync Terminato', `${res.success} sincronizzati. ${res.failed} in attesa.`);
+            const res = await flushOfflineQueue();
+            Alert.alert('Sync Terminato', `${res.synced} sincronizzati. ${res.failed} in attesa.`);
           },
         },
         { text: 'OK', style: 'cancel' },

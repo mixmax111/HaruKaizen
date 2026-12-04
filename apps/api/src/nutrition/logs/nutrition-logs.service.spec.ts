@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { NutritionLogsService } from './nutrition-logs.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
@@ -9,6 +10,12 @@ describe('NutritionLogsService', () => {
   beforeEach(() => {
     mockPrisma = {
       foodItem: {
+        findUnique: vi.fn(),
+      },
+      mealSlot: {
+        findUnique: vi.fn(),
+      },
+      recipe: {
         findUnique: vi.fn(),
       },
       nutritionLog: {
@@ -46,9 +53,58 @@ describe('NutritionLogsService', () => {
     });
 
     // 150g -> ratio 1.5
-    expect(result.data.caloriesConsumed).toBe(180); // 120 * 1.5
-    expect(result.data.proteinConsumed).toBe(36);    // 24 * 1.5
-    expect(result.data.carbsConsumed).toBe(0);
-    expect(result.data.fatConsumed).toBe(3.8);      // 2.5 * 1.5 = 3.75 -> round to 3.8
+    expect(result.data!.caloriesConsumed).toBe(180); // 120 * 1.5
+    expect(result.data!.proteinConsumed).toBe(36);    // 24 * 1.5
+    expect(result.data!.carbsConsumed).toBe(0);
+    expect(result.data!.fatConsumed).toBe(3.8);      // 2.5 * 1.5 = 3.75 -> round to 3.8
+  });
+
+  it('should reject foreign mealSlotId, foodItemId, and recipeId BEFORE clientSideId update', async () => {
+    mockPrisma.mealSlot.findUnique.mockResolvedValueOnce({
+      id: 'slot-foreign',
+      userId: 'user-2',
+      deletedAt: null,
+    });
+
+    await expect(
+      service.create('user-1', {
+        clientSideId: 'existing-client-id',
+        mealSlotId: 'slot-foreign',
+        loggedAt: '2026-10-04T12:00:00Z',
+        caloriesConsumed: 100,
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(mockPrisma.nutritionLog.findUnique).not.toHaveBeenCalled();
+
+    mockPrisma.foodItem.findUnique.mockResolvedValueOnce({
+      id: 'food-foreign',
+      userId: 'user-2',
+      deletedAt: null,
+    });
+
+    await expect(
+      service.create('user-1', {
+        clientSideId: 'existing-client-id',
+        foodItemId: 'food-foreign',
+        loggedAt: '2026-10-04T12:00:00Z',
+        caloriesConsumed: 100,
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    mockPrisma.recipe.findUnique.mockResolvedValueOnce({
+      id: 'recipe-foreign',
+      userId: 'user-2',
+      deletedAt: null,
+    });
+
+    await expect(
+      service.create('user-1', {
+        clientSideId: 'existing-client-id',
+        entryType: 'RECIPE',
+        recipeId: 'recipe-foreign',
+        loggedAt: '2026-10-04T12:00:00Z',
+        caloriesConsumed: 100,
+      }),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

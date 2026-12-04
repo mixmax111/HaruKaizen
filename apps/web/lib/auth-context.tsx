@@ -1,8 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import axios from 'axios';
-import { apiClient, setAccessToken, getApiBaseUrl } from '../lib/api';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { apiClient, refreshAccessToken, setAccessToken } from '../lib/api';
 import { useRouter } from 'next/navigation';
 
 interface User {
@@ -34,29 +33,44 @@ const AuthContext = createContext<AuthContextType>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const authEpochRef = useRef(0);
   const router = useRouter();
 
-  const fetchProfile = async () => {
+  const fetchProfile = async (options?: { signal?: AbortSignal; epoch?: number }) => {
+    const targetEpoch = options?.epoch ?? authEpochRef.current;
+    const signal = options?.signal;
     try {
-      const res = await apiClient.get('/users/me');
-      setUser(res.data.data || res.data);
-    } catch {
+      const res = await apiClient.get('/users/me', signal ? { signal } : undefined);
+      if (signal?.aborted || targetEpoch !== authEpochRef.current) return;
+      setUser(res.data?.data || res.data);
+    } catch (err) {
+      if (signal?.aborted || targetEpoch !== authEpochRef.current) return;
       setUser(null);
+      throw err;
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted && targetEpoch === authEpochRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    // Tenta refresh all'avvio con axios crudo per non attivare gli interceptor di apiClient
-    const apiBase = getApiBaseUrl();
-    axios
-      .post(`${apiBase}/auth/refresh`, {}, { withCredentials: true })
-      .then((res) => {
-        const token = res.data?.data?.accessToken || res.data?.accessToken;
+    const controller = new AbortController();
+    const startEpoch = authEpochRef.current;
+
+    refreshAccessToken()
+      .then(async (token) => {
+        if (controller.signal.aborted || startEpoch !== authEpochRef.current) return;
         if (token) {
-          setAccessToken(token);
-          return fetchProfile();
+          try {
+            await fetchProfile({ signal: controller.signal, epoch: startEpoch });
+          } catch {
+            if (!controller.signal.aborted && startEpoch === authEpochRef.current) {
+              setAccessToken(null);
+              setUser(null);
+              setIsLoading(false);
+            }
+          }
         } else {
           setUser(null);
           setIsLoading(false);
@@ -64,21 +78,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         // Normale quando l'utente è un visitatore anonimo o non ha una sessione attiva
+        if (controller.signal.aborted || startEpoch !== authEpochRef.current) return;
         setAccessToken(null);
         setUser(null);
         setIsLoading(false);
       });
+
+    return () => {
+      controller.abort();
+    };
   }, []);
 
   const login = async (token: string, redirect: boolean = true) => {
+    const loginEpoch = ++authEpochRef.current;
     setAccessToken(token);
-    await fetchProfile();
-    if (redirect) {
+    try {
+      await fetchProfile({ epoch: loginEpoch });
+    } catch (err) {
+      if (authEpochRef.current === loginEpoch) {
+        setAccessToken(null);
+        setUser(null);
+      }
+      throw err;
+    }
+    if (redirect && authEpochRef.current === loginEpoch) {
       router.push('/dashboard');
     }
   };
 
   const logout = async () => {
+    authEpochRef.current += 1;
     try {
       await apiClient.post('/auth/logout');
     } catch {
@@ -86,12 +115,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setAccessToken(null);
       setUser(null);
+      setIsLoading(false);
       router.push('/login');
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, logout, refreshProfile: fetchProfile }}>
+    <AuthContext.Provider
+      value={{ user, isLoading, login, logout, refreshProfile: () => fetchProfile() }}
+    >
       {children}
     </AuthContext.Provider>
   );

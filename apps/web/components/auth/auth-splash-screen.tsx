@@ -25,13 +25,15 @@ export function AuthSplashScreen({
     ];
 
     let currentIdx = 0;
+    let redirectTimeout: ReturnType<typeof setTimeout> | null = null;
     const interval = setInterval(() => {
       if (currentIdx < logSequence.length) {
-        setLogs((prev) => [...prev, logSequence[currentIdx]]);
+        const entry = logSequence[currentIdx];
         currentIdx++;
+        setLogs((prev) => [...prev, entry]);
       } else {
         clearInterval(interval);
-        setTimeout(() => {
+        redirectTimeout = setTimeout(() => {
           if (onComplete) {
             onComplete();
           } else {
@@ -41,7 +43,12 @@ export function AuthSplashScreen({
       }
     }, 450);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      if (redirectTimeout) {
+        clearTimeout(redirectTimeout);
+      }
+    };
   }, [router, targetUrl, onComplete]);
 
   return (

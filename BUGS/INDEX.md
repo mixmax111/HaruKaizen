@@ -22,7 +22,7 @@ Complete chunked audit covering **100% of non-test source files** (`208 / 208` `
 
 ## Top-Priority P0 & Critical P1 Summary
 
-### API (`13 P0`, `32 P1`)
+### API (`13 P0`, `29 P1`)
 - **Broken Auth/User & Validation Contracts**:
   - **[P0]** `apps/api/src/nutrition/meal-slots/meal-slots.controller.ts:28`, `recipes/recipes.controller.ts:27`, `ai/ai-nutrition.controller.ts:29` pass `req.user.id` (`undefined` because `JwtStrategy` returns `{ sub, email, role }`), causing cross-tenant leaks on `list`/`reorder` and 500/403 errors on mutations.
   - **[P0]** `apps/api/src/users/users.controller.ts:9` (`PasswordConfirmationDto`) and **[P1]** `apps/api/src/nutrition/ai/ai-nutrition.controller.ts:15` (`EstimateTextDto`) lack `class-validator` decorators, getting rejected with 400 by global `ValidationPipe({ forbidNonWhitelisted: true })`.

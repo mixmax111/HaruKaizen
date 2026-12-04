@@ -1,4 +1,4 @@
-﻿import { IsOptional, IsNumber, IsPositive, Max, Min, IsDateString, IsString } from 'class-validator';
+import { IsOptional, IsNumber, IsPositive, Max, Min, IsDateString, IsString } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class UploadProgressMediaDto {
@@ -34,4 +34,8 @@ export class UploadProgressMediaDto {
   @IsOptional()
   @IsString()
   clientSyncId?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
 }

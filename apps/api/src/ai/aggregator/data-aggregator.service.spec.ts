@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DataAggregatorService } from './data-aggregator.service.js';
 import { NotFoundException } from '@nestjs/common';
 
@@ -101,5 +101,30 @@ describe('DataAggregatorService Spec', () => {
     expect(snapshot.workout.totalSessions).toBe(1);
     expect(snapshot.workout.totalWorkingVolumeKg).toBe(1600);
     expect(snapshot.workout.sessions[0].exercisesCompleted).toContain('Squat');
+  });
+
+  it('dovrebbe riportare totalDaysLogged = 0 e calorieBalanceDiff = null quando non ci sono log nutrizionali', async () => {
+    const birthDate = new Date();
+    birthDate.setFullYear(birthDate.getFullYear() - 28);
+
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'alex@harukaizen.dev',
+      heightCm: 178,
+      birthDate,
+      sex: 'M',
+      lifestyleMultiplier: 1.55,
+      userSettings: {},
+    });
+    mockPrisma.measurement.findMany.mockResolvedValue([{ weightKg: 78.5, recordedAt: new Date() }]);
+    mockPrisma.nutritionLog.findMany.mockResolvedValue([]);
+    mockPrisma.workoutLog.findMany.mockResolvedValue([]);
+
+    const snapshot = await service.buildWeeklySnapshot('user-1');
+
+    expect(snapshot.nutrition.totalDaysLogged).toBe(0);
+    expect(snapshot.nutrition.avgDailyCalories).toBe(0);
+    expect(snapshot.nutrition.estimatedTdeeCalories).toBeGreaterThan(2000);
+    expect(snapshot.nutrition.calorieBalanceDiff).toBeNull();
   });
 });

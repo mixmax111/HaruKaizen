@@ -7,9 +7,10 @@ import {
   Body,
   Param,
   UseGuards,
-  Request,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import type { JwtPayload } from '../../auth/strategies/jwt.strategy.js';
 import { RecipesService } from './recipes.service.js';
 import {
   CreateRecipeDto,
@@ -23,37 +24,37 @@ export class RecipesController {
   constructor(private readonly recipesService: RecipesService) {}
 
   @Get()
-  async list(@Request() req: any) {
-    return this.recipesService.list(req.user.id);
+  async list(@CurrentUser() user: JwtPayload) {
+    return this.recipesService.list(user.sub);
   }
 
   @Post()
-  async create(@Request() req: any, @Body() dto: CreateRecipeDto) {
-    return this.recipesService.create(req.user.id, dto);
+  async create(@CurrentUser() user: JwtPayload, @Body() dto: CreateRecipeDto) {
+    return this.recipesService.create(user.sub, dto);
   }
 
   @Post('log')
-  async logRecipe(@Request() req: any, @Body() dto: LogRecipeDto) {
-    return this.recipesService.logRecipe(req.user.id, dto);
+  async logRecipe(@CurrentUser() user: JwtPayload, @Body() dto: LogRecipeDto) {
+    return this.recipesService.logRecipe(user.sub, dto);
   }
 
   @Get(':id')
-  async getOne(@Request() req: any, @Param('id') id: string) {
-    return this.recipesService.findById(req.user.id, id);
+  async getOne(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.recipesService.findById(user.sub, id);
   }
 
   @Put(':id')
   async update(
-    @Request() req: any,
+    @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() dto: UpdateRecipeDto
   ) {
-    return this.recipesService.update(req.user.id, id, dto);
+    return this.recipesService.update(user.sub, id, dto);
   }
 
   @Delete(':id')
-  async delete(@Request() req: any, @Param('id') id: string) {
-    return this.recipesService.delete(req.user.id, id);
+  async delete(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.recipesService.delete(user.sub, id);
   }
 }
 

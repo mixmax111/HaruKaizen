@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
 import { apiClient } from '../../lib/api';
 import {
@@ -33,6 +33,8 @@ export default function NutritionPage() {
   );
   const [summary, setSummary] = useState<any>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const fetchSeqRef = useRef(0);
 
   // Modals state
   const [activeSlotForLog, setActiveSlotForLog] = useState<string | undefined>(undefined);
@@ -43,31 +45,59 @@ export default function NutritionPage() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPortabilityModalOpen, setIsPortabilityModalOpen] = useState(false);
 
-  const fetchNutrition = async () => {
+  const fetchNutrition = useCallback(async (dateOverride?: string) => {
+    const targetDate = typeof dateOverride === 'string' ? dateOverride : selectedDate;
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const seq = ++fetchSeqRef.current;
+
     setIsLoading(true);
     try {
-      const res = await apiClient.get(`/nutrition/summary?date=${selectedDate}`);
+      const res = await apiClient.get(`/nutrition/summary?date=${targetDate}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
       const payload = res.data?.data || res.data;
       if (payload && !payload.error && payload.consumed && payload.balance && payload.targets) {
         setSummary(payload);
       } else {
         setSummary(null);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (
+        controller.signal.aborted ||
+        seq !== fetchSeqRef.current ||
+        err?.code === 'ERR_CANCELED'
+      ) {
+        return;
+      }
       console.error('Failed to fetch nutrition summary:', err);
       setSummary(null);
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted && seq === fetchSeqRef.current) {
+        setIsLoading(false);
+      }
     }
-  };
-
-  useEffect(() => {
-    fetchNutrition();
   }, [selectedDate]);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchNutrition(selectedDate);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      if (fetchAbortRef.current) {
+        fetchAbortRef.current.abort();
+      }
+    };
+  }, [selectedDate, fetchNutrition]);
+
   const changeDate = (days: number) => {
-    const d = new Date(selectedDate);
-    d.setDate(d.getDate() + days);
+    const d = new Date(`${selectedDate}T00:00:00.000Z`);
+    d.setUTCDate(d.getUTCDate() + days);
     setSelectedDate(d.toISOString().split('T')[0]);
   };
 

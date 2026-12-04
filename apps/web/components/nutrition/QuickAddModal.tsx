@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Zap, Loader2 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
 
@@ -31,6 +31,27 @@ export function QuickAddModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setError(null);
+      if (defaultMealSlotId && mealSlots.some((s) => s.id === defaultMealSlotId)) {
+        setSelectedSlotId(defaultMealSlotId);
+      } else {
+        setSelectedSlotId((prev) =>
+          prev && mealSlots.some((s) => s.id === prev)
+            ? prev
+            : mealSlots[0]?.id ?? ''
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, defaultMealSlotId, mealSlots]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -57,6 +78,12 @@ export function QuickAddModal({
         loggedAt: new Date().toISOString(),
       });
 
+      setName('');
+      setCalories('');
+      setProtein('');
+      setCarbs('');
+      setFat('');
+      setFiber('');
       onSuccess();
       onClose();
     } catch (err: any) {

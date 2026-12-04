@@ -32,18 +32,23 @@ export function parseXlsxBuffer(buffer: Buffer): ParsedSpreadsheet {
     return { headers: [], rows: [] };
   }
 
-  const headers = (rawData[0] || [])
-    .map((h) => String(h ?? '').trim())
-    .filter((h) => h.length > 0);
+  const indexedHeaders = (rawData[0] || [])
+    .map((h, colIdx) => ({
+      name: String(h ?? '').trim(),
+      colIdx,
+    }))
+    .filter((h) => h.name.length > 0);
 
-  if (headers.length === 0) {
+  if (indexedHeaders.length === 0) {
     return { headers: [], rows: [] };
   }
+
+  const headers = indexedHeaders.map((h) => h.name);
 
   const rows = rawData
     .slice(1)
     .map((row) =>
-      headers.map((_, colIdx) => {
+      indexedHeaders.map(({ colIdx }) => {
         const val = row[colIdx];
         if (val === null || val === undefined) return '';
         const s = String(val).trim();

@@ -159,6 +159,15 @@ describe('Smart Number & String Sanitizer', () => {
       const res = parseDateOrDefault('21/10/2026');
       expect(res).toContain('2026-10-21');
     });
+
+    it('should reject DD/MM/YYYY calendar rollovers such as 12/25/2026 or 31/02/2026', () => {
+      const usDate = parseDateOrDefault('12/25/2026');
+      expect(usDate).not.toContain('2028-01-12');
+      expect(usDate).toContain('2026-12-25');
+
+      const invalidFeb = parseDateOrDefault('31/02/2026');
+      expect(invalidFeb).not.toContain('2026-03-03');
+    });
   });
 });
 

@@ -227,6 +227,37 @@ describe('PortabilityService & CSV Parser', () => {
         }),
       }));
     });
+
+    it('should not match "g" inside loggedAt or energy when auto-detecting NUTRITION_LOGS headers', async () => {
+      const nutritionCsv = `loggedAt,mealType,foodName,energy\r\n2026-10-15T12:00:00Z,LUNCH,Riso Basmati,350`;
+      mockPrisma.nutritionLog.create.mockResolvedValue({ id: 'n-1' });
+
+      const res = await service.importCsv('user-1', PortabilityTarget.NUTRITION_LOGS, nutritionCsv);
+
+      expect(res.errors).toHaveLength(0);
+      expect(res.importedCount).toBe(1);
+      expect(mockPrisma.nutritionLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          quantityG: 100,
+          caloriesConsumed: 350,
+        }),
+      });
+    });
+
+    it('should cap numSets at 50 in historical WORKOUT_LOGS NxM expansion', async () => {
+      const hugeSetsCsv = `Date,Workout Name,Exercise Name,Serie x Rip.\r\n2026-10-20,Test,Push Up,200 x 10`;
+
+      mockPrisma.workoutLog.findFirst.mockResolvedValue(null);
+      mockPrisma.workoutLog.create.mockResolvedValue({ id: 'workout-cap' });
+      mockPrisma.exercise.findFirst.mockResolvedValue({ id: 'ex-1', name: 'Push Up' });
+      mockPrisma.workoutLogExercise.create.mockResolvedValue({ id: 'wex-cap' });
+      mockPrisma.workoutLogSet.create.mockResolvedValue({ id: 'wset-cap' });
+
+      const res = await service.importCsv('user-1', PortabilityTarget.WORKOUT_LOGS, hugeSetsCsv);
+
+      expect(res.importedCount).toBe(50);
+      expect(mockPrisma.workoutLogSet.create).toHaveBeenCalledTimes(50);
+    });
   });
 
   describe('Sovereign Export Engine', () => {

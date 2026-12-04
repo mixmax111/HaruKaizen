@@ -62,7 +62,7 @@ export class FoodService {
   async findById(id: string, userId?: string) {
     const item = await this.prisma.foodItem.findUnique({ where: { id } });
     if (!item || item.deletedAt) throw new NotFoundException('Alimento non trovato.');
-    if (item.userId && userId && item.userId !== userId) {
+    if (item.userId && item.userId !== userId) {
       throw new ForbiddenException('Non autorizzato alla visualizzazione di questo alimento.');
     }
     return item;

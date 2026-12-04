@@ -63,8 +63,41 @@ export class MediaController {
     @Res() res: Response,
   ) {
     const { stream, filename, mediaType } = await this.mediaService.getFileStream(user.sub, id);
-    res.setHeader('Content-Type', mediaType === 'video' ? 'video/mp4' : 'image/jpeg');
+
+    let contentType = 'image/jpeg';
+    if (mediaType === 'video') {
+      contentType = 'video/mp4';
+    } else {
+      const lowerFilename = filename.toLowerCase();
+      if (lowerFilename.endsWith('.png')) {
+        contentType = 'image/png';
+      } else if (lowerFilename.endsWith('.webp')) {
+        contentType = 'image/webp';
+      }
+    }
+
+    res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+          error: {
+            code: 'MEDIA_STREAM_ERROR',
+            message: 'Errore durante la lettura del file multimediale.',
+          },
+        });
+      } else {
+        res.end();
+      }
+    });
+
+    res.on('close', () => {
+      if (!stream.destroyed) {
+        stream.destroy();
+      }
+    });
+
     stream.pipe(res);
   }
 

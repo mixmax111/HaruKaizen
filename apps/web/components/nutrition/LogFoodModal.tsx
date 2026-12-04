@@ -59,11 +59,36 @@ export function LogFoodModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Sincronizza selectedSlotId quando il modale si apre o cambiano gli slot/default
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setError(null);
+      if (defaultMealSlotId && mealSlots.some((s) => s.id === defaultMealSlotId)) {
+        setSelectedSlotId(defaultMealSlotId);
+      } else {
+        setSelectedSlotId((prev) =>
+          prev && mealSlots.some((s) => s.id === prev)
+            ? prev
+            : mealSlots[0]?.id ?? ''
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, defaultMealSlotId, mealSlots]);
+
   // Carica le ricette dell'utente quando si apre la tab Ricette
   useEffect(() => {
     if (activeTab === 'RECIPES' && isOpen) {
       apiClient.get('/nutrition/recipes')
-        .then((res) => setUserRecipes(res.data || []))
+        .then((res) => {
+          const payload = res.data?.data ?? res.data ?? [];
+          setUserRecipes(Array.isArray(payload) ? payload : []);
+        })
         .catch(() => {});
     }
   }, [activeTab, isOpen]);
@@ -117,7 +142,11 @@ export function LogFoodModal({
         fat100g: Number(editFat),
         fiber100g: editFiber !== '' ? Number(editFiber) : null,
       });
-      const updated = res.data;
+      const updated =
+        res.data?.data?.data ??
+        res.data?.data?.winner ??
+        res.data?.data ??
+        res.data;
       setSelectedItem(updated);
       setIsEditingCow(false);
     } catch (err: any) {
@@ -262,27 +291,36 @@ export function LogFoodModal({
         {activeTab === 'RECIPES' && !selectedItem && (
           <div className="border border-slate-800 rounded-xl divide-y divide-slate-800 max-h-56 overflow-y-auto">
             {userRecipes.length > 0 ? (
-              userRecipes.map((rec) => (
-                <div
-                  key={rec.id}
-                  onClick={() => handleSelectItem(rec)}
-                  className="p-3 text-xs flex justify-between items-center cursor-pointer hover:bg-slate-800/40 transition"
-                >
-                  <div>
-                    <span className="font-medium text-slate-200">{rec.name}</span>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {rec.defaultServings} {rec.defaultServings === 1 ? 'porzione' : 'porzioni'} •{' '}
-                      {rec.ingredients?.length || 0} ingredienti
-                    </p>
+              userRecipes.map((rec) => {
+                const perServing = rec.calculation?.perServing ?? rec.perServing;
+                const per100g = rec.calculation?.per100g ?? rec.per100g;
+                const ingredientCount =
+                  rec.ingredients?.length ??
+                  rec.calculation?.ingredients?.length ??
+                  rec._count?.ingredients ??
+                  0;
+                return (
+                  <div
+                    key={rec.id}
+                    onClick={() => handleSelectItem(rec)}
+                    className="p-3 text-xs flex justify-between items-center cursor-pointer hover:bg-slate-800/40 transition"
+                  >
+                    <div>
+                      <span className="font-medium text-slate-200">{rec.name}</span>
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        {rec.defaultServings} {rec.defaultServings === 1 ? 'porzione' : 'porzioni'} •{' '}
+                        {ingredientCount} ingredienti
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-bold text-pink-400">
+                        {Math.round(perServing?.calories ?? per100g?.calories ?? 0)} kcal
+                      </span>
+                      <p className="text-[10px] text-slate-500">/ porzione</p>
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <span className="font-bold text-pink-400">
-                      {Math.round(rec.perServing?.calories ?? rec.per100g?.calories ?? 0)} kcal
-                    </span>
-                    <p className="text-[10px] text-slate-500">/ porzione</p>
-                  </div>
-                </div>
-              ))
+                );
+              })
             ) : (
               <div className="p-6 text-center text-xs text-slate-500">
                 Nessuna ricetta creata. Crea una ricetta con il pulsante "Nuova Ricetta".
@@ -407,15 +445,18 @@ export function LogFoodModal({
         )}
 
         {/* Dettagli Ricetta Selezionata e Configurazione Log */}
-        {selectedItem && activeTab === 'RECIPES' && (
+        {selectedItem && activeTab === 'RECIPES' && (() => {
+          const selectedPerServing =
+            selectedItem.calculation?.perServing ?? selectedItem.perServing;
+          return (
           <div className="bg-[#0b0f17] border border-pink-500/30 p-4 rounded-xl flex flex-col gap-3 text-xs">
             <div>
               <h4 className="text-sm font-bold text-pink-400">{selectedItem.name}</h4>
               <p className="text-slate-400 mt-0.5">
                 Valori per porzione:{' '}
-                <b className="text-pink-300">{Math.round(selectedItem.perServing?.calories ?? 0)} kcal</b> (P:{' '}
-                {selectedItem.perServing?.protein}g • C: {selectedItem.perServing?.carbs}g • F:{' '}
-                {selectedItem.perServing?.fat}g)
+                <b className="text-pink-300">{Math.round(selectedPerServing?.calories ?? 0)} kcal</b> (P:{' '}
+                {selectedPerServing?.protein ?? 0}g • C: {selectedPerServing?.carbs ?? 0}g • F:{' '}
+                {selectedPerServing?.fat ?? 0}g)
               </p>
             </div>
 
@@ -475,7 +516,8 @@ export function LogFoodModal({
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         <div className="pt-3 border-t border-slate-800 flex justify-between items-center">
           {selectedItem ? (

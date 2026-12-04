@@ -8,9 +8,11 @@ export class WorkoutPlansService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(userId: string, dto: CreateWorkoutPlanDto) {
+    const isActive = dto.isActive ?? true;
+
     return this.prisma.$transaction(async (tx) => {
       // Se impostato come attivo, disattiva le altre schede dell'utente (A2)
-      if (dto.isActive) {
+      if (isActive) {
         await tx.workoutPlan.updateMany({
           where: { userId, isActive: true },
           data: { isActive: false },
@@ -21,7 +23,7 @@ export class WorkoutPlansService {
         data: {
           userId,
           name: dto.name,
-          isActive: dto.isActive ?? true,
+          isActive,
           isPublic: dto.isPublic ?? false,
           workoutDays: {
             create: dto.workoutDays.map((day) => ({

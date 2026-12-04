@@ -25,6 +25,39 @@ export class NutritionLogsService {
     const safeTime = this.clampClientUpdatedAt(dto.clientUpdatedAt);
     const entryType = dto.entryType || (dto.foodItemId ? 'FOOD_ITEM' : dto.recipeId ? 'RECIPE' : 'QUICK_ADD');
 
+    // Valida proprietà/esistenza delle chiavi esterne PRIMA di qualsiasi early return/update idempotente o create
+    if (dto.mealSlotId) {
+      const slot = await this.prisma.mealSlot.findUnique({ where: { id: dto.mealSlotId } });
+      if (!slot || slot.deletedAt || slot.userId !== userId) {
+        throw new BadRequestException('Slot pasto specificato non valido.');
+      }
+    }
+
+    let resolvedFood: Awaited<ReturnType<typeof this.prisma.foodItem.findUnique>> = null;
+    if (dto.foodItemId) {
+      resolvedFood = await this.prisma.foodItem.findUnique({
+        where: { id: dto.foodItemId },
+      });
+      if (!resolvedFood || resolvedFood.deletedAt) {
+        throw new NotFoundException('Alimento non trovato.');
+      }
+      if (resolvedFood.userId && resolvedFood.userId !== userId) {
+        throw new ForbiddenException('Non autorizzato all’accesso a questo alimento privato.');
+      }
+    }
+
+    if (dto.recipeId) {
+      const recipe = await this.prisma.recipe.findUnique({
+        where: { id: dto.recipeId },
+      });
+      if (!recipe || recipe.deletedAt) {
+        throw new NotFoundException('Ricetta non trovata.');
+      }
+      if (recipe.userId !== userId) {
+        throw new ForbiddenException('Non autorizzato all’accesso a questa ricetta privata.');
+      }
+    }
+
     // Idempotenza offline via clientSideId
     if (dto.clientSideId) {
       const existing = await this.prisma.nutritionLog.findUnique({
@@ -64,14 +97,6 @@ export class NutritionLogsService {
       }
     }
 
-    // Se fornito mealSlotId, verifica che appartenga all'utente
-    if (dto.mealSlotId) {
-      const slot = await this.prisma.mealSlot.findUnique({ where: { id: dto.mealSlotId } });
-      if (!slot || slot.deletedAt || slot.userId !== userId) {
-        throw new BadRequestException('Slot pasto specificato non valido.');
-      }
-    }
-
     let calories = dto.caloriesConsumed;
     let protein = dto.proteinConsumed;
     let carbs = dto.carbsConsumed;
@@ -80,14 +105,8 @@ export class NutritionLogsService {
     let quantityG = dto.quantityG ?? 100;
     let customFoodName = dto.customFoodName;
 
-    if (entryType === 'FOOD_ITEM' && dto.foodItemId) {
-      const food = await this.prisma.foodItem.findUnique({
-        where: { id: dto.foodItemId },
-      });
-      if (!food || food.deletedAt) throw new NotFoundException('Alimento non trovato.');
-      if (food.userId && food.userId !== userId) {
-        throw new ForbiddenException('Non autorizzato all’accesso a questo alimento privato.');
-      }
+    if (entryType === 'FOOD_ITEM' && resolvedFood) {
+      const food = resolvedFood;
 
       quantityG = dto.quantityG && dto.quantityG > 0 ? dto.quantityG : 100;
       const ratio = quantityG / 100;

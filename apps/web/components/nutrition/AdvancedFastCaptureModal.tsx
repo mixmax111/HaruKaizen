@@ -154,10 +154,10 @@ export function AdvancedFastCaptureModal({
 
   if (activeTab === 'search' && selectedFood) {
     const ratio = quantityG / 100;
-    currentCalories = Math.round((selectedFood.calories100g || 0) * ratio);
-    currentProtein = Number(((selectedFood.protein100g || 0) * ratio).toFixed(1));
-    currentCarbs = Number(((selectedFood.carbs100g || 0) * ratio).toFixed(1));
-    currentFat = Number(((selectedFood.fat100g || 0) * ratio).toFixed(1));
+    currentCalories = Math.round((selectedFood.calories100g ?? selectedFood.kcalPer100g ?? 0) * ratio);
+    currentProtein = Number(((selectedFood.protein100g ?? selectedFood.proteinPer100g ?? 0) * ratio).toFixed(1));
+    currentCarbs = Number(((selectedFood.carbs100g ?? selectedFood.carbsPer100g ?? 0) * ratio).toFixed(1));
+    currentFat = Number(((selectedFood.fat100g ?? selectedFood.fatPer100g ?? 0) * ratio).toFixed(1));
   } else if (activeTab === 'recipes' && selectedRecipe) {
     currentCalories = Math.round(selectedRecipe.calories * servingsCount);
     currentProtein = Number((selectedRecipe.protein * servingsCount).toFixed(1));
@@ -340,7 +340,7 @@ export function AdvancedFastCaptureModal({
                 <div className="border border-surface-container-high rounded-xl max-h-48 overflow-y-auto divide-y divide-surface-container-high/40 bg-surface-container-lowest/80">
                   {searchResults.map((food) => (
                     <div
-                      key={food.id}
+                      key={food.id ?? food.barcode ?? food.name}
                       onClick={() => setSelectedFood(food)}
                       className={`p-3 flex items-center justify-between cursor-pointer transition-colors ${
                         selectedFood?.id === food.id
@@ -351,7 +351,7 @@ export function AdvancedFastCaptureModal({
                       <div>
                         <div className="text-xs font-bold text-on-surface">{food.name}</div>
                         <div className="text-[11px] text-outline font-mono">
-                          {food.calories100g} kcal/100g • P: {food.protein100g}g • C: {food.carbs100g}g • F: {food.fat100g}g
+                          {food.calories100g ?? food.kcalPer100g ?? 0} kcal/100g • P: {food.protein100g ?? food.proteinPer100g ?? 0}g • C: {food.carbs100g ?? food.carbsPer100g ?? 0}g • F: {food.fat100g ?? food.fatPer100g ?? 0}g
                         </div>
                       </div>
                       {selectedFood?.id === food.id && (

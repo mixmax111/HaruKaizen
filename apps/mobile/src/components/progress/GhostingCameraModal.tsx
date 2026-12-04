@@ -11,11 +11,10 @@ import {
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { COLORS, API_BASE_URL } from '../../config';
+import { COLORS } from '../../config';
+import { apiClient, getAccessToken } from '../../services/api';
 import { hapticFeedback } from '../../utils/haptics';
-import { useOfflineSyncStore } from '../../services/offlineSyncQueue';
 import { useSyncStore } from '../../stores/syncStore';
 
 interface GhostingCameraModalProps {
@@ -111,7 +110,8 @@ export function GhostingCameraModal({
       const nowIso = new Date().toISOString();
 
       let uploadedSuccessfully = false;
-      const token = await AsyncStorage.getItem('@harukaizen:auth_token');
+      let shouldFallbackOffline = false;
+      const token = await getAccessToken();
 
       if (token) {
         try {
@@ -122,25 +122,33 @@ export function GhostingCameraModal({
             type: 'image/jpeg',
           } as any);
           formData.append('category', category);
+          formData.append('clientSyncId', clientSideId);
+          formData.append('clientCapturedAt', nowIso);
 
-          const res = await fetch(`${API_BASE_URL}/media/progress`, {
-            method: 'POST',
+          await apiClient.post('/media/progress', formData, {
             headers: {
-              Authorization: `Bearer ${token}`,
+              'Content-Type': 'multipart/form-data',
             },
-            body: formData,
+            timeout: 30000,
           });
-
-          if (res.ok) {
-            uploadedSuccessfully = true;
+          uploadedSuccessfully = true;
+        } catch (uploadErr: any) {
+          const status = uploadErr?.response?.status;
+          // Non trattare errori 4xx (validazione/auth) come offline: segnalali ed evita onPhotoUploaded
+          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            const msg =
+              uploadErr?.response?.data?.message ||
+              uploadErr?.response?.data?.error?.message ||
+              `Upload rifiutato dal server (HTTP ${status}).`;
+            throw new Error(msg);
           }
-        } catch {
-          // Offline
+          shouldFallbackOffline = true;
         }
+      } else {
+        shouldFallbackOffline = true;
       }
 
-      if (!uploadedSuccessfully) {
-        // Accoda sia nella offline queue idempotente sia nel media uploader locale
+      if (!uploadedSuccessfully && shouldFallbackOffline) {
         await useSyncStore.getState().addPendingMediaUpload({
           clientSyncId: clientSideId,
           clientCapturedAt: nowIso,
@@ -158,7 +166,7 @@ export function GhostingCameraModal({
           id: clientSideId,
           uri: permanentUri,
           category,
-          date: 'Oggi (Live Check-in)',
+          date: uploadedSuccessfully ? 'Oggi (Live Check-in)' : 'Oggi (In coda sync)',
         });
       }
 

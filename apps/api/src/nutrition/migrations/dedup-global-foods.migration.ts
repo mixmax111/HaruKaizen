@@ -43,19 +43,103 @@ export async function runDedupGlobalFoodsMigration(
     indexCreated: false,
   };
 
-  // 1. Backfill source per righe globali che hanno source null o vuoto
+  const mergeDuplicateIds = async (keeperId: string, duplicateIds: string[]) => {
+    await prisma.$transaction(async (tx) => {
+      for (const dupId of duplicateIds) {
+        // Riferimenti in recipe_ingredients
+        const repointedRi = await tx.$executeRawUnsafe(
+          `UPDATE recipe_ingredients SET food_item_id = $1 WHERE food_item_id = $2;`,
+          keeperId,
+          dupId
+        );
+        result.repointedReferences.recipeIngredients += Number(repointedRi);
+
+        // Riferimenti in nutrition_logs
+        const repointedLogs = await tx.$executeRawUnsafe(
+          `UPDATE nutrition_logs SET food_item_id = $1 WHERE food_item_id = $2;`,
+          keeperId,
+          dupId
+        );
+        result.repointedReferences.nutritionLogs += Number(repointedLogs);
+
+        // Riferimenti in diet_day_items
+        const repointedDiet = await tx.$executeRawUnsafe(
+          `UPDATE diet_day_items SET food_item_id = $1 WHERE food_item_id = $2;`,
+          keeperId,
+          dupId
+        );
+        result.repointedReferences.dietDayItems += Number(repointedDiet);
+
+        // Riferimenti in copie CoW (based_on_id)
+        const repointedCow = await tx.$executeRawUnsafe(
+          `UPDATE food_items SET based_on_id = $1 WHERE based_on_id = $2;`,
+          keeperId,
+          dupId
+        );
+        result.repointedReferences.basedOnCopies += Number(repointedCow);
+
+        // Soft delete della riga duplicata rendendola non conflittuale
+        await tx.$executeRawUnsafe(
+          `UPDATE food_items 
+           SET deleted_at = NOW(),
+               external_id = external_id || '_merged_' || id
+           WHERE id = $1;`,
+          dupId
+        );
+
+        result.mergedDuplicatesCount += 1;
+      }
+    });
+  };
+
+  // 1. Deduplica coppie globali conflittuali prima del backfill e poi backfill source solo su righe globali attive
   if (!dryRun) {
+    const preBackfillConflictGroups: Array<{ external_id: string }> = await prisma.$queryRawUnsafe(`
+      SELECT external_id
+      FROM food_items
+      WHERE user_id IS NULL
+        AND deleted_at IS NULL
+        AND external_id IS NOT NULL
+        AND (source IS NULL OR source = '' OR source IN ('LOCAL', 'OPEN_FOOD_FACTS'))
+      GROUP BY external_id
+      HAVING COUNT(*) > 1;
+    `);
+
+    result.duplicateGroupsFound += preBackfillConflictGroups.length;
+
+    for (const group of preBackfillConflictGroups) {
+      const rows: Array<{ id: string }> = await prisma.$queryRawUnsafe(
+        `
+        SELECT id
+        FROM food_items
+        WHERE user_id IS NULL
+          AND deleted_at IS NULL
+          AND external_id = $1
+          AND (source IS NULL OR source = '' OR source IN ('LOCAL', 'OPEN_FOOD_FACTS'))
+        ORDER BY CASE WHEN source = 'OPEN_FOOD_FACTS' THEN 0 ELSE 1 END, created_at ASC, id ASC;
+      `,
+        group.external_id
+      );
+
+      if (rows.length <= 1) continue;
+      await mergeDuplicateIds(rows[0].id, rows.slice(1).map((r) => r.id));
+    }
+
     const backfillOff = await prisma.$executeRawUnsafe(`
       UPDATE food_items
       SET source = 'OPEN_FOOD_FACTS'
-      WHERE (source IS NULL OR source = '' OR source = 'LOCAL')
+      WHERE user_id IS NULL
+        AND deleted_at IS NULL
+        AND (source IS NULL OR source = '' OR source = 'LOCAL')
         AND external_id IS NOT NULL;
     `);
 
     const backfillLocal = await prisma.$executeRawUnsafe(`
       UPDATE food_items
       SET source = 'LOCAL'
-      WHERE (source IS NULL OR source = '')
+      WHERE user_id IS NULL
+        AND deleted_at IS NULL
+        AND (source IS NULL OR source = '')
         AND external_id IS NULL;
     `);
 
@@ -74,7 +158,7 @@ export async function runDedupGlobalFoodsMigration(
       HAVING COUNT(*) > 1;
     `);
 
-  result.duplicateGroupsFound = duplicateGroups.length;
+  result.duplicateGroupsFound += duplicateGroups.length;
 
   // 3. Unione e riassegnazione atomica dei riferimenti per ciascun gruppo
   for (const group of duplicateGroups) {
@@ -98,52 +182,7 @@ export async function runDedupGlobalFoodsMigration(
     const duplicateIds = rows.slice(1).map((r) => r.id);
 
     if (!dryRun) {
-      await prisma.$transaction(async (tx) => {
-        for (const dupId of duplicateIds) {
-          // Riferimenti in recipe_ingredients
-          const repointedRi = await tx.$executeRawUnsafe(
-            `UPDATE recipe_ingredients SET food_item_id = $1 WHERE food_item_id = $2;`,
-            keeperId,
-            dupId
-          );
-          result.repointedReferences.recipeIngredients += Number(repointedRi);
-
-          // Riferimenti in nutrition_logs
-          const repointedLogs = await tx.$executeRawUnsafe(
-            `UPDATE nutrition_logs SET food_item_id = $1 WHERE food_item_id = $2;`,
-            keeperId,
-            dupId
-          );
-          result.repointedReferences.nutritionLogs += Number(repointedLogs);
-
-          // Riferimenti in diet_day_items
-          const repointedDiet = await tx.$executeRawUnsafe(
-            `UPDATE diet_day_items SET food_item_id = $1 WHERE food_item_id = $2;`,
-            keeperId,
-            dupId
-          );
-          result.repointedReferences.dietDayItems += Number(repointedDiet);
-
-          // Riferimenti in copie CoW (based_on_id)
-          const repointedCow = await tx.$executeRawUnsafe(
-            `UPDATE food_items SET based_on_id = $1 WHERE based_on_id = $2;`,
-            keeperId,
-            dupId
-          );
-          result.repointedReferences.basedOnCopies += Number(repointedCow);
-
-          // Soft delete della riga duplicata rendendola non conflittuale
-          await tx.$executeRawUnsafe(
-            `UPDATE food_items 
-             SET deleted_at = NOW(),
-                 external_id = external_id || '_merged_' || id
-             WHERE id = $1;`,
-            dupId
-          );
-
-          result.mergedDuplicatesCount += 1;
-        }
-      });
+      await mergeDuplicateIds(keeperId, duplicateIds);
     } else {
       result.mergedDuplicatesCount += duplicateIds.length;
     }
@@ -161,14 +200,13 @@ export async function runDedupGlobalFoodsMigration(
       HAVING COUNT(*) > 1;
     `);
 
-  if (remainingDuplicates.length > 0) {
-    result.preCheckPassed = false;
+  result.preCheckPassed = remainingDuplicates.length === 0;
+
+  if (!dryRun && remainingDuplicates.length > 0) {
     throw new Error(
       `Verifica pre-migrazione fallita: permangono ${remainingDuplicates.length} gruppi di duplicati globali.`
     );
   }
-
-  result.preCheckPassed = true;
 
   // 5. Creazione sicura dell'indice univoco parziale Postgres
   if (!dryRun) {

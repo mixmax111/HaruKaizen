@@ -15,6 +15,38 @@ async function proxyRequest(
   context: { params: Promise<{ path: string[] }> }
 ) {
   const { path } = await context.params;
+  const hasInvalidSegment = (path || []).some((segment) => {
+    let decoded = segment;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      decoded = segment;
+    }
+    return (
+      segment === '.' ||
+      segment === '..' ||
+      decoded === '.' ||
+      decoded === '..' ||
+      segment.includes('\\') ||
+      segment.includes('\0') ||
+      decoded.includes('/') ||
+      decoded.includes('\\') ||
+      decoded.includes('\0')
+    );
+  });
+
+  if (hasInvalidSegment) {
+    return NextResponse.json(
+      {
+        error: {
+          code: 'INVALID_PATH',
+          message: 'Percorso API non valido.',
+        },
+      },
+      { status: 400 }
+    );
+  }
+
   const subPath = path ? path.join('/') : '';
   const search = req.nextUrl.search;
   const backendBase = getBackendBaseUrl();
@@ -22,6 +54,7 @@ async function proxyRequest(
 
   const forwardHeaders = new Headers(req.headers);
   forwardHeaders.delete('host');
+  forwardHeaders.delete('accept-encoding');
 
   try {
     const hasBody = !['GET', 'HEAD'].includes(req.method.toUpperCase());
@@ -36,8 +69,15 @@ async function proxyRequest(
 
     const responseHeaders = new Headers(res.headers);
     responseHeaders.delete('set-cookie');
+    responseHeaders.delete('content-encoding');
+    responseHeaders.delete('content-length');
+    responseHeaders.delete('transfer-encoding');
+    responseHeaders.delete('connection');
 
-    const nextResponse = new NextResponse(res.body, {
+    const responseBody =
+      res.status === 204 || res.status === 205 || res.status === 304 ? null : res.body;
+
+    const nextResponse = new NextResponse(responseBody, {
       status: res.status,
       statusText: res.statusText,
       headers: responseHeaders,

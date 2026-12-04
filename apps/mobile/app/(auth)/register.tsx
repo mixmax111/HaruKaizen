@@ -12,7 +12,6 @@ import {
   ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { COLORS, API_BASE_URL } from '../../src/config';
 import { apiClient, setAuthTokens } from '../../src/services/api';
 import { hapticFeedback } from '../../src/utils/haptics';
@@ -97,10 +96,8 @@ export default function MobileRegisterScreen() {
         throw new Error('Nessun token di accesso ricevuto dal server.');
       }
 
-      // Salva token in locale
-      await setAuthTokens(token, refreshToken || null);
-
       // 2. Salvataggio biometria se inserita (Altezza, Sesso, Indice di attività)
+      // Eseguito prima di setAuthTokens per evitare che RootLayout smonti il flusso prima della fine del provisioning
       const patchData: Record<string, any> = {};
       const parsedHeight = Number(heightCm.trim().replace(',', '.'));
       if (heightCm.trim() && !isNaN(parsedHeight) && parsedHeight > 0) {
@@ -111,7 +108,9 @@ export default function MobileRegisterScreen() {
 
       if (Object.keys(patchData).length > 0) {
         try {
-          await apiClient.patch('/users/me', patchData);
+          await apiClient.patch('/users/me', patchData, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
         } catch (e) {
           console.warn('Errore salvataggio biometria secondaria:', e);
         }
@@ -121,14 +120,23 @@ export default function MobileRegisterScreen() {
       const parsedWeight = Number(weightKg.trim().replace(',', '.'));
       if (weightKg.trim() && !isNaN(parsedWeight) && parsedWeight > 0) {
         try {
-          await apiClient.post('/measurements', {
-            weightKg: parsedWeight,
-            recordedAt: new Date().toISOString(),
-          });
+          await apiClient.post(
+            '/measurements',
+            {
+              weightKg: parsedWeight,
+              recordedAt: new Date().toISOString(),
+            },
+            {
+              headers: { Authorization: `Bearer ${token}` },
+            },
+          );
         } catch (e) {
           console.warn('Errore salvataggio peso iniziale:', e);
         }
       }
+
+      // 4. Salva token in locale solo al termine del provisioning
+      await setAuthTokens(token, refreshToken || null);
 
       await hapticFeedback.success();
       Alert.alert(

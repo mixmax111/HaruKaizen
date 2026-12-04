@@ -506,16 +506,17 @@ export class UsdaFallbackService implements FoodProvider {
       for (const n of nutrients) {
         const id = n.nutrientId ?? n.nutrientNumber;
         const nName = (n.nutrientName || '').toLowerCase();
+        const unitName = (n.unitName || '').toUpperCase();
         const value = Number(n.value ?? 0);
 
-        // Energy: ID 1008 or nutrientNumber 208, or unit KCAL
-        if (id === 1008 || id === '208' || (nName.includes('energy') && (n.unitName === 'KCAL' || !nName.includes('kj')))) {
+        // Energy: ID 1008 or nutrientNumber 208, or unit KCAL (not kJ)
+        if (id === 1008 || id === '208' || unitName === 'KCAL') {
           kcalPer100g = Math.round(value);
         } else if (id === 1003 || id === '203' || nName.includes('protein')) {
           proteinPer100g = Number(value.toFixed(1));
         } else if (id === 1005 || id === '205' || (nName.includes('carbohydrate') && !nName.includes('other'))) {
           carbsPer100g = Number(value.toFixed(1));
-        } else if (id === 1004 || id === '204' || (nName.includes('lipid') || nName.includes('fat'))) {
+        } else if (id === 1004 || id === '204' || nName.includes('total lipid')) {
           fatPer100g = Number(value.toFixed(1));
         } else if (id === 1079 || id === '291' || nName.includes('fiber')) {
           fiberPer100g = Number(value.toFixed(1));

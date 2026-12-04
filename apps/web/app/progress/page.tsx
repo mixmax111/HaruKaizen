@@ -1,9 +1,68 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
-import { apiClient, API_BASE_URL } from '../../lib/api';
-import { Camera, Calendar, Scale, Plus } from 'lucide-react';
+import { apiClient } from '../../lib/api';
+import { Camera, Calendar, AlertCircle } from 'lucide-react';
+
+function ProgressMediaImage({
+  mediaId,
+  alt,
+  className,
+}: {
+  mediaId: string;
+  alt: string;
+  className?: string;
+}) {
+  const [mediaSrc, setMediaSrc] = useState<{ id: string; url: string } | null>(null);
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    const controller = new AbortController();
+
+    apiClient
+      .get(`/media/file/${mediaId}`, {
+        responseType: 'blob',
+        signal: controller.signal,
+      })
+      .then((res) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(res.data);
+        setMediaSrc({ id: mediaId, url: createdUrl });
+        setHasError(false);
+      })
+      .catch((err) => {
+        if (!active || controller.signal.aborted) return;
+        console.error(`Failed to load progress media ${mediaId}:`, err);
+        setHasError(true);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [mediaId]);
+
+  if (hasError) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center text-slate-500 text-[11px] gap-1 p-2 text-center">
+        <AlertCircle size={18} className="text-red-400/80" />
+        <span>Immagine non disponibile</span>
+      </div>
+    );
+  }
+
+  if (!mediaSrc || mediaSrc.id !== mediaId) {
+    return <div className="w-full h-full bg-slate-800/60 animate-pulse" />;
+  }
+
+  return <img src={mediaSrc.url} alt={alt} className={className} />;
+}
 
 export default function ProgressPage() {
   const [mediaList, setMediaList] = useState<any[]>([]);
@@ -12,18 +71,30 @@ export default function ProgressPage() {
   const [bodyFat, setBodyFat] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const fetchProgress = async () => {
-    const [mediaRes, measRes] = await Promise.all([
-      apiClient.get('/media/progress'),
-      apiClient.get('/measurements'),
-    ]);
-    setMediaList(mediaRes.data.data || []);
-    setMeasurements(measRes.data.data || []);
+    try {
+      const [mediaRes, measRes] = await Promise.all([
+        apiClient.get('/media/progress'),
+        apiClient.get('/measurements'),
+      ]);
+      setErrorMessage(null);
+      setMediaList(mediaRes.data?.data || mediaRes.data || []);
+      setMeasurements(measRes.data?.data || measRes.data || []);
+    } catch (err: any) {
+      console.error('Failed to fetch progress:', err);
+      setErrorMessage(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Errore durante il caricamento dei progressi fisici.'
+      );
+    }
   };
 
   useEffect(() => {
-    fetchProgress();
+    void fetchProgress();
   }, []);
 
   const handleUpload = async (e: React.FormEvent) => {
@@ -31,6 +102,7 @@ export default function ProgressPage() {
     if (!selectedFile) return;
 
     setUploading(true);
+    setErrorMessage(null);
     const formData = new FormData();
     formData.append('file', selectedFile);
     const normalizedWeight = weightKg.trim().replace(',', '.');
@@ -47,9 +119,19 @@ export default function ProgressPage() {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
       setWeightKg('');
       setBodyFat('');
-      fetchProgress();
+      await fetchProgress();
+    } catch (err: any) {
+      console.error('Failed to upload progress photo:', err);
+      setErrorMessage(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Errore durante il caricamento della foto progresso.'
+      );
     } finally {
       setUploading(false);
     }
@@ -67,6 +149,13 @@ export default function ProgressPage() {
           </p>
         </div>
 
+        {errorMessage && (
+          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center gap-2">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
         {/* Form Caricamento Nuova Foto + Misurazione Sincronizzata */}
         <form onSubmit={handleUpload} className="bg-[#131b26] border border-[#1f2b3d] p-6 rounded-2xl flex flex-col gap-4">
           <h3 className="text-sm font-bold text-slate-200">Carica Foto Progresso con Misurazione</h3>
@@ -75,6 +164,7 @@ export default function ProgressPage() {
             <div>
               <label className="text-xs text-slate-400 block mb-1">Seleziona Immagine</label>
               <input
+                ref={fileInputRef}
                 type="file"
                 accept="image/*"
                 required
@@ -124,8 +214,8 @@ export default function ProgressPage() {
             {mediaList.map((media) => (
               <div key={media.id} className="bg-[#131b26] border border-[#1f2b3d] rounded-2xl overflow-hidden group">
                 <div className="aspect-[3/4] bg-slate-900 relative">
-                  <img
-                    src={`${API_BASE_URL}/media/file/${media.id}`}
+                  <ProgressMediaImage
+                    mediaId={media.id}
                     alt="Progresso"
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                   />

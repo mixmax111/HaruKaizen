@@ -7,6 +7,7 @@ import {
   Res,
   UseInterceptors,
   UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -45,9 +46,24 @@ export class PortabilityController {
       }
     }
 
-    const columnMapping = typeof dto.columnMapping === 'string'
-      ? JSON.parse(dto.columnMapping)
-      : dto.columnMapping;
+    let columnMapping: Record<string, string> | undefined;
+    if (typeof dto.columnMapping === 'string') {
+      const trimmed = (dto.columnMapping as string).trim();
+      if (trimmed.length > 0) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new BadRequestException('columnMapping deve essere un oggetto JSON valido.');
+          }
+          columnMapping = parsed;
+        } catch (err) {
+          if (err instanceof BadRequestException) throw err;
+          throw new BadRequestException('columnMapping contiene JSON non valido.');
+        }
+      }
+    } else {
+      columnMapping = dto.columnMapping;
+    }
 
     return this.portabilityService.importCsv(
       user.sub,

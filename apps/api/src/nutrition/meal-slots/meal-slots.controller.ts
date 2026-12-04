@@ -7,9 +7,10 @@ import {
   Body,
   Param,
   UseGuards,
-  Request,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import type { JwtPayload } from '../../auth/strategies/jwt.strategy.js';
 import { MealSlotsService } from './meal-slots.service.js';
 import {
   CreateMealSlotDto,
@@ -24,41 +25,41 @@ export class MealSlotsController {
   constructor(private readonly mealSlotsService: MealSlotsService) {}
 
   @Get()
-  async list(@Request() req: any) {
-    return this.mealSlotsService.list(req.user.id);
+  async list(@CurrentUser() user: JwtPayload) {
+    return this.mealSlotsService.list(user.sub);
   }
 
   @Post()
-  async create(@Request() req: any, @Body() dto: CreateMealSlotDto) {
-    return this.mealSlotsService.create(req.user.id, dto);
+  async create(@CurrentUser() user: JwtPayload, @Body() dto: CreateMealSlotDto) {
+    return this.mealSlotsService.create(user.sub, dto);
   }
 
   @Put('reorder')
-  async reorder(@Request() req: any, @Body() dto: ReorderMealSlotsDto) {
-    return this.mealSlotsService.reorder(req.user.id, dto);
+  async reorder(@CurrentUser() user: JwtPayload, @Body() dto: ReorderMealSlotsDto) {
+    return this.mealSlotsService.reorder(user.sub, dto);
   }
 
   @Get(':id')
-  async getOne(@Request() req: any, @Param('id') id: string) {
-    return this.mealSlotsService.findById(req.user.id, id);
+  async getOne(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.mealSlotsService.findById(user.sub, id);
   }
 
   @Put(':id')
   async update(
-    @Request() req: any,
+    @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() dto: UpdateMealSlotDto
   ) {
-    return this.mealSlotsService.update(req.user.id, id, dto);
+    return this.mealSlotsService.update(user.sub, id, dto);
   }
 
   @Delete(':id')
   async delete(
-    @Request() req: any,
+    @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
     @Body() dto?: DeleteMealSlotDto
   ) {
-    return this.mealSlotsService.delete(req.user.id, id, dto);
+    return this.mealSlotsService.delete(user.sub, id, dto);
   }
 }
 

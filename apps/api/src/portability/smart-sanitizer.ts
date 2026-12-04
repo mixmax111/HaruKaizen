@@ -175,8 +175,14 @@ export function parseDateOrDefault(raw: unknown): string {
     const month = parseInt(itMatch[2], 10) - 1;
     const year = parseInt(itMatch[3], 10);
     const utcTimestamp = Date.UTC(year, month, day);
-    if (!isNaN(utcTimestamp)) {
-      return new Date(utcTimestamp).toISOString();
+    const d = new Date(utcTimestamp);
+    if (
+      !isNaN(utcTimestamp) &&
+      d.getUTCFullYear() === year &&
+      d.getUTCMonth() === month &&
+      d.getUTCDate() === day
+    ) {
+      return d.toISOString();
     }
   }
 

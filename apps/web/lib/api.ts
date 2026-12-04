@@ -33,8 +33,10 @@ export const apiClient = axios.create({
 });
 
 let accessToken: string | null = null;
+let tokenEpoch = 0;
 
 export const setAccessToken = (token: string | null) => {
+  tokenEpoch += 1;
   accessToken = token;
 };
 
@@ -50,6 +52,35 @@ apiClient.interceptors.request.use((config) => {
 
 // Mutex condiviso per evitare race-condition di refresh concorrenti
 let refreshPromise: Promise<string | null> | null = null;
+
+export async function refreshAccessToken(): Promise<string | null> {
+  if (!refreshPromise) {
+    const startEpoch = tokenEpoch;
+    refreshPromise = axios
+      .post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true })
+      .then((res) => {
+        const newToken = res.data?.data?.accessToken || res.data?.accessToken;
+        if (newToken) {
+          if (tokenEpoch === startEpoch) {
+            accessToken = newToken;
+          }
+          return accessToken;
+        }
+        throw new Error('Nessun token restituito');
+      })
+      .catch((refreshErr) => {
+        if (tokenEpoch === startEpoch) {
+          accessToken = null;
+        }
+        throw refreshErr;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+
+  return refreshPromise;
+}
 
 // Response interceptor per refresh trasparente in caso di 401
 apiClient.interceptors.response.use(
@@ -78,36 +109,10 @@ apiClient.interceptors.response.use(
 
     originalRequest._retry = true;
 
+    let newToken: string | null = null;
     try {
-      if (!refreshPromise) {
-        refreshPromise = axios
-          .post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true })
-          .then((res) => {
-            const newToken = res.data?.data?.accessToken || res.data?.accessToken;
-            if (newToken) {
-              setAccessToken(newToken);
-              return newToken;
-            }
-            throw new Error('Nessun token restituito');
-          })
-          .catch((refreshErr) => {
-            setAccessToken(null);
-            throw refreshErr;
-          })
-          .finally(() => {
-            refreshPromise = null;
-          });
-      }
-
-      const newToken = await refreshPromise;
-      if (newToken && originalRequest.headers) {
-        originalRequest.headers.Authorization = `Bearer ${newToken}`;
-        return apiClient(originalRequest);
-      }
-      return Promise.reject(error);
+      newToken = await refreshAccessToken();
     } catch (refreshError) {
-      setAccessToken(null);
-
       // Reindirizza al login SOLO se l'utente si trova su una pagina riservata (non pubblica)
       // e NON effettuare reload se l'utente si trova già su /login, /register o /
       if (typeof window !== 'undefined') {
@@ -124,5 +129,17 @@ apiClient.interceptors.response.use(
 
       return Promise.reject(refreshError);
     }
+
+    if (newToken) {
+      originalRequest.headers = originalRequest.headers || {};
+      if (typeof originalRequest.headers.set === 'function') {
+        originalRequest.headers.set('Authorization', `Bearer ${newToken}`);
+      } else {
+        originalRequest.headers.Authorization = `Bearer ${newToken}`;
+      }
+      return apiClient(originalRequest);
+    }
+
+    return Promise.reject(error);
   }
 );

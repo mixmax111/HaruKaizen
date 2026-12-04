@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,7 @@ import {
   Alert,
 } from 'react-native';
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
-import { COLORS, API_BASE_URL } from '../config';
+import { COLORS } from '../config';
 import { apiClient } from '../services/api';
 import { hapticFeedback } from '../utils/haptics';
 
@@ -32,9 +32,18 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
   onClose,
 }) => {
   const [permission, requestPermission] = useCameraPermissions();
-  // LOCK anti "machine-gun": impedisce chiamate multiple simultanee finché il codice non è processato
+  // LOCK sincrono anti "machine-gun": impedisce chiamate multiple simultanee finché il codice non è processato
+  const scanLockRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
   const [isScanning, setIsScanning] = useState<boolean>(true);
   const [isLoadingFood, setIsLoadingFood] = useState<boolean>(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   if (!permission) {
     return (
@@ -63,22 +72,25 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
 
   const handleBarcodeScanned = async (result: BarcodeScanningResult) => {
     // Se lo scanner è bloccato (lock attivo) o sta già effettuando una richiesta di rete, ignora l'evento
-    if (!isScanning || isLoadingFood) return;
+    if (scanLockRef.current || !isScanning || isLoadingFood) return;
 
-    // 1. Lock immediato dello scanner
+    // 1. Lock sincrono immediato dello scanner
+    scanLockRef.current = true;
     setIsScanning(false);
     setIsLoadingFood(true);
 
     // 2. Feedback aptico di successo scansione
     await hapticFeedback.success();
+    if (!isMountedRef.current) return;
 
     const rawBarcode = result.data;
 
     try {
       // 3. Chiamata all'endpoint HaruKaizen backend (OpenFoodFacts v3 aggregator con fallback e cache)
       const res = await apiClient.get(`/nutrition/food/barcode/${encodeURIComponent(rawBarcode)}`);
+      if (!isMountedRef.current) return;
       const data = res.data?.data || res.data;
-      
+
       const parsedFood: ScannedFoodResult = {
         code: rawBarcode,
         name: data.name || data.product_name || 'Alimento Scansionato',
@@ -91,6 +103,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
 
       onFoodFound(parsedFood);
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       const errorMsg = err instanceof Error ? err.message : 'Impossibile recuperare il cibo';
       Alert.alert(
         'Prodotto Non Trovato',
@@ -100,6 +113,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
             text: 'Riprova',
             onPress: () => {
               // Riapre il lock per una nuova scansione
+              scanLockRef.current = false;
               setIsScanning(true);
               setIsLoadingFood(false);
             },
@@ -112,7 +126,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
         ]
       );
     } finally {
-      setIsLoadingFood(false);
+      if (isMountedRef.current) {
+        setIsLoadingFood(false);
+      }
     }
   };
 
@@ -124,7 +140,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
         barcodeScannerSettings={{
           barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'],
         }}
-        onBarcodeScanned={isScanning ? handleBarcodeScanned : undefined}
+        onBarcodeScanned={isScanning && !isLoadingFood ? handleBarcodeScanned : undefined}
       >
         {/* Top Bar */}
         <View style={styles.topHud}>

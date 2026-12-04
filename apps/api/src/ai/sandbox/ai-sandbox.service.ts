@@ -168,6 +168,12 @@ export class AiSandboxService {
           let exercise = await tx.exercise.findFirst({
             where: {
               name: { equals: ex.exerciseName.trim(), mode: 'insensitive' },
+              deletedAt: null,
+              OR: [
+                { createdByUserId: null },
+                { isVerified: true },
+                { createdByUserId: userId },
+              ],
             },
           });
 
@@ -249,6 +255,8 @@ export class AiSandboxService {
           let food = await tx.foodItem.findFirst({
             where: {
               name: { equals: item.foodName.trim(), mode: 'insensitive' },
+              deletedAt: null,
+              OR: [{ userId: null }, { userId }],
             },
           });
 
@@ -256,6 +264,7 @@ export class AiSandboxService {
             this.logger.log(`Alimento "${item.foodName}" non trovato nel catalogo. Auto-creazione in corso...`);
             food = await tx.foodItem.create({
               data: {
+                userId,
                 name: item.foodName.trim(),
                 calories100g: item.calories100g,
                 protein100g: item.protein100g,
@@ -297,68 +306,94 @@ export class AiSandboxService {
    * Promuove un piano di allenamento da bozza isolata (AI_DRAFT) a piano operativo dell'utente (AI_APPLIED).
    */
   async promoteWorkoutPlan(userId: string, planId: string) {
-    const plan = await this.prisma.workoutPlan.findFirst({
-      where: { id: planId, userId, deletedAt: null },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const plan = await tx.workoutPlan.findFirst({
+        where: {
+          id: planId,
+          userId,
+          origin: RecordOrigin.AI_DRAFT,
+          isAiIsolated: true,
+          deletedAt: null,
+        },
+      });
 
-    if (!plan) {
-      throw new NotFoundException(`Bozza di allenamento con ID ${planId} non trovata.`);
-    }
+      if (!plan) {
+        throw new NotFoundException(`Bozza di allenamento con ID ${planId} non trovata.`);
+      }
 
-    const updated = await this.prisma.workoutPlan.update({
-      where: { id: plan.id },
-      data: {
-        origin: RecordOrigin.AI_APPLIED,
-        isAiIsolated: false,
-        isActive: true,
-      },
-      include: {
-        workoutDays: {
-          include: {
-            exercises: {
-              include: { exercise: true },
+      await tx.workoutPlan.updateMany({
+        where: { userId, isActive: true, deletedAt: null },
+        data: { isActive: false },
+      });
+
+      const updated = await tx.workoutPlan.update({
+        where: { id: plan.id },
+        data: {
+          origin: RecordOrigin.AI_APPLIED,
+          isAiIsolated: false,
+          isActive: true,
+        },
+        include: {
+          workoutDays: {
+            include: {
+              exercises: {
+                include: { exercise: true },
+              },
             },
           },
         },
-      },
-    });
+      });
 
-    this.logger.log(`Piano di allenamento ${plan.id} promosso con successo a piano operativo (AI_APPLIED).`);
-    return updated;
+      this.logger.log(`Piano di allenamento ${plan.id} promosso con successo a piano operativo (AI_APPLIED).`);
+      return updated;
+    });
   }
 
   /**
    * Promuove un piano alimentare da bozza isolata (AI_DRAFT) a piano operativo dell'utente (AI_APPLIED).
    */
   async promoteDietPlan(userId: string, planId: string) {
-    const plan = await this.prisma.dietPlan.findFirst({
-      where: { id: planId, userId, deletedAt: null },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const plan = await tx.dietPlan.findFirst({
+        where: {
+          id: planId,
+          userId,
+          origin: RecordOrigin.AI_DRAFT,
+          isAiIsolated: true,
+          deletedAt: null,
+        },
+      });
 
-    if (!plan) {
-      throw new NotFoundException(`Bozza alimentare con ID ${planId} non trovata.`);
-    }
+      if (!plan) {
+        throw new NotFoundException(`Bozza alimentare con ID ${planId} non trovata.`);
+      }
 
-    const updated = await this.prisma.dietPlan.update({
-      where: { id: plan.id },
-      data: {
-        origin: RecordOrigin.AI_APPLIED,
-        isAiIsolated: false,
-        isActive: true,
-      },
-      include: {
-        dietDays: {
-          include: {
-            dietDayItems: {
-              include: { foodItem: true },
+      await tx.dietPlan.updateMany({
+        where: { userId, isActive: true, deletedAt: null },
+        data: { isActive: false },
+      });
+
+      const updated = await tx.dietPlan.update({
+        where: { id: plan.id },
+        data: {
+          origin: RecordOrigin.AI_APPLIED,
+          isAiIsolated: false,
+          isActive: true,
+        },
+        include: {
+          dietDays: {
+            include: {
+              dietDayItems: {
+                include: { foodItem: true },
+              },
             },
           },
         },
-      },
-    });
+      });
 
-    this.logger.log(`Piano nutrizionale ${plan.id} promosso con successo a piano operativo (AI_APPLIED).`);
-    return updated;
+      this.logger.log(`Piano nutrizionale ${plan.id} promosso con successo a piano operativo (AI_APPLIED).`);
+      return updated;
+    });
   }
 
   /**

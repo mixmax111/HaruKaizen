@@ -157,10 +157,13 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
     }
   };
 
-  const handleConfirmPhotoWithWeight = () => {
+  const handleConfirmPhotoWithWeight = (skipWeight = false) => {
     if (!capturedTempUri) return;
-    const parsedWeight = parseFloat(weightInput.replace(',', '.'));
-    const finalWeight = !isNaN(parsedWeight) && parsedWeight > 0 ? parsedWeight : undefined;
+    let finalWeight: number | undefined;
+    if (!skipWeight) {
+      const parsedWeight = parseFloat(weightInput.replace(',', '.'));
+      finalWeight = !isNaN(parsedWeight) && parsedWeight > 0 ? parsedWeight : undefined;
+    }
 
     setIsWeightModalVisible(false);
     onPhotoCaptured(capturedTempUri, finalWeight);
@@ -278,7 +281,7 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
                 style={[styles.modalBtn, styles.modalBtnSkip]}
                 onPress={() => {
                   setWeightInput('');
-                  handleConfirmPhotoWithWeight();
+                  handleConfirmPhotoWithWeight(true);
                 }}
               >
                 <Text style={styles.modalBtnSkipText}>Salta Peso</Text>
@@ -286,7 +289,7 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
 
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnConfirm]}
-                onPress={handleConfirmPhotoWithWeight}
+                onPress={() => handleConfirmPhotoWithWeight(false)}
               >
                 <Text style={styles.modalBtnConfirmText}>Salva Foto</Text>
               </TouchableOpacity>

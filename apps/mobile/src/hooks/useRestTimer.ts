@@ -19,78 +19,84 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
   const [targetEndTime, setTargetEndTime] = useState<number | null>(null);
   const [totalDurationSeconds, setTotalDurationSeconds] = useState<number>(defaultDurationSeconds);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(0);
+
+  const targetEndTimeRef = useRef<number | null>(null);
   const hasTriggeredFinish = useRef<boolean>(false);
   const scheduledNotificationIdRef = useRef<string | null>(null);
+  const notificationSeqRef = useRef<number>(0);
+
+  const cancelScheduledNotification = useCallback(() => {
+    notificationSeqRef.current += 1;
+    const prevId = scheduledNotificationIdRef.current;
+    if (prevId) {
+      scheduledNotificationIdRef.current = null;
+      cancelRestTimerNotification(prevId);
+    }
+  }, []);
+
+  const rescheduleNotification = useCallback((seconds: number, exerciseName?: string) => {
+    const seq = ++notificationSeqRef.current;
+    const prevId = scheduledNotificationIdRef.current;
+    if (prevId) {
+      scheduledNotificationIdRef.current = null;
+      cancelRestTimerNotification(prevId);
+    }
+    if (seconds > 0) {
+      scheduleRestTimerNotification(seconds, exerciseName).then((id: string | null) => {
+        if (notificationSeqRef.current === seq) {
+          scheduledNotificationIdRef.current = id;
+        } else if (id) {
+          // Una modifica/cancellazione successiva è avvenuta prima della risposta: rimuovi la notifica orfana
+          cancelRestTimerNotification(id);
+        }
+      });
+    }
+  }, []);
 
   const startTimer = useCallback((durationSeconds?: number, exerciseName?: string) => {
     const duration = durationSeconds ?? defaultDurationSeconds;
     const now = Date.now();
     const end = now + duration * 1000;
     hasTriggeredFinish.current = false;
+    targetEndTimeRef.current = end;
     setTotalDurationSeconds(duration);
     setTargetEndTime(end);
     setSecondsRemaining(duration);
-
-    // Cancella eventuale notifica precedente e schedula la sveglia per il background
-    if (scheduledNotificationIdRef.current) {
-      cancelRestTimerNotification(scheduledNotificationIdRef.current);
-    }
-    scheduleRestTimerNotification(duration, exerciseName).then((id: string | null) => {
-      scheduledNotificationIdRef.current = id;
-    });
-  }, [defaultDurationSeconds]);
+    rescheduleNotification(duration, exerciseName);
+  }, [defaultDurationSeconds, rescheduleNotification]);
 
   const addSeconds = useCallback((extraSeconds: number) => {
-    setTargetEndTime((prev) => {
-      if (!prev) return null;
-      const next = prev + extraSeconds * 1000;
-      setTotalDurationSeconds((d) => d + extraSeconds);
-      const diff = Math.max(0, Math.ceil((next - Date.now()) / 1000));
-      setSecondsRemaining(diff);
-
-      // Rischedula notifica per il nuovo orario di fine
-      if (scheduledNotificationIdRef.current) {
-        cancelRestTimerNotification(scheduledNotificationIdRef.current);
-      }
-      if (diff > 0) {
-        scheduleRestTimerNotification(diff).then((id: string | null) => {
-          scheduledNotificationIdRef.current = id;
-        });
-      }
-      return next;
-    });
-  }, []);
+    const prev = targetEndTimeRef.current;
+    if (!prev) return;
+    const next = prev + extraSeconds * 1000;
+    const diff = Math.max(0, Math.ceil((next - Date.now()) / 1000));
+    targetEndTimeRef.current = next;
+    hasTriggeredFinish.current = diff === 0;
+    setTargetEndTime(next);
+    setTotalDurationSeconds((d) => d + extraSeconds);
+    setSecondsRemaining(diff);
+    rescheduleNotification(diff);
+  }, [rescheduleNotification]);
 
   const subtractSeconds = useCallback((minusSeconds: number) => {
-    setTargetEndTime((prev) => {
-      if (!prev) return null;
-      const next = prev - minusSeconds * 1000;
-      setTotalDurationSeconds((d) => d + minusSeconds);
-      const diff = Math.max(0, Math.ceil((next - Date.now()) / 1000));
-      setSecondsRemaining(diff);
-
-      // Rischedula notifica per il nuovo orario di fine
-      if (scheduledNotificationIdRef.current) {
-        cancelRestTimerNotification(scheduledNotificationIdRef.current);
-      }
-      if (diff > 0) {
-        scheduleRestTimerNotification(diff).then((id: string | null) => {
-          scheduledNotificationIdRef.current = id;
-        });
-      }
-      return next;
-    });
-  }, []);
+    const prev = targetEndTimeRef.current;
+    if (!prev) return;
+    const next = prev - minusSeconds * 1000;
+    const diff = Math.max(0, Math.ceil((next - Date.now()) / 1000));
+    targetEndTimeRef.current = next;
+    setTargetEndTime(next);
+    setTotalDurationSeconds((d) => Math.max(0, d - minusSeconds));
+    setSecondsRemaining(diff);
+    rescheduleNotification(diff);
+  }, [rescheduleNotification]);
 
   const cancelTimer = useCallback(() => {
-    if (scheduledNotificationIdRef.current) {
-      cancelRestTimerNotification(scheduledNotificationIdRef.current);
-      scheduledNotificationIdRef.current = null;
-    }
+    cancelScheduledNotification();
+    targetEndTimeRef.current = null;
     setTargetEndTime(null);
     setSecondsRemaining(0);
     hasTriggeredFinish.current = false;
-  }, []);
+  }, [cancelScheduledNotification]);
 
   useEffect(() => {
     if (!targetEndTime) {
@@ -105,10 +111,7 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
 
       if (diff === 0 && !hasTriggeredFinish.current) {
         hasTriggeredFinish.current = true;
-        if (scheduledNotificationIdRef.current) {
-          cancelRestTimerNotification(scheduledNotificationIdRef.current);
-          scheduledNotificationIdRef.current = null;
-        }
+        cancelScheduledNotification();
         hapticFeedback.success();
       }
     };
@@ -117,7 +120,7 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
     const interval = setInterval(checkTime, 500);
 
     return () => clearInterval(interval);
-  }, [targetEndTime]);
+  }, [targetEndTime, cancelScheduledNotification]);
 
   const isRunning = Boolean(targetEndTime && secondsRemaining > 0);
   const progress = totalDurationSeconds > 0

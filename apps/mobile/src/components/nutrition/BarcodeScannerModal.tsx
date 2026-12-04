@@ -11,9 +11,8 @@ import {
   Platform,
 } from 'react-native';
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { COLORS, API_BASE_URL } from '../../config';
+import { COLORS } from '../../config';
 import { apiClient } from '../../services/api';
 import { hapticFeedback } from '../../utils/haptics';
 import { useOfflineSyncStore } from '../../services/offlineSyncQueue';
@@ -65,12 +64,30 @@ export function BarcodeScannerModal({
   const [isCommitting, setIsCommitting] = useState(false);
   const [errorStatus, setErrorStatus] = useState<string | null>(null);
 
+  const scanLockRef = useRef(false);
+  const commitLockRef = useRef(false);
+  const isMountedRef = useRef(true);
+
   // Animated laser scanline
   const scanLineAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      scanLockRef.current = false;
+      commitLockRef.current = false;
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
     if (isOpen && isScanning && !scannedProduct) {
-      Animated.loop(
+      const loopAnim = Animated.loop(
         Animated.sequence([
           Animated.timing(scanLineAnim, {
             toValue: SCAN_AREA_SIZE - 4,
@@ -83,11 +100,16 @@ export function BarcodeScannerModal({
             useNativeDriver: true,
           }),
         ])
-      ).start();
+      );
+      loopAnim.start();
+      return () => {
+        loopAnim.stop();
+        scanLineAnim.stopAnimation();
+      };
     } else {
       scanLineAnim.stopAnimation();
     }
-  }, [isOpen, isScanning, scannedProduct]);
+  }, [isOpen, isScanning, scannedProduct, scanLineAnim]);
 
   if (!isOpen) return null;
 
@@ -117,8 +139,9 @@ export function BarcodeScannerModal({
   }
 
   const handleBarcodeScanned = async (result: BarcodeScanningResult) => {
-    if (!isScanning || isQuerying || scannedProduct) return;
+    if (scanLockRef.current || !isScanning || isQuerying || scannedProduct) return;
 
+    scanLockRef.current = true;
     setIsScanning(false);
     setIsQuerying(true);
     setErrorStatus(null);
@@ -132,6 +155,7 @@ export function BarcodeScannerModal({
 
     try {
       const res = await apiClient.get(`/nutrition/food/barcode/${encodeURIComponent(barcode)}`);
+      if (!isMountedRef.current) return;
       const item = res.data?.data || res.data;
 
       const product: ScannedProduct = {
@@ -150,20 +174,26 @@ export function BarcodeScannerModal({
         onFoodFound(product);
       }
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       setErrorStatus(err.response?.data?.message || err.message || 'Errore risoluzione codice a barre');
       setIsScanning(true);
+      scanLockRef.current = false;
     } finally {
-      setIsQuerying(false);
+      if (isMountedRef.current) {
+        setIsQuerying(false);
+      }
     }
   };
 
   const handleCommitLog = async () => {
-    if (!scannedProduct) return;
+    if (!scannedProduct || commitLockRef.current) return;
 
+    commitLockRef.current = true;
     setIsCommitting(true);
     await hapticFeedback.medium();
 
-    const parsedGrams = Math.max(1, parseFloat(quantityG) || 100);
+    const parsedRaw = parseFloat(quantityG.replace(',', '.'));
+    const parsedGrams = Math.max(1, Number.isFinite(parsedRaw) ? parsedRaw : 100);
     const factor = parsedGrams / 100;
     const finalCalories = Math.round(scannedProduct.calories * factor);
     const finalProteins = +(scannedProduct.proteins * factor).toFixed(1);
@@ -186,31 +216,24 @@ export function BarcodeScannerModal({
       fatConsumed: finalFats,
     };
 
-    const offlinePayload = {
-      clientSyncId: clientSideId,
-      foodName: scannedProduct.name,
-      barcode: scannedProduct.code,
-      quantityG: parsedGrams,
-      calories: finalCalories,
-      proteins: finalProteins,
-      carbs: finalCarbs,
-      fats: finalFats,
-      mealType,
-      date: nowIso,
-    };
-
     try {
       let savedOnServer = false;
       try {
         await apiClient.post('/nutrition/logs', serverPayload);
         savedOnServer = true;
-      } catch {
-        // Rete assente o offline
+      } catch (postErr: any) {
+        const status = postErr?.response?.status;
+        if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          throw postErr;
+        }
+        // Rete assente o errore transitorio 5xx
       }
 
       if (!savedOnServer) {
-        // Fallback automatico offline idempotente
-        await useOfflineSyncStore.getState().enqueueMutation('CREATE_NUTRITION_LOG', offlinePayload);
+        // Fallback automatico offline idempotente con serverPayload (*Consumed) e stesso clientSideId
+        await useOfflineSyncStore
+          .getState()
+          .enqueueMutation('CREATE_NUTRITION_LOG', serverPayload, clientSideId);
       }
 
       await hapticFeedback.success();
@@ -231,13 +254,22 @@ export function BarcodeScannerModal({
 
       onClose();
     } catch (err: any) {
-      setErrorStatus(`Salvataggio fallito: ${err.message}`);
+      const msg =
+        err?.response?.data?.message ||
+        err?.response?.data?.error?.message ||
+        err?.message ||
+        'Errore sconosciuto';
+      setErrorStatus(`Salvataggio fallito: ${msg}`);
     } finally {
-      setIsCommitting(false);
+      commitLockRef.current = false;
+      if (isMountedRef.current) {
+        setIsCommitting(false);
+      }
     }
   };
 
-  const factor = (parseFloat(quantityG) || 100) / 100;
+  const parsedInput = parseFloat(quantityG.replace(',', '.'));
+  const factor = (Number.isFinite(parsedInput) && parsedInput > 0 ? parsedInput : 100) / 100;
 
   return (
     <View style={styles.overlayContainer}>
@@ -247,7 +279,7 @@ export function BarcodeScannerModal({
         barcodeScannerSettings={{
           barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'],
         }}
-        onBarcodeScanned={scannedProduct ? undefined : handleBarcodeScanned}
+        onBarcodeScanned={scannedProduct || isQuerying || !isScanning ? undefined : handleBarcodeScanned}
       />
 
       {/* Top Header Command Bar */}
@@ -316,6 +348,7 @@ export function BarcodeScannerModal({
             <TouchableOpacity
               style={styles.btnRescan}
               onPress={() => {
+                scanLockRef.current = false;
                 setScannedProduct(null);
                 setIsScanning(true);
               }}

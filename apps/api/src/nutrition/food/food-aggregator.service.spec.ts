@@ -95,7 +95,7 @@ describe('FoodAggregatorService (3-Tier Pipeline)', () => {
           deletedAt: null,
           userId: null,
         },
-        orderBy: { userId: 'desc' },
+        orderBy: { userId: { sort: 'desc', nulls: 'last' } },
       });
       expect(mockOffService.fetchByBarcode).toHaveBeenCalledWith('8000000000002');
       expect(mockPrisma.foodItem.create).toHaveBeenCalled();
@@ -156,7 +156,7 @@ describe('FoodAggregatorService (3-Tier Pipeline)', () => {
   });
 
   describe('search', () => {
-    it('should return local items immediately if >= 5 results exist', async () => {
+    it('should return local items immediately if >= 5 results exist and enforce deletedAt/userId scope', async () => {
       const fiveLocalItems = Array.from({ length: 5 }, (_, i) => ({
         id: `local-${i}`,
         name: `Riso Integrale Tipo ${i}`,
@@ -170,6 +170,17 @@ describe('FoodAggregatorService (3-Tier Pipeline)', () => {
 
       const results = await service.search('riso');
 
+      expect(mockPrisma.foodItem.findMany).toHaveBeenCalledWith({
+        where: {
+          deletedAt: null,
+          userId: null,
+          name: {
+            contains: 'riso',
+            mode: 'insensitive',
+          },
+        },
+        take: 20,
+      });
       expect(results).toHaveLength(5);
       expect(results[0].source).toBe('LOCAL_DB');
       expect(mockOffService.searchByName).not.toHaveBeenCalled();

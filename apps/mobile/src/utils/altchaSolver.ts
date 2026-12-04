@@ -138,17 +138,25 @@ export interface AltchaResult {
  */
 export async function solveAltcha(
   challenge: AltchaChallenge,
-  onProgress?: (progress: number, currentNumber: number) => void
+  onProgress?: (progress: number, currentNumber: number) => void,
+  shouldAbort?: () => boolean
 ): Promise<AltchaResult> {
   const { maxnumber, salt, challenge: targetHash } = challenge;
   const chunkSize = 2000;
 
   for (let current = 0; current <= maxnumber; current += chunkSize) {
+    if (shouldAbort?.()) {
+      throw new Error('ALTCHA_ABORTED');
+    }
+
     const limit = Math.min(current + chunkSize, maxnumber + 1);
 
     for (let n = current; n < limit; n++) {
       const hash = sha256(salt + n);
       if (hash === targetHash) {
+        if (shouldAbort?.()) {
+          throw new Error('ALTCHA_ABORTED');
+        }
         const solution: AltchaSolution = {
           algorithm: challenge.algorithm,
           challenge: challenge.challenge,
@@ -162,6 +170,10 @@ export async function solveAltcha(
         }
         return { solution, base64Payload };
       }
+    }
+
+    if (shouldAbort?.()) {
+      throw new Error('ALTCHA_ABORTED');
     }
 
     if (onProgress) {

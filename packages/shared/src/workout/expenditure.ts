@@ -229,7 +229,7 @@ export function calculateWorkoutExpenditure(
       if (finalDurationMinutes > effectiveDurationMinutes) {
         const excessMinutes = finalDurationMinutes - effectiveDurationMinutes;
         // Tempo eccedente entro il range 1.5x conteggiato a riposo passivo (1.0 MET)
-        const excessKcal = (excessMinutes / 60) * ((1.0 * 3.5 * safeWeight) / 200);
+        const excessKcal = excessMinutes * ((1.0 * 3.5 * safeWeight) / 200);
         totalGrossKcal += excessKcal;
       }
     }

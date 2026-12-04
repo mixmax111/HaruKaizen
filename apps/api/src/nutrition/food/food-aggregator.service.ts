@@ -42,7 +42,7 @@ export class FoodAggregatorService {
         deletedAt: null,
         ...(userId ? { OR: [{ userId }, { userId: null }] } : { userId: null }),
       },
-      orderBy: { userId: 'desc' }, // Copia utente prima della globale
+      orderBy: { userId: { sort: 'desc', nulls: 'last' } }, // Copia utente prima della globale
     });
 
     if (localItem) {
@@ -98,7 +98,7 @@ export class FoodAggregatorService {
    * 2. If results < 5, query Tier 2 (OFF v3) and Tier 3 (USDA / Sovereign Staples)
    * 3. Merge, deduplicate, and persist new items
    */
-  async search(query: string): Promise<AggregatedFoodResult[]> {
+  async search(query: string, userId?: string): Promise<AggregatedFoodResult[]> {
     if (!query || !query.trim()) {
       return [];
     }
@@ -107,6 +107,8 @@ export class FoodAggregatorService {
     // 1. Tier 1: Local PostgreSQL search
     const localItems = await this.prisma.foodItem.findMany({
       where: {
+        deletedAt: null,
+        ...(userId ? { OR: [{ userId: null }, { userId }] } : { userId: null }),
         name: {
           contains: cleanQuery,
           mode: 'insensitive',

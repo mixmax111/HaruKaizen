@@ -73,6 +73,38 @@ interface ActiveWorkoutSession {
   exercises: ActiveLogExercise[];
 }
 
+function playRestChime(ctxRef: React.MutableRefObject<AudioContext | null>) {
+  try {
+    const AudioContextClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioContextClass) return;
+
+    if (!ctxRef.current || ctxRef.current.state === 'closed') {
+      ctxRef.current = new AudioContextClass();
+    }
+    const ctx = ctxRef.current;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime); // A5
+    osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.3);
+    gain.gain.setValueAtTime(0.3, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+  } catch {
+    // Audio context non disponibile
+  }
+}
+
 export default function LiveGymLoggerPage() {
   const router = useRouter();
 
@@ -91,6 +123,8 @@ export default function LiveGymLoggerPage() {
   const [restTimerSeconds, setRestTimerSeconds] = useState<number>(0);
   const [restTimerTotal, setRestTimerTotal] = useState<number>(90);
   const [isRestTimerRunning, setIsRestTimerRunning] = useState(false);
+  const restRemainingRef = useRef<number>(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
 
   // Exercise Catalog Modal for Extra Exercises
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
@@ -215,58 +249,59 @@ export default function LiveGymLoggerPage() {
     };
   }, []);
 
-  // 2. Timer allenamento continuo
+  // 2. Timer allenamento continuo (derivato da startedAt per evitare drift o reset)
+  const sessionId = session?.id;
+  const sessionStartedAt = session?.startedAt;
   useEffect(() => {
-    if (!session) return;
-    const interval = setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [session]);
+    if (!sessionId || !sessionStartedAt) return;
+    const startMs = Date.parse(sessionStartedAt);
+    if (Number.isNaN(startMs)) return;
+
+    const updateElapsed = () => {
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    };
+
+    const initialTick = setTimeout(updateElapsed, 0);
+    const interval = setInterval(updateElapsed, 1000);
+    return () => {
+      clearTimeout(initialTick);
+      clearInterval(interval);
+    };
+  }, [sessionId, sessionStartedAt]);
 
   // 3. Rest Timer Countdown & Audio Feedback
   useEffect(() => {
-    let interval: any = null;
-    if (isRestTimerRunning && restTimerSeconds > 0) {
-      interval = setInterval(() => {
-        setRestTimerSeconds((prev) => {
-          if (prev <= 1) {
-            setIsRestTimerRunning(false);
-            playRestTimerChime();
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
+    if (!isRestTimerRunning) return;
+    if (restRemainingRef.current <= 0) {
+      const timer = setTimeout(() => setIsRestTimerRunning(false), 0);
+      return () => clearTimeout(timer);
     }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isRestTimerRunning, restTimerSeconds]);
 
-  // Suono di avviso completamento timer di recupero (Web Audio API nativa)
-  const playRestTimerChime = () => {
-    try {
-      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioContextClass) return;
-      const ctx = new AudioContextClass();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, ctx.currentTime); // A5
-      osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.3);
-      gain.gain.setValueAtTime(0.3, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.35);
-    } catch {
-      // Audio contest non disponibile
-    }
-  };
+    const interval = setInterval(() => {
+      const next = Math.max(0, restRemainingRef.current - 1);
+      restRemainingRef.current = next;
+      setRestTimerSeconds(next);
+      if (next <= 0) {
+        clearInterval(interval);
+        setIsRestTimerRunning(false);
+        playRestChime(audioCtxRef);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [isRestTimerRunning]);
+
+  useEffect(() => {
+    return () => {
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
 
   const startRestTimer = (seconds: number = 90) => {
+    restRemainingRef.current = seconds;
     setRestTimerTotal(seconds);
     setRestTimerSeconds(seconds);
     setIsRestTimerRunning(true);
@@ -525,7 +560,9 @@ export default function LiveGymLoggerPage() {
       });
 
       setSession(null);
+      restRemainingRef.current = 0;
       setIsRestTimerRunning(false);
+      setRestTimerSeconds(0);
     } catch (err: any) {
       alert(`Errore chiusura sessione: ${err.message || 'Riprova'}`);
     } finally {
@@ -918,7 +955,11 @@ export default function LiveGymLoggerPage() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setRestTimerSeconds((s) => s + 30)}
+                    onClick={() => {
+                      const next = restRemainingRef.current + 30;
+                      restRemainingRef.current = next;
+                      setRestTimerSeconds(next);
+                    }}
                     className="px-2.5 py-1.5 rounded-lg bg-surface-container text-xs font-bold text-on-surface hover:bg-surface-container-lowest transition-colors"
                   >
                     +30s
@@ -933,6 +974,7 @@ export default function LiveGymLoggerPage() {
                   <button
                     type="button"
                     onClick={() => {
+                      restRemainingRef.current = 0;
                       setIsRestTimerRunning(false);
                       setRestTimerSeconds(0);
                     }}

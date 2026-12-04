@@ -54,19 +54,20 @@ export class DataAggregatorService {
 
     // Raggruppa per giorno univoco
     const daysSet = new Set(nutritionLogs.map(l => l.loggedAt.toISOString().split('T')[0]));
-    const totalDaysLogged = daysSet.size || 1;
+    const totalDaysLogged = daysSet.size;
 
     const totalCals = nutritionLogs.reduce((acc, l) => acc + l.caloriesConsumed, 0);
     const totalProt = nutritionLogs.reduce((acc, l) => acc + (l.proteinConsumed || 0), 0);
     const totalCarb = nutritionLogs.reduce((acc, l) => acc + (l.carbsConsumed || 0), 0);
     const totalFat = nutritionLogs.reduce((acc, l) => acc + (l.fatConsumed || 0), 0);
 
-    const avgDailyCalories = Math.round(totalCals / totalDaysLogged);
-    const avgDailyProteinG = Math.round((totalProt / totalDaysLogged) * 10) / 10;
-    const avgDailyCarbsG = Math.round((totalCarb / totalDaysLogged) * 10) / 10;
-    const avgDailyFatG = Math.round((totalFat / totalDaysLogged) * 10) / 10;
+    const avgDailyCalories = totalDaysLogged > 0 ? Math.round(totalCals / totalDaysLogged) : 0;
+    const avgDailyProteinG = totalDaysLogged > 0 ? Math.round((totalProt / totalDaysLogged) * 10) / 10 : 0;
+    const avgDailyCarbsG = totalDaysLogged > 0 ? Math.round((totalCarb / totalDaysLogged) * 10) / 10 : 0;
+    const avgDailyFatG = totalDaysLogged > 0 ? Math.round((totalFat / totalDaysLogged) * 10) / 10 : 0;
 
-    const calorieBalanceDiff = estimatedTdee ? avgDailyCalories - estimatedTdee : null;
+    const calorieBalanceDiff =
+      totalDaysLogged > 0 && estimatedTdee ? avgDailyCalories - estimatedTdee : null;
 
     // 3. Allenamento (Sessioni nell'intervallo)
     const workoutLogs = await this.prisma.workoutLog.findMany({

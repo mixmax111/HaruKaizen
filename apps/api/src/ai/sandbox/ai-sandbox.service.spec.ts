@@ -77,6 +77,12 @@ describe('AiSandboxService', () => {
         id: 'mock-plan-id',
         ...args.data,
       })),
+      findFirst: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      update: vi.fn().mockImplementation((args) => ({
+        id: args.where.id,
+        ...args.data,
+      })),
       findUnique: vi.fn().mockImplementation((args) => ({
         id: args.where.id,
         name: 'Hypertrophy Block A',
@@ -100,6 +106,12 @@ describe('AiSandboxService', () => {
     dietPlan: {
       create: vi.fn().mockImplementation((args) => ({
         id: 'mock-diet-id',
+        ...args.data,
+      })),
+      findFirst: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      update: vi.fn().mockImplementation((args) => ({
+        id: args.where.id,
         ...args.data,
       })),
       findUnique: vi.fn().mockImplementation((args) => ({
@@ -160,6 +172,16 @@ describe('AiSandboxService', () => {
         isActive: false,
       }),
     });
+    expect(mockTx.exercise.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        deletedAt: null,
+        OR: [
+          { createdByUserId: null },
+          { isVerified: true },
+          { createdByUserId: 'user-123' },
+        ],
+      }),
+    });
   });
 
   it('auto-resolves foreign keys by creating unknown exercises in catalog', async () => {
@@ -210,7 +232,7 @@ describe('AiSandboxService', () => {
     });
   });
 
-  it('auto-resolves foreign keys by creating unknown food items in catalog', async () => {
+  it('auto-resolves foreign keys by creating user-scoped unknown food items in catalog', async () => {
     mockTx.foodItem.findFirst.mockResolvedValue(null);
     mockTx.foodItem.create.mockResolvedValue({
       id: 'food-newly-created',
@@ -241,9 +263,15 @@ describe('AiSandboxService', () => {
 
     await service.createIsolatedDietPlan('user-123', dummyDiet);
 
-    expect(mockTx.foodItem.findFirst).toHaveBeenCalled();
+    expect(mockTx.foodItem.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        deletedAt: null,
+        OR: [{ userId: null }, { userId: 'user-123' }],
+      }),
+    });
     expect(mockTx.foodItem.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
+        userId: 'user-123',
         name: 'Pane di segale integrale speciale',
         calories100g: 220,
         isVerified: false,
@@ -253,6 +281,43 @@ describe('AiSandboxService', () => {
       data: expect.objectContaining({
         foodItemId: 'food-newly-created',
       }),
+    });
+  });
+
+  it('promotes AI_DRAFT workout/diet plans inside $transaction and deactivates prior active plans', async () => {
+    mockTx.workoutPlan.findFirst.mockResolvedValueOnce({ id: 'draft-w-1' });
+    await service.promoteWorkoutPlan('user-123', 'draft-w-1');
+
+    expect(mockTx.workoutPlan.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'draft-w-1',
+        userId: 'user-123',
+        origin: RecordOrigin.AI_DRAFT,
+        isAiIsolated: true,
+        deletedAt: null,
+      },
+    });
+    expect(mockTx.workoutPlan.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-123', isActive: true, deletedAt: null },
+      data: { isActive: false },
+    });
+    expect(mockTx.workoutPlan.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'draft-w-1' },
+        data: expect.objectContaining({
+          origin: RecordOrigin.AI_APPLIED,
+          isAiIsolated: false,
+          isActive: true,
+        }),
+      }),
+    );
+
+    mockTx.dietPlan.findFirst.mockResolvedValueOnce({ id: 'draft-d-1' });
+    await service.promoteDietPlan('user-123', 'draft-d-1');
+
+    expect(mockTx.dietPlan.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-123', isActive: true, deletedAt: null },
+      data: { isActive: false },
     });
   });
 

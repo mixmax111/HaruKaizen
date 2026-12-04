@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Modal,
   View,
@@ -47,6 +47,7 @@ export function QuickAddModal({
   const [fiber, setFiber] = useState('');
   const [mealType, setMealType] = useState<'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK'>(defaultMealType);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef<boolean>(false);
 
   const handleReset = () => {
     setName('');
@@ -56,6 +57,7 @@ export function QuickAddModal({
     setFats('');
     setFiber('');
     setMealType(defaultMealType);
+    submitLockRef.current = false;
     setIsSubmitting(false);
   };
 
@@ -65,22 +67,50 @@ export function QuickAddModal({
   };
 
   const handleSubmit = async () => {
-    const calNum = parseFloat(calories);
-    if (isNaN(calNum) || calNum <= 0) {
+    if (submitLockRef.current) return;
+
+    const calNum = Number(calories.trim().replace(',', '.'));
+    if (!Number.isFinite(calNum) || calNum <= 0) {
       Alert.alert('Calorie Obbligatorie', 'Inserisci un valore calorico positivo valido per procedere.');
       return;
     }
 
+    const parseNonNegativeMacro = (raw: string, fieldLabel: string): number | undefined => {
+      const normalized = raw.trim().replace(',', '.');
+      if (!normalized) return 0;
+      const parsed = Number(normalized);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        Alert.alert('Valore Non Valido', `${fieldLabel} deve essere un numero maggiore o uguale a 0.`);
+        return undefined;
+      }
+      return parsed;
+    };
+
+    const protNum = parseNonNegativeMacro(proteins, 'Proteine');
+    if (protNum === undefined) return;
+    const carbsNum = parseNonNegativeMacro(carbs, 'Carboidrati');
+    if (carbsNum === undefined) return;
+    const fatsNum = parseNonNegativeMacro(fats, 'Grassi');
+    if (fatsNum === undefined) return;
+
+    let fiberNum: number | null = null;
+    const normalizedFiber = fiber.trim().replace(',', '.');
+    if (normalizedFiber) {
+      const parsedFiber = Number(normalizedFiber);
+      if (!Number.isFinite(parsedFiber) || parsedFiber < 0) {
+        Alert.alert('Valore Non Valido', 'Le fibre devono essere un numero maggiore o uguale a 0.');
+        return;
+      }
+      fiberNum = parsedFiber;
+    }
+
+    submitLockRef.current = true;
     setIsSubmitting(true);
     hapticFeedback.medium();
 
     const clientSideId = generateClientSideId();
     const nowIso = new Date().toISOString();
     const foodName = name.trim() || 'Aggiunta Rapida';
-    const protNum = proteins ? parseFloat(proteins) || 0 : 0;
-    const carbsNum = carbs ? parseFloat(carbs) || 0 : 0;
-    const fatsNum = fats ? parseFloat(fats) || 0 : 0;
-    const fiberNum = fiber ? parseFloat(fiber) : null;
 
     const payload = {
       clientSideId,
@@ -98,28 +128,42 @@ export function QuickAddModal({
 
     try {
       // 1. Tenta sincronizzazione immediata online
-      await apiClient.post('/nutrition/logs', payload);
-    } catch {
-      // 2. Fallback offline-first: inserimento sicuro nella outbox queue
-      await useOfflineSyncStore.getState().enqueueMutation('CREATE_NUTRITION_LOG', payload);
+      try {
+        await apiClient.post('/nutrition/logs', payload);
+      } catch (postErr: any) {
+        const status = postErr?.response?.status;
+        if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          const msg =
+            postErr?.response?.data?.message ||
+            postErr?.response?.data?.error?.message ||
+            `Impossibile salvare il pasto (HTTP ${status}).`;
+          Alert.alert('Errore Salvataggio', msg);
+          return;
+        }
+        // 2. Fallback offline-first: inserimento sicuro nella outbox queue con stesso clientSideId
+        await useOfflineSyncStore
+          .getState()
+          .enqueueMutation('CREATE_NUTRITION_LOG', payload, clientSideId);
+      }
+
+      await hapticFeedback.success();
+
+      onSuccess({
+        id: clientSideId,
+        name: foodName,
+        grams: 100,
+        calories: Math.round(calNum),
+        proteins: protNum,
+        carbs: carbsNum,
+        fats: fatsNum,
+        mealType,
+      });
+
+      handleClose();
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
-
-    await hapticFeedback.success();
-
-    onSuccess({
-      id: clientSideId,
-      name: foodName,
-      grams: 100,
-      calories: Math.round(calNum),
-      proteins: protNum,
-      carbs: carbsNum,
-      fats: fatsNum,
-      mealType,
-    });
-
-    handleClose();
   };
 
   const mealOptions: Array<{ type: 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK'; label: string }> = [

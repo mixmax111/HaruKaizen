@@ -262,6 +262,32 @@ describe('Unified Biomechanical Expenditure Engine (packages/shared)', () => {
 
       expect(res.finalDurationMinutes).toBe(25);
     });
+
+    it('adds passive rest at 1.0 MET/min for excessMinutes within 1.5x so netKcal does not drop', () => {
+      const sets = Array.from({ length: 10 }, () => ({
+        setType: 'WORKING',
+        repsCompleted: 10,
+        weightKg: 40,
+        actualRestSeconds: 90,
+      }));
+
+      const base = calculateWorkoutExpenditure({
+        userWeightKg: 80,
+        exercises: [{ name: 'Spalle', sets }],
+      });
+
+      const excessMinutes = 8; // within 1.5x of ~21 min
+      const extended = calculateWorkoutExpenditure({
+        userWeightKg: 80,
+        sessionDurationMinutes: base.effectiveDurationMinutes + excessMinutes,
+        exercises: [{ name: 'Spalle', sets }],
+      });
+
+      const expectedExcessKcal = Math.round(excessMinutes * ((1.0 * 3.5 * 80) / 200));
+      expect(extended.finalDurationMinutes).toBe(base.effectiveDurationMinutes + excessMinutes);
+      expect(extended.grossKcal).toBeGreaterThanOrEqual(base.grossKcal + expectedExcessKcal - 1);
+      expect(extended.netKcal).toBeGreaterThanOrEqual(base.netKcal - 1);
+    });
   });
 
   describe('Flat Sets Compatibility for Legacy / Simple Callers', () => {

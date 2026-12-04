@@ -11,15 +11,16 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import NetInfo from '@react-native-community/netinfo';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { COLORS, API_BASE_URL } from '../../src/config';
-import { apiClient } from '../../src/services/api';
+import { apiClient, clearAuthTokens } from '../../src/services/api';
+import { useAuthStore } from '../../src/stores/authStore';
 import { useSyncStore } from '../../src/stores/syncStore';
 import { useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
 import { hapticFeedback } from '../../src/utils/haptics';
 
 export default function MobileTelemetryHomeScreen() {
   const router = useRouter();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const {
     workoutQueue,
     photoQueue,
@@ -40,7 +41,6 @@ export default function MobileTelemetryHomeScreen() {
   } = useOfflineSyncStore();
 
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isLogsModalOpen, setIsLogsModalOpen] = useState(false);
   const [apiData, setApiData] = useState<{
     calories: number;
@@ -71,9 +71,6 @@ export default function MobileTelemetryHomeScreen() {
     // Fetch dati live da NestJS
     async function fetchLiveTelemetry() {
       try {
-        const token = await AsyncStorage.getItem('@harukaizen:auth_token');
-        setIsAuthenticated(!!token);
-
         const today = new Date().toISOString().split('T')[0];
         const res = await apiClient.get(`/nutrition/summary?date=${today}`);
         const summary = res.data?.data || res.data;
@@ -137,9 +134,14 @@ export default function MobileTelemetryHomeScreen() {
                       text: 'Disconnetti',
                       style: 'destructive',
                       onPress: async () => {
-                        await AsyncStorage.removeItem('@harukaizen:auth_token');
-                        setIsAuthenticated(false);
-                        router.replace('/(auth)/login' as any);
+                        try {
+                          await apiClient.post('/auth/logout');
+                        } catch {
+                          // Ignora errori di rete in disconnessione
+                        } finally {
+                          await clearAuthTokens();
+                          router.replace('/(auth)/login' as any);
+                        }
                       },
                     },
                   ]);

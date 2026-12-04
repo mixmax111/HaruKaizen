@@ -29,6 +29,9 @@ export function AltchaChallenge({
   const [errorMessage, setErrorMessage] = useState('');
   const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isComputingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const runIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const statusRef = useRef(status);
   const onResetRef = useRef(onReset);
   const onVerifiedRef = useRef(onVerified);
@@ -54,14 +57,34 @@ export function AltchaChallenge({
   }, []);
 
   useEffect(() => {
-    return () => clearExpiryTimer();
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      runIdRef.current += 1;
+      isComputingRef.current = false;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      clearExpiryTimer();
+    };
   }, [clearExpiryTimer]);
 
   const startComputation = useCallback(async (force = false) => {
-    if (isComputingRef.current) return;
+    if (!isMountedRef.current) return;
+    if (!force && isComputingRef.current) return;
     if (!force && statusRef.current === 'verified') return;
 
     clearExpiryTimer();
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const runId = ++runIdRef.current;
+    const isStale = () =>
+      !isMountedRef.current || runIdRef.current !== runId || controller.signal.aborted;
+
     isComputingRef.current = true;
     if (force && onResetRef.current) {
       onResetRef.current();
@@ -74,7 +97,9 @@ export function AltchaChallenge({
 
     try {
       // 1. Fetch live challenge from API
-      const res = await apiClient.get('/auth/altcha-challenge');
+      const res = await apiClient.get('/auth/altcha-challenge', { signal: controller.signal });
+      if (isStale()) return;
+
       const challengeData: IAltchaChallenge = res.data?.data || res.data;
 
       if (!challengeData || !challengeData.challenge) {
@@ -85,11 +110,16 @@ export function AltchaChallenge({
       const { solution, base64Payload } = await solveAltcha(
         challengeData,
         (pct, curNum) => {
+          if (isStale()) {
+            throw new Error('ALTCHA_ABORTED');
+          }
           setProgress(Math.max(5, pct));
           setNonce('0x' + curNum.toString(16).padStart(8, '0'));
           setCpuLoad(Math.floor(18 + Math.random() * 14));
         }
       );
+
+      if (isStale()) return;
 
       // 3. Schedule client-side expiry slightly before backend 5-min TTL
       const expiresMatch = challengeData.salt?.match(/\?expires=(\d+)/);
@@ -97,6 +127,7 @@ export function AltchaChallenge({
         const expiresAt = parseInt(expiresMatch[1], 10);
         const msLeft = Math.max(5000, expiresAt - Date.now() - 15000);
         expiryTimerRef.current = setTimeout(() => {
+          if (!isMountedRef.current || runIdRef.current !== runId) return;
           setStatus('expired');
           setNonce('0x00000000');
           if (onResetRef.current) onResetRef.current();
@@ -108,6 +139,9 @@ export function AltchaChallenge({
       setStatus('verified');
       onVerifiedRef.current(base64Payload);
     } catch (err: unknown) {
+      if (isStale() || (err instanceof Error && err.message === 'ALTCHA_ABORTED')) {
+        return;
+      }
       console.error('Errore durante risoluzione ALTCHA PoW:', err);
       const errObj = err as { response?: { data?: { message?: string } }; message?: string };
       setStatus('error');
@@ -116,7 +150,12 @@ export function AltchaChallenge({
       );
       if (onResetRef.current) onResetRef.current();
     } finally {
-      isComputingRef.current = false;
+      if (runIdRef.current === runId) {
+        isComputingRef.current = false;
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+      }
     }
   }, [clearExpiryTimer]);
 

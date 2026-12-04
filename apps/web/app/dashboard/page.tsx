@@ -46,8 +46,10 @@ export default function DashboardPage() {
   };
 
   // 1. Energetics & Caloric Equilibrium (Live or Zero)
-  const caloriesConsumed = nutritionData?.totalCalories ?? 0;
-  const caloriesTarget = nutritionData?.calorieTarget ?? 2200;
+  const caloriesConsumed =
+    nutritionData?.consumed?.calories ?? nutritionData?.totalCalories ?? 0;
+  const caloriesTarget =
+    nutritionData?.targets?.calories ?? nutritionData?.calorieTarget ?? 2200;
   const caloriePercent =
     caloriesTarget > 0
       ? Math.min(100, Math.round((caloriesConsumed / caloriesTarget) * 100))
@@ -72,38 +74,79 @@ export default function DashboardPage() {
   // 3. Workouts Sessions Formatting (Purged mock data)
   const formattedWorkouts: WorkoutSessionItem[] =
     workoutsData && workoutsData.length > 0
-      ? workoutsData.slice(0, 5).map((w, idx) => ({
-          id: w.id || `w-${idx}`,
-          name: w.name || `Sessione #${idx + 1}`,
-          badge: {
-            text: w.isPR ? 'PR' : 'Log',
-            isPR: Boolean(w.isPR),
-            className: w.isPR
-              ? 'bg-primary-container text-on-primary-container'
-              : 'bg-secondary-container text-on-secondary-container',
-          },
-          metrics: [
-            `${w.durationMinutes || 0} min`,
-            `${w.caloriesBurned || 0} kcal`,
-            `${w.totalSets || 0} total sets`,
-          ],
-          topAchievement: {
-            icon: 'check',
-            text: w.topSetDescription || w.notes || 'Sessione completata',
-          },
-        }))
+      ? workoutsData.slice(0, 5).map((w, idx) => {
+          const totalSets =
+            w.logExercises?.reduce(
+              (acc, ex) => acc + (ex.logSets?.length ?? 0),
+              0
+            ) ??
+            w.totalSets ??
+            0;
+          const firstExerciseNote = w.logExercises?.find((ex) => ex.notes)?.notes;
+          const exerciseCount = w.logExercises?.length ?? 0;
+          const completionText =
+            w.topSetDescription ||
+            firstExerciseNote ||
+            w.notes ||
+            (exerciseCount > 0
+              ? `${exerciseCount} esercizi completati`
+              : 'Sessione completata');
+
+          return {
+            id: w.id || `w-${idx}`,
+            name: w.dayNameSnapshot || w.name || `Sessione #${idx + 1}`,
+            badge: {
+              text: w.isPR ? 'PR' : 'Log',
+              isPR: Boolean(w.isPR),
+              className: w.isPR
+                ? 'bg-primary-container text-on-primary-container'
+                : 'bg-secondary-container text-on-secondary-container',
+            },
+            metrics: [
+              `${w.durationMinutes ?? 0} min`,
+              `${w.caloriesBurned ?? 0} kcal`,
+              `${totalSets} total sets`,
+            ],
+            topAchievement: {
+              icon: 'check',
+              text: completionText,
+            },
+          };
+        })
       : [];
 
   // 4. Macro Partitioning (Live or Zero)
-  const proteinCurrent = nutritionData?.totalProtein ?? 0;
-  const proteinGoal = nutritionData?.proteinTarget ?? 160;
-  const carbsCurrent = nutritionData?.totalCarbs ?? 0;
-  const carbsGoal = nutritionData?.carbsTarget ?? 220;
-  const fatCurrent = nutritionData?.totalFat ?? 0;
-  const fatGoal = nutritionData?.fatTarget ?? 60;
+  const proteinCurrent =
+    nutritionData?.consumed?.protein ?? nutritionData?.totalProtein ?? 0;
+  const proteinGoal =
+    nutritionData?.targets?.proteinG ?? nutritionData?.proteinTarget ?? 160;
+  const carbsCurrent =
+    nutritionData?.consumed?.carbs ?? nutritionData?.totalCarbs ?? 0;
+  const carbsGoal =
+    nutritionData?.targets?.carbsG ?? nutritionData?.carbsTarget ?? 220;
+  const fatCurrent =
+    nutritionData?.consumed?.fat ?? nutritionData?.totalFat ?? 0;
+  const fatGoal =
+    nutritionData?.targets?.fatG ?? nutritionData?.fatTarget ?? 60;
 
   // 5. AI Insight (Live or Contextual Default)
   const latestInsight = insightsData && insightsData.length > 0 ? insightsData[0] : null;
+  const insightTitle = latestInsight
+    ? latestInsight.title ||
+      (latestInsight.reportType
+        ? `Report ${latestInsight.reportType}${
+            latestInsight.timeframeCode ? ` • ${latestInsight.timeframeCode}` : ''
+          }`
+        : latestInsight.timeframeCode || 'Report AI Kaizen')
+    : 'Adattamento Metabolico Rilevato';
+  const insightSummary =
+    latestInsight?.coachMessage ||
+    latestInsight?.summary ||
+    'Il recupero del sistema nervoso centrale e i parametri di riposo sono nella media ottimale. I marcatori di affaticamento rimangono stabili.';
+  const insightPrescription =
+    latestInsight?.actionItems?.[0] ||
+    latestInsight?.prescription ||
+    "Incrementa l'apporto di carboidrati (+35g) prima del prossimo allenamento per massimizzare la prestazione senza eccedere il target calorico.";
 
   return (
     <AppLayout breadcrumbs={['HaruKaizen', 'Telemetry', 'Dashboard']}>
@@ -302,14 +345,14 @@ export default function DashboardPage() {
           <div className="lg:col-span-4 flex flex-col gap-space-lg">
             {/* AI Automated Insight with Live Data or Fallback */}
             <KaizenInsightCard
-              title={latestInsight?.title || 'Adattamento Metabolico Rilevato'}
-              summary={
-                latestInsight?.summary ||
-                'Il recupero del sistema nervoso centrale e i parametri di riposo sono nella media ottimale. I marcatori di affaticamento rimangono stabili.'
-              }
-              prescription={
-                latestInsight?.prescription ||
-                "Incrementa l'apporto di carboidrati (+35g) prima del prossimo allenamento per massimizzare la prestazione senza eccedere il target calorico."
+              title={insightTitle}
+              summary={insightSummary}
+              prescription={insightPrescription}
+              generatedAgo={
+                latestInsight?.timeframeCode ||
+                (latestInsight?.createdAt
+                  ? new Date(latestInsight.createdAt).toLocaleDateString('it-IT')
+                  : undefined)
               }
               onApply={() => alert('Raccomandazione applicata al piano!')}
               onDismiss={() => alert('Insight archiviato.')}
