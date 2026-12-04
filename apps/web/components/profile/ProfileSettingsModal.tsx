@@ -30,11 +30,33 @@ export function ProfileSettingsModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (user) {
-      if (initialWeight) {
-        setWeightKg(String(initialWeight));
+  const sanitizeDecimalInput = (raw: string) => {
+    const cleaned = raw.replace(/[^0-9.,]/g, '');
+    let seenSep = false;
+    let out = '';
+    for (const ch of cleaned) {
+      if (ch === '.' || ch === ',') {
+        if (!seenSep) {
+          seenSep = true;
+          out += ch;
+        }
+      } else {
+        out += ch;
       }
+    }
+    return out;
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    if (initialWeight !== undefined && initialWeight !== null) {
+      setWeightKg(String(initialWeight));
+    } else {
+      setWeightKg('');
+    }
+    if (user) {
       if (user.heightCm) {
         setHeightCm(String(user.heightCm));
       }
@@ -48,7 +70,7 @@ export function ProfileSettingsModal({
         setLifestyleMultiplier(user.lifestyleMultiplier);
       }
     }
-  }, [user, initialWeight, isOpen]);
+  }, [isOpen, initialWeight, user]);
 
   // Calcolo dinamico dell'età
   const calculatedAge = useMemo(() => {
@@ -83,7 +105,7 @@ export function ProfileSettingsModal({
           setIsSubmitting(false);
           return;
         }
-        payload.weightKg = parsedWeight;
+        payload.weightKg = Math.round(parsedWeight * 100) / 100;
       }
 
       const normalizedHeight = heightCm.trim().replace(',', '.');
@@ -105,6 +127,7 @@ export function ProfileSettingsModal({
       await Promise.all([
         refreshProfile(),
         queryClient.invalidateQueries({ queryKey: ['telemetry'] }),
+        queryClient.invalidateQueries({ queryKey: ['measurements'] }),
       ]);
 
       setSuccessMessage('Profilo e biometria aggiornati con successo!');
@@ -180,7 +203,7 @@ export function ProfileSettingsModal({
                 inputMode="decimal"
                 placeholder="es. 76.5 o 80,5"
                 value={weightKg}
-                onChange={(e) => setWeightKg(e.target.value.replace(/[^0-9.,]/g, ''))}
+                onChange={(e) => setWeightKg(sanitizeDecimalInput(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl bg-surface-container border border-surface-container-high focus:outline-none focus:border-primary text-on-surface text-sm font-label-data-sm transition-colors"
               />
               <p className="text-[10px] text-outline mt-1">

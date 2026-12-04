@@ -43,7 +43,10 @@ export function ChartWidget({
     .sort((a, b) => {
       const dateA = new Date(a.recordedAt || a.date || 0).getTime();
       const dateB = new Date(b.recordedAt || b.date || 0).getTime();
-      return dateA - dateB;
+      if (dateA !== dateB) return dateA - dateB;
+      const createdA = new Date(a.createdAt || 0).getTime();
+      const createdB = new Date(b.createdAt || 0).getTime();
+      return createdA - createdB;
     });
 
   const hasEnoughData = sortedData.length >= 2;

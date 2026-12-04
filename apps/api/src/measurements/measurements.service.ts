@@ -25,14 +25,14 @@ export class MeasurementsService {
   async findAll(userId: string) {
     return this.prisma.measurement.findMany({
       where: { userId, deletedAt: null },
-      orderBy: { recordedAt: 'desc' },
+      orderBy: [{ recordedAt: 'desc' }, { createdAt: 'desc' }],
     });
   }
 
   async findLatest(userId: string, limit = 3) {
     return this.prisma.measurement.findMany({
       where: { userId, deletedAt: null },
-      orderBy: { recordedAt: 'desc' },
+      orderBy: [{ recordedAt: 'desc' }, { createdAt: 'desc' }],
       take: limit,
     });
   }

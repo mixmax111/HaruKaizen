@@ -16,6 +16,7 @@ export interface BodyMeasurement {
   id: string;
   weightKg: number;
   recordedAt: string;
+  createdAt?: string;
   date?: string;
   bodyFatPercentage?: number | null;
 }

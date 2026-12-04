@@ -1,31 +1,75 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Cpu, CheckCircle2, RefreshCw, AlertTriangle } from 'lucide-react';
 import { apiClient } from '../../lib/api';
 import { solveAltcha, AltchaChallenge as IAltchaChallenge } from '../../lib/altcha-solver';
 
 interface AltchaChallengeProps {
   onVerified: (base64Payload: string) => void;
+  onReset?: () => void;
   isVerified?: boolean;
+  resetKey?: number;
+  autoCompute?: boolean;
 }
 
 export function AltchaChallenge({
   onVerified,
+  onReset,
   isVerified = false,
+  resetKey = 0,
+  autoCompute = false,
 }: AltchaChallengeProps) {
-  const [status, setStatus] = useState<'idle' | 'computing' | 'verified' | 'error'>(
+  const [status, setStatus] = useState<'idle' | 'computing' | 'verified' | 'expired' | 'error'>(
     isVerified ? 'verified' : 'idle'
   );
   const [progress, setProgress] = useState(0);
   const [nonce, setNonce] = useState('0x00000000');
   const [cpuLoad, setCpuLoad] = useState(14);
   const [errorMessage, setErrorMessage] = useState('');
+  const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isComputingRef = useRef(false);
+  const statusRef = useRef(status);
+  const onResetRef = useRef(onReset);
+  const onVerifiedRef = useRef(onVerified);
+  const lastResetKeyRef = useRef(resetKey);
 
-  const startComputation = async () => {
-    if (status === 'computing' || status === 'verified') return;
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    onResetRef.current = onReset;
+  }, [onReset]);
+
+  useEffect(() => {
+    onVerifiedRef.current = onVerified;
+  }, [onVerified]);
+
+  const clearExpiryTimer = useCallback(() => {
+    if (expiryTimerRef.current) {
+      clearTimeout(expiryTimerRef.current);
+      expiryTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearExpiryTimer();
+  }, [clearExpiryTimer]);
+
+  const startComputation = useCallback(async (force = false) => {
+    if (isComputingRef.current) return;
+    if (!force && statusRef.current === 'verified') return;
+
+    clearExpiryTimer();
+    isComputingRef.current = true;
+    if (force && onResetRef.current) {
+      onResetRef.current();
+    }
+
     setStatus('computing');
     setProgress(5);
+    setNonce('0x00000000');
     setErrorMessage('');
 
     try {
@@ -47,18 +91,53 @@ export function AltchaChallenge({
         }
       );
 
-      // 3. Mark verified & transmit payload
+      // 3. Schedule client-side expiry slightly before backend 5-min TTL
+      const expiresMatch = challengeData.salt?.match(/\?expires=(\d+)/);
+      if (expiresMatch) {
+        const expiresAt = parseInt(expiresMatch[1], 10);
+        const msLeft = Math.max(5000, expiresAt - Date.now() - 15000);
+        expiryTimerRef.current = setTimeout(() => {
+          setStatus('expired');
+          setNonce('0x00000000');
+          if (onResetRef.current) onResetRef.current();
+        }, msLeft);
+      }
+
+      // 4. Mark verified & transmit payload
       setNonce('0x' + solution.number.toString(16).padStart(8, '0'));
       setStatus('verified');
-      onVerified(base64Payload);
-    } catch (err: any) {
+      onVerifiedRef.current(base64Payload);
+    } catch (err: unknown) {
       console.error('Errore durante risoluzione ALTCHA PoW:', err);
+      const errObj = err as { response?: { data?: { message?: string } }; message?: string };
       setStatus('error');
       setErrorMessage(
-        err.response?.data?.message || err.message || 'Errore risoluzione Proof-of-Work.'
+        errObj?.response?.data?.message || errObj?.message || 'Errore risoluzione Proof-of-Work.'
       );
+      if (onResetRef.current) onResetRef.current();
+    } finally {
+      isComputingRef.current = false;
     }
-  };
+  }, [clearExpiryTimer]);
+
+  useEffect(() => {
+    if (autoCompute && status === 'idle' && !isVerified) {
+      const timer = setTimeout(() => {
+        void startComputation(false);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [autoCompute, isVerified, startComputation, status]);
+
+  useEffect(() => {
+    if (resetKey > 0 && resetKey !== lastResetKeyRef.current) {
+      lastResetKeyRef.current = resetKey;
+      const timer = setTimeout(() => {
+        void startComputation(true);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [resetKey, startComputation]);
 
   return (
     <div className="rounded-lg border border-zinc-800 bg-zinc-950/80 p-3.5 flex flex-col gap-2.5 font-mono text-xs">
@@ -68,7 +147,7 @@ export function AltchaChallenge({
             className={`w-4 h-4 ${
               status === 'verified'
                 ? 'text-emerald-400'
-                : status === 'error'
+                : status === 'error' || status === 'expired'
                 ? 'text-red-400'
                 : 'text-zinc-500'
             }`}
@@ -80,6 +159,8 @@ export function AltchaChallenge({
         <span className="text-[10px] text-zinc-400 uppercase tracking-widest">
           {status === 'verified'
             ? 'SHA-256 RESOLVED'
+            : status === 'expired'
+            ? 'CHALLENGE EXPIRED'
             : status === 'error'
             ? 'CHALLENGE ERROR'
             : 'CRYPTO CHALLENGE'}
@@ -93,7 +174,7 @@ export function AltchaChallenge({
           </span>
           <button
             type="button"
-            onClick={startComputation}
+            onClick={() => startComputation(true)}
             className="px-3 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-emerald-400 border border-zinc-700 text-[11px] font-semibold transition active:scale-95 cursor-pointer"
           >
             Compute PoW
@@ -122,16 +203,44 @@ export function AltchaChallenge({
       )}
 
       {status === 'verified' && (
-        <div className="flex items-center justify-between pt-1 bg-emerald-500/10 border border-emerald-500/20 rounded p-2 text-emerald-300">
+        <div className="flex items-center justify-between gap-2 pt-1 bg-emerald-500/10 border border-emerald-500/20 rounded p-2 text-emerald-300">
           <div className="flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             <span className="text-[11px] font-semibold">
               Cryptographic Proof Verified
             </span>
           </div>
-          <span className="text-[10px] text-emerald-400/80 font-mono">
-            {nonce}...OK
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-emerald-400/80 font-mono hidden sm:inline">
+              {nonce}...OK
+            </span>
+            <button
+              type="button"
+              onClick={() => startComputation(true)}
+              title="Rigenera sfida ALTCHA"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold transition cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Ricarica</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {status === 'expired' && (
+        <div className="flex items-center justify-between pt-1 bg-amber-500/10 border border-amber-500/20 rounded p-2 text-amber-300">
+          <div className="flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="text-[11px]">Sfida scaduta: genera un nuovo token.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => startComputation(true)}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-900/40 text-amber-200 border border-amber-700/50 text-[10px] hover:bg-amber-900/60 transition cursor-pointer"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Ricarica sfida</span>
+          </button>
         </div>
       )}
 
@@ -143,8 +252,8 @@ export function AltchaChallenge({
           </div>
           <button
             type="button"
-            onClick={startComputation}
-            className="px-2 py-0.5 rounded bg-red-900/40 text-red-200 border border-red-700/50 text-[10px] hover:bg-red-900/60 transition"
+            onClick={() => startComputation(true)}
+            className="px-2 py-0.5 rounded bg-red-900/40 text-red-200 border border-red-700/50 text-[10px] hover:bg-red-900/60 transition cursor-pointer"
           >
             Riprova
           </button>

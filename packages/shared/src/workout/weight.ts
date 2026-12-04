@@ -13,6 +13,7 @@
 export interface MeasurementRecord {
   weightKg?: number | null;
   recordedAt?: Date | string | null;
+  createdAt?: Date | string | null;
 }
 
 interface NormalizedMeasurement extends MeasurementRecord {
@@ -64,7 +65,7 @@ export function resolveUserWeightKg(
     if (!m) continue;
     const w = Number(m.weightKg);
     if (isNaN(w) || w <= 0) continue;
-    const rec = m.recordedAt || (m as any).date || (m as any).createdAt || new Date();
+    const rec = m.recordedAt || (m as any).date || m.createdAt || new Date();
     const t = new Date(rec).getTime();
     if (isNaN(t)) continue;
     validList.push({
@@ -83,10 +84,18 @@ export function resolveUserWeightKg(
     : new Date();
   const refTime = refDate.getTime();
 
+  const compareDesc = (a: NormalizedMeasurement, b: NormalizedMeasurement) => {
+    const recDiff = new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime();
+    if (recDiff !== 0) return recDiff;
+    const createdA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const createdB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return (isNaN(createdB) ? 0 : createdB) - (isNaN(createdA) ? 0 : createdA);
+  };
+
   // 1. Cerca misurazioni storiche con recordedAt <= workoutDate
   const historical = validList
     .filter((m) => new Date(m.recordedAt).getTime() <= refTime)
-    .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
+    .sort(compareDesc);
 
   let selected: NormalizedMeasurement | null = null;
   let source: 'HISTORICAL' | 'LATEST' = 'HISTORICAL';
@@ -96,9 +105,7 @@ export function resolveUserWeightKg(
     source = 'HISTORICAL';
   } else {
     // 2. Fallback su ultima misurazione in assoluto a profilo
-    const sortedAll = [...validList].sort(
-      (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime(),
-    );
+    const sortedAll = [...validList].sort(compareDesc);
     selected = sortedAll[0];
     source = 'LATEST';
   }

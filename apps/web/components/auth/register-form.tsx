@@ -23,6 +23,7 @@ export function RegisterForm() {
 
   const [isAltchaVerified, setIsAltchaVerified] = useState(false);
   const [altchaPayload, setAltchaPayload] = useState('');
+  const [altchaResetKey, setAltchaResetKey] = useState(0);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showSplash, setShowSplash] = useState(false);
@@ -96,6 +97,10 @@ export function RegisterForm() {
         err.response?.data?.message ||
         'Inizializzazione nodo fallita. Riprova.';
       setError(msg);
+      // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
+      setAltchaPayload('');
+      setIsAltchaVerified(false);
+      setAltchaResetKey((k) => k + 1);
       setSubmitting(false);
     }
   };
@@ -299,6 +304,11 @@ export function RegisterForm() {
         {/* Altcha Challenge */}
         <AltchaChallenge
           isVerified={isAltchaVerified}
+          resetKey={altchaResetKey}
+          onReset={() => {
+            setAltchaPayload('');
+            setIsAltchaVerified(false);
+          }}
           onVerified={(payload) => {
             setAltchaPayload(payload);
             setIsAltchaVerified(true);

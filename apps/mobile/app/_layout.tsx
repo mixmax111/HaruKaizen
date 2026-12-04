@@ -1,12 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
-import * as Notifications from 'expo-notifications';
 import {
+  addNotificationTapListener,
   registerForPushNotificationsAsync,
   syncPushTokenWithBackend,
 } from '../src/services/notificationService';
-import { COLORS } from '../src/config';
+import { COLORS, initApiBaseUrl } from '../src/config';
 import { useAuthStore } from '../src/stores/authStore';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -16,42 +16,50 @@ export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
   const { isAuthenticated, isReady, initializeAuth, token } = useAuthStore();
-  const notificationResponseListener = useRef<Notifications.Subscription | null>(null);
+  const notificationResponseListener = useRef<{ remove: () => void } | null>(null);
 
   useEffect(() => {
-    // 1. Inizializza stato autenticazione da AsyncStorage
-    initializeAuth().then((hasToken) => {
-      if (hasToken && token) {
-        registerForPushNotificationsAsync()
-          .then(async (pushToken: string | null) => {
-            if (pushToken) {
-              await syncPushTokenWithBackend(pushToken, token);
-            }
-          })
-          .catch((err) => {
-            console.warn('[Push] Registrazione token ignorata in Expo Go:', err);
-          });
-      }
-    });
+    let mounted = true;
 
-    // 2. Listener tap su notifiche (Deep Linking alle tab)
-    try {
-      notificationResponseListener.current =
-        Notifications.addNotificationResponseReceivedListener((response) => {
-          const data = response.notification.request.content.data;
-          if (data?.screen === 'workout') {
-            router.push('/(tabs)/workout');
-          } else if (data?.screen === 'nutrition') {
-            router.push('/(tabs)/nutrition');
-          } else if (data?.screen === 'progress') {
-            router.push('/(tabs)/progress');
+    // 1. Inizializza endpoint API salvato e stato autenticazione prima di sbloccare la UI
+    (async () => {
+      await initApiBaseUrl();
+      const hasToken = await initializeAuth();
+      if (mounted && hasToken && token) {
+        try {
+          const pushToken = await registerForPushNotificationsAsync();
+          if (pushToken) {
+            await syncPushTokenWithBackend(pushToken, token);
           }
-        });
-    } catch (err) {
-      console.warn('[Notifications] Listener non supportato in questo ambiente:', err);
-    }
+        } catch (err) {
+          console.warn('[Push] Registrazione token ignorata:', err);
+        }
+      }
+    })();
+
+    // 2. Listener tap su notifiche (Deep Linking alle tab su dev/prod build)
+    addNotificationTapListener((screen) => {
+      if (screen === 'workout') {
+        router.push('/(tabs)/workout');
+      } else if (screen === 'nutrition') {
+        router.push('/(tabs)/nutrition');
+      } else if (screen === 'progress') {
+        router.push('/(tabs)/progress');
+      }
+    })
+      .then((sub) => {
+        if (mounted) {
+          notificationResponseListener.current = sub;
+        } else if (sub) {
+          sub.remove();
+        }
+      })
+      .catch((err) => {
+        console.warn('[Notifications] Listener non supportato in questo ambiente:', err);
+      });
 
     return () => {
+      mounted = false;
       if (notificationResponseListener.current) {
         notificationResponseListener.current.remove();
       }

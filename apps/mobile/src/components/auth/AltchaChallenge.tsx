@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
-import { COLORS } from '../../config';
+import { API_BASE_URL, COLORS } from '../../config';
 import { apiClient } from '../../services/api';
 import { solveAltcha, AltchaChallenge as IAltchaChallenge } from '../../utils/altchaSolver';
 import { hapticFeedback } from '../../utils/haptics';
@@ -16,6 +16,7 @@ interface AltchaChallengeProps {
   onReset?: () => void;
   isVerified?: boolean;
   autoCompute?: boolean;
+  resetKey?: number;
 }
 
 export function AltchaChallenge({
@@ -23,19 +24,58 @@ export function AltchaChallenge({
   onReset,
   isVerified = false,
   autoCompute = true,
+  resetKey = 0,
 }: AltchaChallengeProps) {
-  const [status, setStatus] = useState<'idle' | 'computing' | 'verified' | 'error'>(
+  const [status, setStatus] = useState<'idle' | 'computing' | 'verified' | 'expired' | 'error'>(
     isVerified ? 'verified' : 'idle'
   );
   const [progress, setProgress] = useState<number>(0);
   const [nonce, setNonce] = useState<string>('0x00000000');
   const [cpuLoad, setCpuLoad] = useState<number>(14);
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isComputingRef = useRef(false);
+  const statusRef = useRef(status);
+  const onResetRef = useRef(onReset);
+  const onVerifiedRef = useRef(onVerified);
+  const lastResetKeyRef = useRef(resetKey);
 
-  const startComputation = async () => {
-    if (status === 'computing' || status === 'verified') return;
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    onResetRef.current = onReset;
+  }, [onReset]);
+
+  useEffect(() => {
+    onVerifiedRef.current = onVerified;
+  }, [onVerified]);
+
+  const clearExpiryTimer = useCallback(() => {
+    if (expiryTimerRef.current) {
+      clearTimeout(expiryTimerRef.current);
+      expiryTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearExpiryTimer();
+  }, [clearExpiryTimer]);
+
+  const startComputation = useCallback(async (force = false) => {
+    if (isComputingRef.current) return;
+    if (!force && statusRef.current === 'verified') return;
+
+    clearExpiryTimer();
+    isComputingRef.current = true;
+    if (force && onResetRef.current) {
+      onResetRef.current();
+    }
+
     setStatus('computing');
     setProgress(5);
+    setNonce('0x00000000');
     setErrorMessage('');
     await hapticFeedback.light();
 
@@ -58,37 +98,61 @@ export function AltchaChallenge({
         }
       );
 
-      // 3. Mark verified & transmit payload
+      // 3. Schedule local expiration slightly before server TTL (~4m45s)
+      const expiresMatch = challengeData.salt?.match(/\?expires=(\d+)/);
+      if (expiresMatch) {
+        const expiresAt = parseInt(expiresMatch[1], 10);
+        const msLeft = Math.max(5000, expiresAt - Date.now() - 15000);
+        expiryTimerRef.current = setTimeout(() => {
+          setStatus('expired');
+          setNonce('0x00000000');
+          if (onResetRef.current) onResetRef.current();
+        }, msLeft);
+      }
+
+      // 4. Mark verified & transmit payload
       setNonce('0x' + solution.number.toString(16).padStart(8, '0'));
       setStatus('verified');
       await hapticFeedback.success();
-      onVerified(base64Payload);
+      onVerifiedRef.current(base64Payload);
     } catch (err: any) {
       console.warn('[AltchaChallenge] Errore risoluzione ALTCHA PoW:', err);
       setStatus('error');
-      const msg =
+      const rawMsg =
         err.response?.data?.message ||
         err.message ||
-        'Impossibile contattare il server. Verifica l\'endpoint di rete.';
-      setErrorMessage(msg);
+        'Impossibile contattare il server.';
+      const isNetworkErr =
+        String(rawMsg).toLowerCase().includes('network error') || !err.response;
+      setErrorMessage(
+        isNetworkErr
+          ? `${rawMsg} (${API_BASE_URL}) — verifica rete o Configura Nodo.`
+          : rawMsg
+      );
       await hapticFeedback.warning();
-      if (onReset) onReset();
+      if (onResetRef.current) onResetRef.current();
+    } finally {
+      isComputingRef.current = false;
     }
-  };
+  }, [clearExpiryTimer]);
 
   // Auto-calcolo crittografico in background all'apertura della schermata
   useEffect(() => {
     if (autoCompute && status === 'idle' && !isVerified) {
-      startComputation();
+      startComputation(false);
     }
-  }, [autoCompute]);
+  }, [autoCompute, isVerified, startComputation, status]);
+
+  // Auto-rigenerazione quando il form parent incrementa resetKey (es. dopo errore login/register)
+  useEffect(() => {
+    if (resetKey > 0 && resetKey !== lastResetKeyRef.current) {
+      lastResetKeyRef.current = resetKey;
+      startComputation(true);
+    }
+  }, [resetKey, startComputation]);
 
   const handleRetry = () => {
-    setStatus('idle');
-    setErrorMessage('');
-    setProgress(0);
-    setNonce('0x00000000');
-    if (onReset) onReset();
+    startComputation(true);
   };
 
   return (
@@ -100,7 +164,7 @@ export function AltchaChallenge({
             style={[
               styles.statusDot,
               status === 'verified' && styles.statusDotVerified,
-              status === 'error' && styles.statusDotError,
+              (status === 'error' || status === 'expired') && styles.statusDotError,
               status === 'computing' && styles.statusDotComputing,
             ]}
           />
@@ -110,13 +174,15 @@ export function AltchaChallenge({
           style={[
             styles.statusBadge,
             status === 'verified' && styles.statusBadgeVerified,
-            status === 'error' && styles.statusBadgeError,
+            (status === 'error' || status === 'expired') && styles.statusBadgeError,
           ]}
         >
           {status === 'verified'
             ? 'SHA-256 RESOLVED'
             : status === 'computing'
             ? 'COMPUTING...'
+            : status === 'expired'
+            ? 'CHALLENGE EXPIRED'
             : status === 'error'
             ? 'CHALLENGE ERROR'
             : 'CRYPTO CHALLENGE'}
@@ -129,7 +195,7 @@ export function AltchaChallenge({
           <Text style={styles.hintText}>&gt; Awaiting verification...</Text>
           <TouchableOpacity
             style={styles.computeButton}
-            onPress={startComputation}
+            onPress={() => startComputation(true)}
             activeOpacity={0.8}
           >
             <Text style={styles.computeButtonText}>CALCOLA PoW</Text>
@@ -165,13 +231,37 @@ export function AltchaChallenge({
 
       {status === 'verified' && (
         <View style={styles.verifiedContainer}>
-          <View style={styles.verifiedRow}>
-            <Text style={styles.verifiedCheck}>✓</Text>
-            <Text style={styles.verifiedTitle}>CHALLENGE RISOLTA CON SUCCESSO</Text>
+          <View style={styles.verifiedTopRow}>
+            <View style={styles.verifiedRow}>
+              <Text style={styles.verifiedCheck}>✓</Text>
+              <Text style={styles.verifiedTitle}>CHALLENGE RISOLTA CON SUCCESSO</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.reloadButton}
+              onPress={() => startComputation(true)}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.reloadButtonText}>↻ RICARICA</Text>
+            </TouchableOpacity>
           </View>
           <Text style={styles.verifiedDetails}>
             Nonce verificato: {nonce} • Crittografia anti-bot completata
           </Text>
+        </View>
+      )}
+
+      {status === 'expired' && (
+        <View style={styles.errorContainer}>
+          <Text style={styles.errorText}>
+            Sfida ALTCHA scaduta. Ricarica per ottenere un nuovo token valido.
+          </Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => startComputation(true)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.retryButtonText}>RICARICA SFIDA</Text>
+          </TouchableOpacity>
         </View>
       )}
 
@@ -323,12 +413,34 @@ const styles = StyleSheet.create({
   },
   verifiedContainer: {
     paddingTop: 4,
-    gap: 2,
+    gap: 4,
+  },
+  verifiedTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   verifiedRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
+  },
+  reloadButton: {
+    backgroundColor: '#121b16',
+    borderColor: COLORS.primaryDark,
+    borderWidth: 1,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+  },
+  reloadButtonText: {
+    fontFamily: 'monospace',
+    fontSize: 9,
+    fontWeight: '700',
+    color: COLORS.primary,
+    letterSpacing: 0.4,
   },
   verifiedCheck: {
     color: COLORS.primary,

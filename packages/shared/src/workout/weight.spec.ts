@@ -98,5 +98,28 @@ describe('resolveUserWeightKg (packages/shared)', () => {
     resolveUserWeightKg({ measurements, workoutDate });
     expect(measurements).toEqual(clone);
   });
+
+  it('tie-breaks same-day recordedAt measurements using createdAt desc and preserves decimals', () => {
+    const measurements: MeasurementRecord[] = [
+      {
+        weightKg: 80,
+        recordedAt: '2026-11-18T00:00:00.000Z',
+        createdAt: '2026-11-18T08:00:00.000Z',
+      },
+      {
+        weightKg: 80.5,
+        recordedAt: '2026-11-18T00:00:00.000Z',
+        createdAt: '2026-11-18T14:30:00.000Z',
+      },
+    ];
+
+    const result = resolveUserWeightKg({
+      measurements,
+      workoutDate: new Date('2026-11-18T23:59:59Z'),
+    });
+
+    expect(result.weightKg).toBe(80.5);
+    expect(result.source).toBe('HISTORICAL');
+  });
 });
 

@@ -15,6 +15,7 @@ export function LoginForm() {
   const [password, setPassword] = useState('');
   const [isAltchaVerified, setIsAltchaVerified] = useState(false);
   const [altchaPayload, setAltchaPayload] = useState('');
+  const [altchaResetKey, setAltchaResetKey] = useState(0);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showSplash, setShowSplash] = useState(false);
@@ -56,6 +57,10 @@ export function LoginForm() {
         err.response?.data?.message ||
         'Autenticazione fallita: credenziali non riconosciute.';
       setError(msg);
+      // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
+      setAltchaPayload('');
+      setIsAltchaVerified(false);
+      setAltchaResetKey((k) => k + 1);
       setSubmitting(false);
     }
   };
@@ -135,6 +140,11 @@ export function LoginForm() {
         <div className="pt-1">
           <AltchaChallenge
             isVerified={isAltchaVerified}
+            resetKey={altchaResetKey}
+            onReset={() => {
+              setAltchaPayload('');
+              setIsAltchaVerified(false);
+            }}
             onVerified={(payload) => {
               setAltchaPayload(payload);
               setIsAltchaVerified(true);

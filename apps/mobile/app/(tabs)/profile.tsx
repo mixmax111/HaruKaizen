@@ -229,7 +229,7 @@ export default function MobileProfileScreen() {
               },
               body: JSON.stringify({
                 weightKg: parsedWeight,
-                date: new Date().toISOString(),
+                recordedAt: new Date().toISOString(),
               }),
             });
             if (!mRes.ok) {

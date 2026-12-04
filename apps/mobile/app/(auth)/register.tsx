@@ -43,6 +43,7 @@ export default function MobileRegisterScreen() {
 
   // Altcha PoW Verified Payload
   const [altchaPayload, setAltchaPayload] = useState<string>('');
+  const [altchaResetKey, setAltchaResetKey] = useState<number>(0);
 
   const handleRegister = async () => {
     if (!email.trim() || !password.trim()) {
@@ -101,7 +102,10 @@ export default function MobileRegisterScreen() {
 
       // 2. Salvataggio biometria se inserita (Altezza, Sesso, Indice di attività)
       const patchData: Record<string, any> = {};
-      if (heightCm.trim()) patchData.heightCm = Number(heightCm.trim());
+      const parsedHeight = Number(heightCm.trim().replace(',', '.'));
+      if (heightCm.trim() && !isNaN(parsedHeight) && parsedHeight > 0) {
+        patchData.heightCm = parsedHeight;
+      }
       if (sex) patchData.sex = sex;
       if (lifestyleMultiplier) patchData.lifestyleMultiplier = Number(lifestyleMultiplier);
 
@@ -114,11 +118,12 @@ export default function MobileRegisterScreen() {
       }
 
       // 3. Salvataggio peso iniziale se inserito
-      if (weightKg.trim()) {
+      const parsedWeight = Number(weightKg.trim().replace(',', '.'));
+      if (weightKg.trim() && !isNaN(parsedWeight) && parsedWeight > 0) {
         try {
           await apiClient.post('/measurements', {
-            weightKg: Number(weightKg.trim()),
-            date: new Date().toISOString(),
+            weightKg: parsedWeight,
+            recordedAt: new Date().toISOString(),
           });
         } catch (e) {
           console.warn('Errore salvataggio peso iniziale:', e);
@@ -137,6 +142,9 @@ export default function MobileRegisterScreen() {
         err.response?.data?.error?.message ||
         err.message ||
         'Errore di connessione al nodo backend o registrazione non riuscita.';
+      // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
+      setAltchaPayload('');
+      setAltchaResetKey((k) => k + 1);
       Alert.alert('Registrazione Fallita', msg);
       await hapticFeedback.warning();
     } finally {
@@ -266,7 +274,7 @@ export default function MobileRegisterScreen() {
                 onChangeText={setWeightKg}
                 placeholder="75.5"
                 placeholderTextColor={COLORS.textDim}
-                keyboardType="numeric"
+                keyboardType="decimal-pad"
                 onFocus={() => setIsFocusedWeight(true)}
                 onBlur={() => setIsFocusedWeight(false)}
               />
@@ -336,6 +344,7 @@ export default function MobileRegisterScreen() {
           {/* Proof-of-Work Challenge */}
           <AltchaChallenge
             isVerified={Boolean(altchaPayload)}
+            resetKey={altchaResetKey}
             onVerified={(payload) => setAltchaPayload(payload)}
             onReset={() => setAltchaPayload('')}
           />

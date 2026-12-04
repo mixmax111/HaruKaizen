@@ -45,7 +45,7 @@ function extractLanHostIp(): string | null {
     }
   }
 
-  return '192.168.1.55';
+  return null;
 }
 
 function resolveDefaultApiBaseUrl(): string {

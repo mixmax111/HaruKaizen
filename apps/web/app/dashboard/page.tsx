@@ -195,7 +195,13 @@ export default function DashboardPage() {
             title="Body Mass Metric"
             icon={Scale}
             iconColorClass="text-primary"
-            value={latestWeight !== null ? latestWeight.toFixed(1) : '--'}
+            value={
+              latestWeight !== null
+                ? Number.isInteger(Math.round(latestWeight * 100) / 10)
+                  ? latestWeight.toFixed(1)
+                  : latestWeight.toFixed(2)
+                : '--'
+            }
             valueUnit={latestWeight !== null ? 'kg' : ''}
             trendText={
               latestWeight !== null
@@ -206,7 +212,11 @@ export default function DashboardPage() {
             trendColorClass="text-primary"
             subtitle={
               latestWeight !== null
-                ? `Ultimo rilevamento: ${latestWeight.toFixed(1)} kg`
+                ? `Ultimo rilevamento: ${
+                    Number.isInteger(Math.round(latestWeight * 100) / 10)
+                      ? latestWeight.toFixed(1)
+                      : latestWeight.toFixed(2)
+                  } kg`
                 : 'Nessuna misurazione'
             }
             footerRight={

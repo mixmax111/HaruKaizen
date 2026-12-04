@@ -22,6 +22,7 @@ sviluppo doc/**
 diagramma mermaid.md
 PROJECT_STRUCTURE.md
 .agents/
+skills-lock.json
 # Windows
 Thumbs.db
 Thumbs.db:encryptable

@@ -91,6 +91,7 @@ export default function MobileLoginScreen() {
 
   // Altcha PoW Verified Payload
   const [altchaPayload, setAltchaPayload] = useState<string>('');
+  const [altchaResetKey, setAltchaResetKey] = useState<number>(0);
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
@@ -145,6 +146,9 @@ export default function MobileLoginScreen() {
         err.response?.data?.error?.message ||
         err.message ||
         'Errore di connessione al nodo backend o credenziali non valide.';
+      // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
+      setAltchaPayload('');
+      setAltchaResetKey((k) => k + 1);
       Alert.alert('Autenticazione Fallita', msg);
       await hapticFeedback.warning();
     } finally {
@@ -225,6 +229,7 @@ export default function MobileLoginScreen() {
           {/* Proof-of-Work Challenge */}
           <AltchaChallenge
             isVerified={Boolean(altchaPayload)}
+            resetKey={altchaResetKey}
             onVerified={(payload) => setAltchaPayload(payload)}
             onReset={() => setAltchaPayload('')}
           />

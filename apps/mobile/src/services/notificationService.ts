@@ -1,23 +1,74 @@
-import * as Notifications from 'expo-notifications';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Platform } from 'react-native';
 import { API_BASE_URL } from '../config';
 
-// Configurazione comportamento notifiche in foreground
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+type NotificationsModule = typeof import('expo-notifications');
+
+let cachedNotifications: NotificationsModule | null = null;
+let handlerConfigured = false;
 
 /**
- * Richiede i permessi per le notifiche push e restituisce l'Expo Push Token
+ * Rileva se l'app è eseguita in Expo Go (StoreClient).
+ * Su Expo Go Android (SDK 53+), importare `expo-notifications` a livello top-level
+ * scatena warning continui sulle remote push notifications non supportate.
+ */
+export function isRunningInExpoGo(): boolean {
+  return (
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+    Constants.appOwnership === 'expo'
+  );
+}
+
+async function getNotificationsModule(): Promise<NotificationsModule | null> {
+  if (isRunningInExpoGo()) {
+    return null;
+  }
+  if (!cachedNotifications) {
+    cachedNotifications = await import('expo-notifications');
+  }
+  if (!handlerConfigured && cachedNotifications) {
+    cachedNotifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+        shouldShowBanner: true,
+        shouldShowList: true,
+      }),
+    });
+    handlerConfigured = true;
+  }
+  return cachedNotifications;
+}
+
+/**
+ * Registra il listener sul tap delle notifiche nei build nativi (Development/Production Build).
+ */
+export async function addNotificationTapListener(
+  onNavigate: (screen: string) => void
+): Promise<{ remove: () => void } | null> {
+  const Notifications = await getNotificationsModule();
+  if (!Notifications) {
+    return null;
+  }
+  return Notifications.addNotificationResponseReceivedListener((response) => {
+    const data = response.notification.request.content.data;
+    if (typeof data?.screen === 'string') {
+      onNavigate(data.screen);
+    }
+  });
+}
+
+/**
+ * Richiede i permessi per le notifiche push e restituisce l'Expo Push Token (solo Dev/Prod build)
  */
 export async function registerForPushNotificationsAsync(): Promise<string | null> {
   try {
+    const Notifications = await getNotificationsModule();
+    if (!Notifications) {
+      return null;
+    }
+
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
 
@@ -76,6 +127,10 @@ export async function scheduleMealReminder(
   delayMinutes: number
 ): Promise<string | null> {
   try {
+    const Notifications = await getNotificationsModule();
+    if (!Notifications) {
+      return null;
+    }
     const seconds = Math.max(1, delayMinutes * 60);
     const identifier = await Notifications.scheduleNotificationAsync({
       content: {
@@ -105,6 +160,10 @@ export async function scheduleRestTimerNotification(
 ): Promise<string | null> {
   try {
     if (seconds <= 0) return null;
+    const Notifications = await getNotificationsModule();
+    if (!Notifications) {
+      return null;
+    }
     const identifier = await Notifications.scheduleNotificationAsync({
       content: {
         title: 'Recupero Terminato! ⏱️',
@@ -134,9 +193,12 @@ export async function cancelRestTimerNotification(
   notificationId: string
 ): Promise<void> {
   try {
-    if (notificationId) {
-      await Notifications.cancelScheduledNotificationAsync(notificationId);
+    if (!notificationId) return;
+    const Notifications = await getNotificationsModule();
+    if (!Notifications) {
+      return;
     }
+    await Notifications.cancelScheduledNotificationAsync(notificationId);
   } catch (error) {
     console.warn('Errore cancellazione notifica timer recupero:', error);
   }

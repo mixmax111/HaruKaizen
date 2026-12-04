@@ -1,4 +1,4 @@
-﻿import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { ContextSnapshot } from './context-snapshot.interface.js';
 import { calculateBMR, calculateTDEE, SetType } from '@harukaizen/shared';
@@ -23,7 +23,7 @@ export class DataAggregatorService {
     // 1. Misurazioni (Ultime 5)
     const recentMeasurements = await this.prisma.measurement.findMany({
       where: { userId, deletedAt: null },
-      orderBy: { recordedAt: 'desc' },
+      orderBy: [{ recordedAt: 'desc' }, { createdAt: 'desc' }],
       take: 5,
     });
 
