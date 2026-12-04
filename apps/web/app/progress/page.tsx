@@ -8,8 +8,8 @@ import { Camera, Calendar, Scale, Plus } from 'lucide-react';
 export default function ProgressPage() {
   const [mediaList, setMediaList] = useState<any[]>([]);
   const [measurements, setMeasurements] = useState<any[]>([]);
-  const [weightKg, setWeightKg] = useState<number | ''>('');
-  const [bodyFat, setBodyFat] = useState<number | ''>('');
+  const [weightKg, setWeightKg] = useState<string>('');
+  const [bodyFat, setBodyFat] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
 
@@ -33,8 +33,14 @@ export default function ProgressPage() {
     setUploading(true);
     const formData = new FormData();
     formData.append('file', selectedFile);
-    if (weightKg) formData.append('weightKg', String(weightKg));
-    if (bodyFat) formData.append('bodyFatPercentage', String(bodyFat));
+    const normalizedWeight = weightKg.trim().replace(',', '.');
+    if (normalizedWeight && !isNaN(Number(normalizedWeight))) {
+      formData.append('weightKg', normalizedWeight);
+    }
+    const normalizedBodyFat = bodyFat.trim().replace(',', '.');
+    if (normalizedBodyFat && !isNaN(Number(normalizedBodyFat))) {
+      formData.append('bodyFatPercentage', normalizedBodyFat);
+    }
 
     try {
       await apiClient.post('/media/progress/upload', formData, {
@@ -80,10 +86,10 @@ export default function ProgressPage() {
             <div>
               <label className="text-xs text-slate-400 block mb-1">Peso Corporeo (kg)</label>
               <input
-                type="number"
-                step="0.1"
+                type="text"
+                inputMode="decimal"
                 value={weightKg}
-                onChange={(e) => setWeightKg(Number(e.target.value) || '')}
+                onChange={(e) => setWeightKg(e.target.value.replace(/[^0-9.,]/g, ''))}
                 placeholder="es. 78.5"
                 className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-pink-500"
               />
@@ -92,10 +98,10 @@ export default function ProgressPage() {
             <div>
               <label className="text-xs text-slate-400 block mb-1">Massa Grassa % (Opzionale)</label>
               <input
-                type="number"
-                step="0.1"
+                type="text"
+                inputMode="decimal"
                 value={bodyFat}
-                onChange={(e) => setBodyFat(Number(e.target.value) || '')}
+                onChange={(e) => setBodyFat(e.target.value.replace(/[^0-9.,]/g, ''))}
                 placeholder="es. 14.5"
                 className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-pink-500"
               />

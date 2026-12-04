@@ -75,11 +75,20 @@ export function ProfileSettingsModal({
     try {
       const payload: Record<string, any> = {};
 
-      if (weightKg && !isNaN(Number(weightKg))) {
-        payload.weightKg = parseFloat(weightKg);
+      const normalizedWeight = weightKg.trim().replace(',', '.');
+      if (normalizedWeight) {
+        const parsedWeight = parseFloat(normalizedWeight);
+        if (isNaN(parsedWeight) || parsedWeight < 30 || parsedWeight > 300) {
+          setErrorMessage('Inserisci un peso valido compreso tra 30 e 300 kg (es. 80.5).');
+          setIsSubmitting(false);
+          return;
+        }
+        payload.weightKg = parsedWeight;
       }
-      if (heightCm && !isNaN(Number(heightCm))) {
-        payload.heightCm = parseFloat(heightCm);
+
+      const normalizedHeight = heightCm.trim().replace(',', '.');
+      if (normalizedHeight && !isNaN(Number(normalizedHeight))) {
+        payload.heightCm = parseFloat(normalizedHeight);
       }
       if (birthDate) {
         payload.birthDate = birthDate;
@@ -167,13 +176,11 @@ export function ProfileSettingsModal({
                 <span>Peso Corporeo Attuale (kg)</span>
               </label>
               <input
-                type="number"
-                step="0.1"
-                min="30"
-                max="300"
-                placeholder="es. 76.5"
+                type="text"
+                inputMode="decimal"
+                placeholder="es. 76.5 o 80,5"
                 value={weightKg}
-                onChange={(e) => setWeightKg(e.target.value)}
+                onChange={(e) => setWeightKg(e.target.value.replace(/[^0-9.,]/g, ''))}
                 className="w-full px-3 py-2 rounded-xl bg-surface-container border border-surface-container-high focus:outline-none focus:border-primary text-on-surface text-sm font-label-data-sm transition-colors"
               />
               <p className="text-[10px] text-outline mt-1">

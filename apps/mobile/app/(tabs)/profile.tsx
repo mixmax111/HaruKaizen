@@ -218,28 +218,30 @@ export default function MobileProfileScreen() {
 
       // 2. Salva peso corrente se modificato con outbox offline idempotente
       if (weightKg.trim()) {
-        const parsedWeight = Number(weightKg.trim());
-        try {
-          const mRes = await fetch(`${API_BASE_URL}/measurements`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
+        const parsedWeight = Number(weightKg.trim().replace(',', '.'));
+        if (!isNaN(parsedWeight) && parsedWeight > 0) {
+          try {
+            const mRes = await fetch(`${API_BASE_URL}/measurements`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                weightKg: parsedWeight,
+                date: new Date().toISOString(),
+              }),
+            });
+            if (!mRes.ok) {
+              throw new Error(`HTTP ${mRes.status}`);
+            }
+          } catch (e) {
+            console.warn('Rete non disponibile: inserimento misurazione in Outbox offline');
+            await offlineSyncService.enqueue('CREATE_MEASUREMENT', {
               weightKg: parsedWeight,
-              date: new Date().toISOString(),
-            }),
-          });
-          if (!mRes.ok) {
-            throw new Error(`HTTP ${mRes.status}`);
+              recordedAt: new Date().toISOString(),
+            });
           }
-        } catch (e) {
-          console.warn('Rete non disponibile: inserimento misurazione in Outbox offline');
-          await offlineSyncService.enqueue('CREATE_MEASUREMENT', {
-            weightKg: parsedWeight,
-            recordedAt: new Date().toISOString(),
-          });
         }
       }
 
@@ -250,7 +252,10 @@ export default function MobileProfileScreen() {
       };
 
       if (targetWeightKg.trim()) {
-        settingsPayload.targetWeightKg = Number(targetWeightKg.trim());
+        const parsedTargetWeight = Number(targetWeightKg.trim().replace(',', '.'));
+        if (!isNaN(parsedTargetWeight) && parsedTargetWeight > 0) {
+          settingsPayload.targetWeightKg = parsedTargetWeight;
+        }
       }
 
       if (modelPreset === 'custom' && customModel.trim()) {
@@ -378,7 +383,7 @@ export default function MobileProfileScreen() {
                 onChangeText={setWeightKg}
                 placeholder="75.0"
                 placeholderTextColor={COLORS.textDim}
-                keyboardType="numeric"
+                keyboardType="decimal-pad"
               />
             </View>
           </View>
