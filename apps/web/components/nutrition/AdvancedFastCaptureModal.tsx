@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   Flame,
   Loader2,
-  Scale,
 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
 import { useQueryClient } from '@tanstack/react-query';
@@ -219,46 +218,53 @@ export function AdvancedFastCaptureModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 font-body-md animate-fade-in">
-      <div className="relative w-full max-w-2xl bg-surface-container-low border border-outline-variant/30 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-2xl bg-surface-container border border-outline-variant text-on-surface rounded-2xl shadow-xl flex flex-col max-h-[90vh] overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-surface-container-high/40">
+        <div className="flex items-center justify-between p-5 border-b border-outline-variant">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
               <Utensils className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-on-surface">Advanced Fast Capture</h2>
-              <p className="text-xs text-outline font-mono">
-                Registrazione Rapida &amp; Calcolatore Dinamico Macro
+              <h2 className="text-base font-semibold text-on-surface">Registrazione Rapida Pasto</h2>
+              <p className="text-xs text-on-surface-variant">
+                Cerca un alimento o scegli una preparazione bilanciata
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container transition-colors"
+            aria-label="Chiudi"
+            className="p-2 rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex border-b border-surface-container-high/40 bg-surface-container-lowest/50">
+        <div className="flex border-b border-outline-variant bg-surface-container-low">
           <button
             type="button"
             onClick={() => {
               setActiveTab('search');
               setErrorMsg(null);
             }}
-            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors ${
+            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'search'
                 ? 'border-primary text-primary bg-primary/5'
-                : 'border-transparent text-outline hover:text-on-surface'
+                : 'border-transparent text-on-surface-variant hover:text-on-surface'
             }`}
           >
             <Search className="w-4 h-4" />
-            Ricerca Database Alimenti
+            <span>Ricerca Alimenti</span>
           </button>
           <button
             type="button"
@@ -266,31 +272,31 @@ export function AdvancedFastCaptureModal({
               setActiveTab('recipes');
               setErrorMsg(null);
             }}
-            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors ${
+            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'recipes'
                 ? 'border-primary text-primary bg-primary/5'
-                : 'border-transparent text-outline hover:text-on-surface'
+                : 'border-transparent text-on-surface-variant hover:text-on-surface'
             }`}
           >
             <BookOpen className="w-4 h-4" />
-            Ricette &amp; Pasti Personalizzati ({PRELOADED_RECIPES.length})
+            <span>Ricette Pronte ({PRELOADED_RECIPES.length})</span>
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-5 flex-1">
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
           {errorMsg && (
-            <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-mono">
+            <div className="p-3 rounded-xl bg-error-container border border-error/30 text-on-error-container text-xs">
               {errorMsg}
             </div>
           )}
 
           {/* Pasto di destinazione */}
           <div>
-            <label className="block text-xs font-semibold text-outline uppercase tracking-wider mb-2 font-mono">
-              &gt; DESTINATION_MEAL
+            <label className="block text-xs font-semibold text-on-surface-variant uppercase tracking-wider mb-2">
+              Pasto di destinazione
             </label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
                 { id: 'BREAKFAST', label: 'Colazione' },
                 { id: 'LUNCH', label: 'Pranzo' },
@@ -301,10 +307,10 @@ export function AdvancedFastCaptureModal({
                   key={m.id}
                   type="button"
                   onClick={() => setMealType(m.id as any)}
-                  className={`py-2 px-3 rounded-lg text-xs font-medium border text-center transition-all ${
+                  className={`py-2 px-3 rounded-xl text-xs font-medium border text-center transition-colors cursor-pointer ${
                     mealType === m.id
-                      ? 'border-primary bg-primary/10 text-primary font-bold'
-                      : 'border-surface-container-high bg-surface-container text-outline hover:text-on-surface'
+                      ? 'border-primary bg-primary/10 text-primary font-semibold'
+                      : 'border-outline-variant bg-surface-container-low text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
                   {m.label}
@@ -317,8 +323,8 @@ export function AdvancedFastCaptureModal({
             /* TAB 1: SEARCH */
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-outline uppercase tracking-wider mb-2 font-mono">
-                  &gt; SEARCH_FOOD_DATABASE
+                <label className="block text-xs font-semibold text-on-surface-variant uppercase tracking-wider mb-2">
+                  Cerca alimento
                 </label>
                 <div className="relative">
                   <input
@@ -326,36 +332,36 @@ export function AdvancedFastCaptureModal({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Es. Fiocchi di avena, petto di pollo, riso..."
-                    className="w-full bg-surface-container rounded-lg pl-9 pr-4 py-2.5 text-xs text-on-surface border border-surface-container-high focus:outline-none focus:border-primary font-mono"
+                    className="w-full bg-surface-container-low rounded-xl pl-9 pr-9 py-2.5 text-xs text-on-surface placeholder:text-outline border border-outline-variant focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                   />
-                  <Search className="w-4 h-4 text-outline absolute left-3 top-3" />
+                  <Search className="w-4 h-4 text-outline absolute left-3 top-2.5" />
                   {isSearching && (
-                    <Loader2 className="w-4 h-4 text-primary absolute right-3 top-3 animate-spin" />
+                    <Loader2 className="w-4 h-4 text-primary absolute right-3 top-2.5 animate-spin" />
                   )}
                 </div>
               </div>
 
               {/* Risultati di ricerca */}
               {searchResults.length > 0 && (
-                <div className="border border-surface-container-high rounded-xl max-h-48 overflow-y-auto divide-y divide-surface-container-high/40 bg-surface-container-lowest/80">
+                <div className="border border-outline-variant rounded-xl max-h-48 overflow-y-auto divide-y divide-outline-variant/60 bg-surface-container-low">
                   {searchResults.map((food) => (
                     <div
                       key={food.id ?? food.barcode ?? food.name}
                       onClick={() => setSelectedFood(food)}
-                      className={`p-3 flex items-center justify-between cursor-pointer transition-colors ${
+                      className={`p-3 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                         selectedFood?.id === food.id
                           ? 'bg-primary/10 border-l-4 border-primary'
-                          : 'hover:bg-surface-container'
+                          : 'hover:bg-surface-container-high/50'
                       }`}
                     >
-                      <div>
-                        <div className="text-xs font-bold text-on-surface">{food.name}</div>
-                        <div className="text-[11px] text-outline font-mono">
-                          {food.calories100g ?? food.kcalPer100g ?? 0} kcal/100g • P: {food.protein100g ?? food.proteinPer100g ?? 0}g • C: {food.carbs100g ?? food.carbsPer100g ?? 0}g • F: {food.fat100g ?? food.fatPer100g ?? 0}g
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-on-surface truncate">{food.name}</div>
+                        <div className="text-[11px] text-on-surface-variant tabular-nums">
+                          {food.calories100g ?? food.kcalPer100g ?? 0} kcal/100g • P: {food.protein100g ?? food.proteinPer100g ?? 0}g • C: {food.carbs100g ?? food.carbsPer100g ?? 0}g • G: {food.fat100g ?? food.fatPer100g ?? 0}g
                         </div>
                       </div>
                       {selectedFood?.id === food.id && (
-                        <CheckCircle2 className="w-4 h-4 text-primary" />
+                        <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
                       )}
                     </div>
                   ))}
@@ -364,18 +370,18 @@ export function AdvancedFastCaptureModal({
 
               {/* Quantità in Grammi */}
               {selectedFood && (
-                <div className="p-4 rounded-xl bg-surface-container border border-surface-container-high space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-on-surface">
-                      Quantità Selezionata ({selectedFood.name}):
+                <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-on-surface">
+                      Quantità ({selectedFood.name})
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       {[50, 100, 150, 200].map((preset) => (
                         <button
                           key={preset}
                           type="button"
                           onClick={() => setQuantityG(preset)}
-                          className="px-2 py-0.5 rounded bg-surface-container-high text-[10px] font-mono text-outline hover:text-on-surface"
+                          className="px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant text-[11px] tabular-nums text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
                         >
                           {preset}g
                         </button>
@@ -389,9 +395,9 @@ export function AdvancedFastCaptureModal({
                       max={2000}
                       value={quantityG}
                       onChange={(e) => setQuantityG(Math.max(1, Number(e.target.value)))}
-                      className="w-32 bg-surface-container-lowest rounded-lg px-3 py-2 text-sm font-bold text-on-surface border border-surface-container-high focus:outline-none focus:border-primary font-mono text-center"
+                      className="w-32 bg-surface-container rounded-xl px-3 py-2 text-sm font-semibold text-on-surface border border-outline-variant focus:outline-none focus:border-primary tabular-nums text-center"
                     />
-                    <span className="text-xs font-mono text-outline">grammi</span>
+                    <span className="text-xs text-on-surface-variant">grammi</span>
                   </div>
                 </div>
               )}
@@ -399,8 +405,8 @@ export function AdvancedFastCaptureModal({
           ) : (
             /* TAB 2: RECIPES */
             <div className="space-y-4">
-              <label className="block text-xs font-semibold text-outline uppercase tracking-wider mb-2 font-mono">
-                &gt; SELECT_CUSTOM_RECIPE
+              <label className="block text-xs font-semibold text-on-surface-variant uppercase tracking-wider mb-2">
+                Scegli una ricetta pronta
               </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-56 overflow-y-auto pr-1">
@@ -408,25 +414,25 @@ export function AdvancedFastCaptureModal({
                   <div
                     key={recipe.id}
                     onClick={() => setSelectedRecipe(recipe)}
-                    className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                    className={`p-3.5 rounded-xl border cursor-pointer transition-colors flex flex-col justify-between ${
                       selectedRecipe?.id === recipe.id
-                        ? 'border-primary bg-primary/10 shadow-md shadow-primary/10'
-                        : 'border-surface-container-high bg-surface-container hover:bg-surface-container-high'
+                        ? 'border-primary bg-primary/10'
+                        : 'border-outline-variant bg-surface-container-low hover:bg-surface-container-high/50'
                     }`}
                   >
                     <div>
-                      <div className="text-[10px] uppercase font-mono text-primary font-semibold mb-1">
+                      <div className="text-[11px] font-semibold text-primary mb-1">
                         {recipe.category}
                       </div>
-                      <div className="text-xs font-bold text-on-surface mb-1">
+                      <div className="text-xs font-semibold text-on-surface mb-1">
                         {recipe.name}
                       </div>
-                      <div className="text-[11px] text-outline">
+                      <div className="text-[11px] text-on-surface-variant">
                         1 {recipe.servingName}
                       </div>
                     </div>
-                    <div className="mt-2 pt-2 border-t border-surface-container-high/40 text-[11px] font-mono text-outline">
-                      {recipe.calories} kcal • P: {recipe.protein}g • C: {recipe.carbs}g • F: {recipe.fat}g
+                    <div className="mt-2.5 pt-2 border-t border-outline-variant/60 text-[11px] tabular-nums text-on-surface-variant">
+                      {recipe.calories} kcal • P: {recipe.protein}g • C: {recipe.carbs}g • G: {recipe.fat}g
                     </div>
                   </div>
                 ))}
@@ -434,18 +440,18 @@ export function AdvancedFastCaptureModal({
 
               {/* Numero Porzioni */}
               {selectedRecipe && (
-                <div className="p-4 rounded-xl bg-surface-container border border-surface-container-high space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-on-surface">
-                      Numero Porzioni ({selectedRecipe.name}):
+                <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-on-surface">
+                      Porzioni ({selectedRecipe.name})
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       {[0.5, 1, 1.5, 2].map((p) => (
                         <button
                           key={p}
                           type="button"
                           onClick={() => setServingsCount(p)}
-                          className="px-2 py-0.5 rounded bg-surface-container-high text-[10px] font-mono text-outline hover:text-on-surface"
+                          className="px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant text-[11px] tabular-nums text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
                         >
                           {p}x
                         </button>
@@ -460,10 +466,10 @@ export function AdvancedFastCaptureModal({
                       max={10}
                       value={servingsCount}
                       onChange={(e) => setServingsCount(Math.max(0.1, Number(e.target.value)))}
-                      className="w-32 bg-surface-container-lowest rounded-lg px-3 py-2 text-sm font-bold text-on-surface border border-surface-container-high focus:outline-none focus:border-primary font-mono text-center"
+                      className="w-32 bg-surface-container rounded-xl px-3 py-2 text-sm font-semibold text-on-surface border border-outline-variant focus:outline-none focus:border-primary tabular-nums text-center"
                     />
-                    <span className="text-xs font-mono text-outline">
-                      porzioni ({Math.round(selectedRecipe.defaultGrams * servingsCount)}g circa)
+                    <span className="text-xs text-on-surface-variant tabular-nums">
+                      porzioni (~{Math.round(selectedRecipe.defaultGrams * servingsCount)}g)
                     </span>
                   </div>
                 </div>
@@ -473,28 +479,28 @@ export function AdvancedFastCaptureModal({
 
           {/* Calcolatore Dinamico Macro Live Preview */}
           {(selectedFood || selectedRecipe) && (
-            <div className="rounded-xl bg-surface-container-lowest p-4 border border-primary/30 shadow-inner space-y-2">
-              <div className="flex items-center justify-between text-xs font-mono text-outline">
-                <span className="flex items-center gap-1.5 text-primary font-bold">
-                  <Flame className="w-4 h-4 animate-pulse" />
-                  TOTALI NUTRIZIONALI CALCOLATI:
+            <div className="rounded-xl bg-surface-container-low p-4 border border-primary/30 space-y-2.5">
+              <div className="flex items-center justify-between text-xs text-on-surface-variant">
+                <span className="flex items-center gap-1.5 text-primary font-semibold">
+                  <Flame className="w-4 h-4" />
+                  Riepilogo nutrizionale
                 </span>
-                <span className="text-sm font-bold text-on-surface">
+                <span className="text-sm font-bold text-on-surface tabular-nums">
                   {currentCalories} kcal
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-surface-container-high/40 text-center font-mono">
-                <div className="bg-surface-container p-2 rounded-lg">
-                  <div className="text-[10px] uppercase text-outline">Proteine</div>
-                  <div className="text-xs font-bold text-primary">{currentProtein} g</div>
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-outline-variant/60 text-center tabular-nums">
+                <div className="bg-surface-container p-2 rounded-xl">
+                  <div className="text-[11px] text-on-surface-variant">Proteine</div>
+                  <div className="text-xs font-semibold text-primary">{currentProtein} g</div>
                 </div>
-                <div className="bg-surface-container p-2 rounded-lg">
-                  <div className="text-[10px] uppercase text-outline">Carboidrati</div>
-                  <div className="text-xs font-bold text-secondary">{currentCarbs} g</div>
+                <div className="bg-surface-container p-2 rounded-xl">
+                  <div className="text-[11px] text-on-surface-variant">Carboidrati</div>
+                  <div className="text-xs font-semibold text-on-secondary-container">{currentCarbs} g</div>
                 </div>
-                <div className="bg-surface-container p-2 rounded-lg">
-                  <div className="text-[10px] uppercase text-outline">Grassi</div>
-                  <div className="text-xs font-bold text-tertiary">{currentFat} g</div>
+                <div className="bg-surface-container p-2 rounded-xl">
+                  <div className="text-[11px] text-on-surface-variant">Grassi</div>
+                  <div className="text-xs font-semibold text-on-tertiary-container">{currentFat} g</div>
                 </div>
               </div>
             </div>
@@ -502,16 +508,16 @@ export function AdvancedFastCaptureModal({
         </div>
 
         {/* Footer */}
-        <div className="p-5 border-t border-surface-container-high/40 bg-surface-container-lowest/80 flex items-center justify-between">
-          <span className="text-[11px] text-outline font-mono">
-            Salvataggio atomico su PostgreSQL 17
+        <div className="p-4 sm:p-5 border-t border-outline-variant bg-surface-container-low flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-on-surface-variant">
+            Salvataggio immediato nel diario
           </span>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 ml-auto">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="px-4 py-2 rounded-lg text-xs font-medium text-outline hover:text-on-surface transition"
+              className="px-4 py-2 rounded-xl text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container border border-outline-variant transition-colors cursor-pointer"
             >
               Annulla
             </button>
@@ -519,21 +525,21 @@ export function AdvancedFastCaptureModal({
               type="button"
               onClick={handleCommit}
               disabled={submitting || (!selectedFood && !selectedRecipe)}
-              className={`px-5 py-2 rounded-lg text-xs font-bold font-mono uppercase tracking-wider flex items-center gap-2 transition shadow-md ${
+              className={`px-5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm ${
                 (selectedFood || selectedRecipe) && !submitting
-                  ? 'bg-primary hover:bg-primary/90 text-black shadow-primary/20 cursor-pointer active:scale-95'
-                  : 'bg-surface-container-high text-outline cursor-not-allowed opacity-50'
+                  ? 'bg-primary hover:bg-primary-container text-on-primary cursor-pointer'
+                  : 'bg-surface-container-high text-outline cursor-not-allowed opacity-60'
               }`}
             >
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>[LOGGING...]</span>
+                  <span>Salvataggio...</span>
                 </>
               ) : (
                 <>
                   <Plus className="w-4 h-4" />
-                  <span>REGISTRA NEL DIARIO</span>
+                  <span>Registra nel diario</span>
                 </>
               )}
             </button>

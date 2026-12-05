@@ -9,7 +9,6 @@ import {
   Sparkles,
   Loader2,
   AlertCircle,
-  CheckCircle2,
 } from 'lucide-react';
 
 interface Props {
@@ -65,35 +64,42 @@ export function GeneratePlanModal({ isOpen, onClose, onSuccess }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#131b26] border border-[#1f2b3d] rounded-2xl max-w-lg w-full shadow-2xl flex flex-col overflow-hidden">
-        <div className="p-5 border-b border-[#1f2b3d] flex items-center justify-between">
+    <div
+      className="fixed inset-0 z-50 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="bg-surface-container border border-outline-variant text-on-surface rounded-2xl max-w-lg w-full shadow-xl flex flex-col overflow-hidden max-h-[90vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="p-5 border-b border-outline-variant flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-pink-500/10 border border-pink-500/20 text-pink-400 rounded-lg">
+            <div className="p-2 bg-primary/10 border border-primary/20 text-primary rounded-xl shrink-0">
               <Sparkles size={18} />
             </div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Generatore di Piani AI (Sandbox)
+            <h3 className="text-sm font-semibold text-on-surface">
+              Genera Bozza Piano AI
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg"
+            aria-label="Chiudi"
+            className="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high rounded-xl transition-colors cursor-pointer"
           >
             <X size={18} />
           </button>
         </div>
 
         {/* Tab switch */}
-        <div className="flex border-b border-[#1f2b3d] bg-[#0b0f17]">
+        <div className="flex border-b border-outline-variant bg-surface-container-low">
           <button
             type="button"
             onClick={() => { setTab('workout'); setError(null); }}
-            className={`flex-1 py-3 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition ${
+            className={`flex-1 py-3 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
               tab === 'workout'
-                ? 'border-pink-500 text-pink-400 bg-pink-500/5'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-primary text-primary bg-primary/5'
+                : 'border-transparent text-on-surface-variant hover:text-on-surface'
             }`}
           >
             <Dumbbell size={15} /> Scheda Allenamento
@@ -101,20 +107,20 @@ export function GeneratePlanModal({ isOpen, onClose, onSuccess }: Props) {
           <button
             type="button"
             onClick={() => { setTab('diet'); setError(null); }}
-            className={`flex-1 py-3 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition ${
+            className={`flex-1 py-3 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
               tab === 'diet'
-                ? 'border-pink-500 text-pink-400 bg-pink-500/5'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-primary text-primary bg-primary/5'
+                : 'border-transparent text-on-surface-variant hover:text-on-surface'
             }`}
           >
             <Apple size={15} /> Piano Nutrizionale
           </button>
         </div>
 
-        <form onSubmit={handleGenerate} className="p-5 flex flex-col gap-4">
+        <form onSubmit={handleGenerate} className="p-5 flex flex-col gap-4 overflow-y-auto">
           {error && (
-            <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-xl text-xs flex items-center gap-2">
-              <AlertCircle size={16} className="shrink-0" />
+            <div className="p-3 bg-error-container border border-error/30 text-on-error-container rounded-xl text-xs flex items-center gap-2">
+              <AlertCircle size={16} className="shrink-0 text-error" />
               <span>{error}</span>
             </div>
           )}
@@ -122,27 +128,27 @@ export function GeneratePlanModal({ isOpen, onClose, onSuccess }: Props) {
           {tab === 'workout' ? (
             <>
               <div>
-                <label className="text-[11px] font-semibold text-slate-300 mb-1 block">
-                  Obiettivo Mesociclo
+                <label className="text-xs font-medium text-on-surface-variant mb-1.5 block">
+                  Obiettivo del periodo
                 </label>
                 <input
                   type="text"
                   value={workoutGoal}
                   onChange={(e) => setWorkoutGoal(e.target.value)}
-                  className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500"
+                  className="w-full bg-surface-container-low border border-outline-variant text-on-surface text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                   required
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-300 mb-1 block">
-                    Frequenza (Giorni/Settimana)
+                  <label className="text-xs font-medium text-on-surface-variant mb-1.5 block">
+                    Frequenza settimanale
                   </label>
                   <select
                     value={daysPerWeek}
                     onChange={(e) => setDaysPerWeek(Number(e.target.value))}
-                    className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500"
+                    className="w-full bg-surface-container-low border border-outline-variant text-on-surface text-xs rounded-xl p-3 focus:outline-none focus:border-primary"
                   >
                     {[2, 3, 4, 5, 6].map((n) => (
                       <option key={n} value={n}>
@@ -153,14 +159,14 @@ export function GeneratePlanModal({ isOpen, onClose, onSuccess }: Props) {
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-300 mb-1 block">
-                    Attrezzatura
+                  <label className="text-xs font-medium text-on-surface-variant mb-1.5 block">
+                    Attrezzatura disponibile
                   </label>
                   <input
                     type="text"
                     value={equipment}
                     onChange={(e) => setEquipment(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500"
+                    className="w-full bg-surface-container-low border border-outline-variant text-on-surface text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                   />
                 </div>
               </div>
@@ -168,28 +174,28 @@ export function GeneratePlanModal({ isOpen, onClose, onSuccess }: Props) {
           ) : (
             <>
               <div>
-                <label className="text-[11px] font-semibold text-slate-300 mb-1 block">
-                  Obiettivo Nutrizionale
+                <label className="text-xs font-medium text-on-surface-variant mb-1.5 block">
+                  Obiettivo nutrizionale
                 </label>
                 <input
                   type="text"
                   value={dietGoal}
                   onChange={(e) => setDietGoal(e.target.value)}
-                  className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500"
+                  className="w-full bg-surface-container-low border border-outline-variant text-on-surface text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                   required
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-300 mb-1 block">
-                    Target Calorico Giornaliero (kcal)
+                  <label className="text-xs font-medium text-on-surface-variant mb-1.5 block">
+                    Calorie giornaliere stimate (kcal)
                   </label>
                   <input
                     type="number"
                     value={targetKcal}
                     onChange={(e) => setTargetKcal(Number(e.target.value))}
-                    className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500"
+                    className="w-full bg-surface-container-low border border-outline-variant text-on-surface text-xs rounded-xl p-3 tabular-nums focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                     min={900}
                     max={6000}
                     required
@@ -197,44 +203,44 @@ export function GeneratePlanModal({ isOpen, onClose, onSuccess }: Props) {
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-300 mb-1 block">
-                    Preferenze / Intolleranze
+                  <label className="text-xs font-medium text-on-surface-variant mb-1.5 block">
+                    Preferenze o intolleranze
                   </label>
                   <input
                     type="text"
                     value={restrictions}
                     onChange={(e) => setRestrictions(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500"
+                    className="w-full bg-surface-container-low border border-outline-variant text-on-surface text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                   />
                 </div>
               </div>
             </>
           )}
 
-          <p className="text-[10px] text-slate-500 leading-relaxed">
-            * Il piano verrà generato con lo schema Zod rigoroso e inserito in sandbox isolata con tag <code className="text-pink-400 font-mono">AI_DRAFT</code>.
+          <p className="text-[11px] text-on-surface-variant leading-relaxed">
+            La proposta verrà salvata tra le bozze, così potrai rivederla con calma prima di attivarla.
           </p>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#1f2b3d]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-outline-variant">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl"
+              className="px-4 py-2 bg-surface-container-low hover:bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface text-xs font-medium rounded-xl transition-colors cursor-pointer"
             >
               Annulla
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="flex items-center gap-2 px-5 py-2 bg-pink-500 hover:bg-pink-600 text-white rounded-xl text-xs font-semibold shadow-lg shadow-pink-500/20 transition disabled:opacity-50"
+              className="flex items-center gap-2 px-5 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
             >
               {loading ? (
                 <>
-                  <Loader2 size={15} className="animate-spin" /> Invocazione AI & Sandbox...
+                  <Loader2 size={15} className="animate-spin" /> Generazione in corso...
                 </>
               ) : (
                 <>
-                  <Sparkles size={15} /> Genera Bozza Protetta
+                  <Sparkles size={15} /> Crea Bozza
                 </>
               )}
             </button>

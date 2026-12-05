@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -7,17 +7,14 @@ import {
   ActivityIndicator,
   TextInput,
   Animated,
-  Dimensions,
-  Platform,
 } from 'react-native';
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
-import { COLORS } from '../../config';
 import { apiClient } from '../../services/api';
 import { hapticFeedback } from '../../utils/haptics';
 import { useOfflineSyncStore } from '../../services/offlineSyncQueue';
+import { ThemeColors, useThemeColors } from '../../stores/themeStore';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SCAN_AREA_SIZE = 260;
 
 export interface ScannedProduct {
@@ -55,6 +52,9 @@ export function BarcodeScannerModal({
   onFoodFound,
   onFoodCommitted,
 }: BarcodeScannerModalProps) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [permission, requestPermission] = useCameraPermissions();
   const [isScanning, setIsScanning] = useState(true);
   const [isQuerying, setIsQuerying] = useState(false);
@@ -68,7 +68,7 @@ export function BarcodeScannerModal({
   const commitLockRef = useRef(false);
   const isMountedRef = useRef(true);
 
-  // Animated laser scanline
+  // Linea di scansione animata
   const scanLineAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -115,8 +115,8 @@ export function BarcodeScannerModal({
 
   if (!permission) {
     return (
-      <View style={styles.overlayContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+      <View style={styles.permissionContainer}>
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
@@ -124,15 +124,15 @@ export function BarcodeScannerModal({
   if (!permission.granted) {
     return (
       <View style={styles.permissionContainer}>
-        <Text style={styles.permissionTitle}>&gt; CAMERA_PERMISSION_REQUIRED</Text>
+        <Text style={styles.permissionTitle}>Accesso alla fotocamera</Text>
         <Text style={styles.permissionDesc}>
-          Accesso alla fotocamera necessario per la scansione ottica dei codici a barre (EAN-13, EAN-8, UPC).
+          Consenti l&apos;accesso alla fotocamera per leggere i codici a barre alimentari (EAN-13, EAN-8, UPC).
         </Text>
-        <TouchableOpacity style={styles.btnPrimary} onPress={requestPermission}>
-          <Text style={styles.btnPrimaryText}>[ ABILITA FOTOCAMERA ]</Text>
+        <TouchableOpacity style={styles.btnPrimary} onPress={requestPermission} activeOpacity={0.85}>
+          <Text style={styles.btnPrimaryText}>Consenti fotocamera</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.btnSecondary} onPress={onClose}>
-          <Text style={styles.btnSecondaryText}>[ ANNULLA ]</Text>
+        <TouchableOpacity style={styles.btnSecondary} onPress={onClose} activeOpacity={0.8}>
+          <Text style={styles.btnSecondaryText}>Annulla</Text>
         </TouchableOpacity>
       </View>
     );
@@ -146,7 +146,6 @@ export function BarcodeScannerModal({
     setIsQuerying(true);
     setErrorStatus(null);
 
-    // Haptic lock feedback
     try {
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {}
@@ -160,7 +159,7 @@ export function BarcodeScannerModal({
 
       const product: ScannedProduct = {
         code: barcode,
-        name: item.name || item.product_name || 'Alimento Scansionato',
+        name: item.name || item.product_name || 'Alimento scansionato',
         brand: item.brand || item.brands || '',
         calories: Number(item.kcalPer100g ?? item.calories ?? item.nutriments?.energy_kcal ?? 0),
         proteins: Number(item.proteinPer100g ?? item.proteins ?? item.nutriments?.proteins ?? 0),
@@ -175,7 +174,7 @@ export function BarcodeScannerModal({
       }
     } catch (err: any) {
       if (!isMountedRef.current) return;
-      setErrorStatus(err.response?.data?.message || err.message || 'Errore risoluzione codice a barre');
+      setErrorStatus(err.response?.data?.message || err.message || 'Prodotto non trovato');
       setIsScanning(true);
       scanLockRef.current = false;
     } finally {
@@ -259,7 +258,7 @@ export function BarcodeScannerModal({
         err?.response?.data?.error?.message ||
         err?.message ||
         'Errore sconosciuto';
-      setErrorStatus(`Salvataggio fallito: ${msg}`);
+      setErrorStatus(`Salvataggio non riuscito: ${msg}`);
     } finally {
       commitLockRef.current = false;
       if (isMountedRef.current) {
@@ -282,30 +281,28 @@ export function BarcodeScannerModal({
         onBarcodeScanned={scannedProduct || isQuerying || !isScanning ? undefined : handleBarcodeScanned}
       />
 
-      {/* Top Header Command Bar */}
+      {/* Barra superiore */}
       <View style={styles.topBar}>
         <View style={styles.topStatus}>
           <View style={styles.pulseDot} />
           <Text style={styles.topStatusText}>
-            {scannedProduct ? 'BARCODE_LOCKED' : 'OPTICAL_RADAR_ACTIVE'}
+            {scannedProduct ? 'Prodotto rilevato' : 'Scanner attivo'}
           </Text>
         </View>
-        <TouchableOpacity style={styles.btnClose} onPress={onClose}>
-          <Text style={styles.btnCloseText}>[ CHIUDI ]</Text>
+        <TouchableOpacity style={styles.btnClose} onPress={onClose} activeOpacity={0.8}>
+          <Text style={styles.btnCloseText}>Chiudi</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Optical Frame / Viewfinder */}
+      {/* Cornice di scansione */}
       {!scannedProduct && (
         <View style={styles.viewfinderCenter}>
           <View style={styles.viewfinderFrame}>
-            {/* Emerald Corners */}
             <View style={[styles.corner, styles.cornerTL]} />
             <View style={[styles.corner, styles.cornerTR]} />
             <View style={[styles.corner, styles.cornerBL]} />
             <View style={[styles.corner, styles.cornerBR]} />
 
-            {/* Animated Laser Scanline */}
             <Animated.View
               style={[
                 styles.laserLine,
@@ -313,31 +310,33 @@ export function BarcodeScannerModal({
               ]}
             />
           </View>
-          <Text style={styles.viewfinderHint}>
-            Inquadra il codice a barre all&apos;interno del mirino
-          </Text>
+          <View style={styles.viewfinderHintWrap}>
+            <Text style={styles.viewfinderHint}>
+              Inquadra il codice a barre nella cornice
+            </Text>
+          </View>
 
           {isQuerying && (
             <View style={styles.queryingBox}>
-              <ActivityIndicator color={COLORS.primary} size="small" />
-              <Text style={styles.queryingText}>Interrogazione OpenFoodFacts / Local Node...</Text>
+              <ActivityIndicator color={colors.primary} size="small" />
+              <Text style={styles.queryingText}>Ricerca prodotto in corso…</Text>
             </View>
           )}
 
           {errorStatus && (
             <View style={styles.errorBox}>
-              <Text style={styles.errorText}>! {errorStatus}</Text>
+              <Text style={styles.errorText}>{errorStatus}</Text>
             </View>
           )}
         </View>
       )}
 
-      {/* Scanned Product Card Inline Modal */}
+      {/* Scheda Prodotto Scansionato */}
       {scannedProduct && (
         <View style={styles.productCard}>
           <View style={styles.productHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.productCode}>EAN: {scannedProduct.code}</Text>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={styles.productCode}>EAN {scannedProduct.code}</Text>
               <Text style={styles.productName} numberOfLines={2}>
                 {scannedProduct.name}
               </Text>
@@ -352,82 +351,86 @@ export function BarcodeScannerModal({
                 setScannedProduct(null);
                 setIsScanning(true);
               }}
+              activeOpacity={0.8}
             >
-              <Text style={styles.btnRescanText}>[ RISCANSIONA ]</Text>
+              <Text style={styles.btnRescanText}>Scansiona altro</Text>
             </TouchableOpacity>
           </View>
 
-          {/* Dynamic Macro Badges */}
+          {/* Valori nutrizionali dinamici */}
           <View style={styles.macroGrid}>
             <View style={styles.macroItem}>
-              <Text style={styles.macroLabel}>CALORIE</Text>
-              <Text style={[styles.macroVal, { color: COLORS.accent }]}>
+              <Text style={styles.macroLabel}>Calorie</Text>
+              <Text style={[styles.macroVal, { color: colors.text }]}>
                 {Math.round(scannedProduct.calories * factor)} kcal
               </Text>
             </View>
             <View style={styles.macroItem}>
-              <Text style={styles.macroLabel}>PROTEINE</Text>
-              <Text style={[styles.macroVal, { color: COLORS.primary }]}>
+              <Text style={styles.macroLabel}>Proteine</Text>
+              <Text style={[styles.macroVal, { color: colors.primary }]}>
                 {(scannedProduct.proteins * factor).toFixed(1)} g
               </Text>
             </View>
             <View style={styles.macroItem}>
-              <Text style={styles.macroLabel}>CARBOIDRATI</Text>
-              <Text style={[styles.macroVal, { color: '#60a5fa' }]}>
+              <Text style={styles.macroLabel}>Carboidrati</Text>
+              <Text style={[styles.macroVal, { color: colors.secondary }]}>
                 {(scannedProduct.carbs * factor).toFixed(1)} g
               </Text>
             </View>
             <View style={styles.macroItem}>
-              <Text style={styles.macroLabel}>GRASSI</Text>
-              <Text style={[styles.macroVal, { color: '#f59e0b' }]}>
+              <Text style={styles.macroLabel}>Grassi</Text>
+              <Text style={[styles.macroVal, { color: colors.tertiary }]}>
                 {(scannedProduct.fats * factor).toFixed(1)} g
               </Text>
             </View>
           </View>
 
-          {/* Gram Quantity Input */}
+          {/* Quantità in grammi */}
           <View style={styles.inputRow}>
-            <Text style={styles.inputLabel}>QUANTITÀ (GRAMMI):</Text>
+            <Text style={styles.inputLabel}>Quantità (grammi)</Text>
             <TextInput
               style={styles.gramInput}
               keyboardType="numeric"
               value={quantityG}
               onChangeText={setQuantityG}
               selectTextOnFocus
+              placeholderTextColor={colors.textDim}
             />
           </View>
 
-          {/* Meal Type Selector */}
+          {/* Scelta Pasto */}
           <View style={styles.mealTypeRow}>
             {(['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'] as const).map((m) => (
               <TouchableOpacity
                 key={m}
                 style={[styles.mealBtn, mealType === m && styles.mealBtnActive]}
                 onPress={() => setMealType(m)}
+                activeOpacity={0.8}
               >
                 <Text style={[styles.mealBtnText, mealType === m && styles.mealBtnTextActive]}>
                   {m === 'BREAKFAST'
-                    ? 'COLAZ'
+                    ? 'Colazione'
                     : m === 'LUNCH'
-                    ? 'PRANZO'
+                    ? 'Pranzo'
                     : m === 'DINNER'
-                    ? 'CENA'
-                    : 'SNACK'}
+                    ? 'Cena'
+                    : 'Spuntino'}
                 </Text>
               </TouchableOpacity>
             ))}
           </View>
 
-          {/* 1-Tap Commit Button */}
+          {/* Salva nel diario */}
           <TouchableOpacity
             style={[styles.btnCommit, isCommitting && styles.btnCommitDisabled]}
             disabled={isCommitting}
             onPress={handleCommitLog}
+            activeOpacity={0.85}
           >
             {isCommitting ? (
-              <ActivityIndicator color={COLORS.background} />
+              <ActivityIndicator color={colors.onPrimary} />
             ) : (
-              <Text style={styles.btnCommitText}>&gt; COMMIT TO NUTRITION LOG</Text>
+              <Text style={styles.btnCommitText}>Aggiungi al diario</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -436,341 +439,362 @@ export function BarcodeScannerModal({
   );
 }
 
-const styles = StyleSheet.create({
-  overlayContainer: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'black',
-    zIndex: 9999,
-  },
-  permissionContainer: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: COLORS.background,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-    zIndex: 9999,
-  },
-  permissionTitle: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 12,
-  },
-  permissionDesc: {
-    color: '#9ca3af',
-    fontSize: 13,
-    textAlign: 'center',
-    marginBottom: 24,
-    lineHeight: 20,
-  },
-  btnPrimary: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-    marginBottom: 12,
-    width: '100%',
-    alignItems: 'center',
-  },
-  btnPrimaryText: {
-    color: COLORS.background,
-    fontWeight: 'bold',
-    fontSize: 14,
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-  },
-  btnSecondary: {
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-    width: '100%',
-    alignItems: 'center',
-  },
-  btnSecondaryText: {
-    color: '#6b7280',
-    fontSize: 13,
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-  },
-  topBar: {
-    position: 'absolute',
-    top: 50,
-    left: 16,
-    right: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    zIndex: 10,
-  },
-  topStatus: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(13,14,21,0.85)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  pulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.primary,
-    marginRight: 8,
-  },
-  topStatusText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 11,
-    fontWeight: 'bold',
-  },
-  btnClose: {
-    backgroundColor: 'rgba(13,14,21,0.85)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  btnCloseText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#e4e4e7',
-    fontSize: 12,
-  },
-  viewfinderCenter: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  viewfinderFrame: {
-    width: SCAN_AREA_SIZE,
-    height: SCAN_AREA_SIZE,
-    position: 'relative',
-    backgroundColor: 'rgba(0,0,0,0.25)',
-  },
-  corner: {
-    position: 'absolute',
-    width: 28,
-    height: 28,
-    borderColor: COLORS.primary,
-  },
-  cornerTL: {
-    top: 0,
-    left: 0,
-    borderTopWidth: 3,
-    borderLeftWidth: 3,
-  },
-  cornerTR: {
-    top: 0,
-    right: 0,
-    borderTopWidth: 3,
-    borderRightWidth: 3,
-  },
-  cornerBL: {
-    bottom: 0,
-    left: 0,
-    borderBottomWidth: 3,
-    borderLeftWidth: 3,
-  },
-  cornerBR: {
-    bottom: 0,
-    right: 0,
-    borderBottomWidth: 3,
-    borderRightWidth: 3,
-  },
-  laserLine: {
-    position: 'absolute',
-    left: 2,
-    right: 2,
-    height: 2,
-    backgroundColor: COLORS.primary,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.9,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  viewfinderHint: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#d4d4d8',
-    fontSize: 11,
-    marginTop: 20,
-    backgroundColor: 'rgba(13,14,21,0.7)',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 4,
-  },
-  queryingBox: {
-    marginTop: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(13,14,21,0.9)',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 6,
-    gap: 8,
-    borderWidth: 1,
-    borderColor: COLORS.primary,
-  },
-  queryingText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 11,
-  },
-  errorBox: {
-    marginTop: 16,
-    backgroundColor: 'rgba(239,68,68,0.2)',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#ef4444',
-  },
-  errorText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#f87171',
-    fontSize: 11,
-  },
-  productCard: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    borderTopWidth: 1,
-    borderColor: '#27272a',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.5,
-    shadowRadius: 12,
-    elevation: 20,
-  },
-  productHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 16,
-  },
-  productCode: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#71717a',
-    fontSize: 10,
-    marginBottom: 2,
-  },
-  productName: {
-    color: '#f4f4f5',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  productBrand: {
-    color: COLORS.primary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  btnRescan: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    backgroundColor: '#1f2029',
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  btnRescanText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#a1a1aa',
-    fontSize: 10,
-  },
-  macroGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.card,
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 16,
-  },
-  macroItem: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  macroLabel: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    fontSize: 9,
-    color: '#71717a',
-    marginBottom: 2,
-  },
-  macroVal: {
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
-  inputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  inputLabel: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#a1a1aa',
-    fontSize: 11,
-  },
-  gramInput: {
-    backgroundColor: COLORS.card,
-    color: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    width: 90,
-    textAlign: 'center',
-    fontWeight: 'bold',
-    fontSize: 14,
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-  },
-  mealTypeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-    gap: 6,
-  },
-  mealBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    backgroundColor: COLORS.card,
-    borderRadius: 6,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  mealBtnActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: 'rgba(78,222,163,0.1)',
-  },
-  mealBtnText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    fontSize: 10,
-    color: '#71717a',
-  },
-  mealBtnTextActive: {
-    color: COLORS.primary,
-    fontWeight: 'bold',
-  },
-  btnCommit: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 14,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  btnCommitDisabled: {
-    opacity: 0.6,
-  },
-  btnCommitText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.background,
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    overlayContainer: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: '#0F1211',
+      zIndex: 9999,
+    },
+    permissionContainer: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 24,
+      zIndex: 9999,
+    },
+    permissionTitle: {
+      color: colors.text,
+      fontSize: 21,
+      fontWeight: '700',
+      marginBottom: 10,
+      textAlign: 'center',
+    },
+    permissionDesc: {
+      color: colors.textMuted,
+      fontSize: 14,
+      textAlign: 'center',
+      marginBottom: 24,
+      lineHeight: 21,
+    },
+    btnPrimary: {
+      backgroundColor: colors.primary,
+      paddingVertical: 14,
+      paddingHorizontal: 24,
+      borderRadius: 16,
+      marginBottom: 12,
+      width: '100%',
+      alignItems: 'center',
+    },
+    btnPrimaryText: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+      fontSize: 15,
+    },
+    btnSecondary: {
+      paddingVertical: 13,
+      paddingHorizontal: 24,
+      borderRadius: 16,
+      width: '100%',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    btnSecondaryText: {
+      color: colors.textMuted,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    topBar: {
+      position: 'absolute',
+      top: 52,
+      left: 18,
+      right: 18,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      zIndex: 10,
+    },
+    topStatus: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: 'rgba(15, 18, 17, 0.75)',
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.16)',
+    },
+    pulseDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      backgroundColor: colors.primary,
+      marginRight: 8,
+    },
+    topStatusText: {
+      color: '#EEF2EF',
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    btnClose: {
+      backgroundColor: 'rgba(15, 18, 17, 0.75)',
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.16)',
+    },
+    btnCloseText: {
+      color: '#EEF2EF',
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    viewfinderCenter: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 24,
+    },
+    viewfinderFrame: {
+      width: SCAN_AREA_SIZE,
+      height: SCAN_AREA_SIZE,
+      position: 'relative',
+      backgroundColor: 'rgba(15, 18, 17, 0.2)',
+      borderRadius: 20,
+      overflow: 'hidden',
+    },
+    corner: {
+      position: 'absolute',
+      width: 28,
+      height: 28,
+      borderColor: colors.primary,
+    },
+    cornerTL: {
+      top: 0,
+      left: 0,
+      borderTopWidth: 3.5,
+      borderLeftWidth: 3.5,
+      borderTopLeftRadius: 16,
+    },
+    cornerTR: {
+      top: 0,
+      right: 0,
+      borderTopWidth: 3.5,
+      borderRightWidth: 3.5,
+      borderTopRightRadius: 16,
+    },
+    cornerBL: {
+      bottom: 0,
+      left: 0,
+      borderBottomWidth: 3.5,
+      borderLeftWidth: 3.5,
+      borderBottomLeftRadius: 16,
+    },
+    cornerBR: {
+      bottom: 0,
+      right: 0,
+      borderBottomWidth: 3.5,
+      borderRightWidth: 3.5,
+      borderBottomRightRadius: 16,
+    },
+    laserLine: {
+      position: 'absolute',
+      left: 6,
+      right: 6,
+      height: 2,
+      borderRadius: 1,
+      backgroundColor: colors.primary,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 0 },
+      shadowOpacity: 0.75,
+      shadowRadius: 6,
+      elevation: 4,
+    },
+    viewfinderHintWrap: {
+      marginTop: 22,
+      backgroundColor: 'rgba(15, 18, 17, 0.75)',
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.14)',
+    },
+    viewfinderHint: {
+      color: '#EEF2EF',
+      fontSize: 13,
+      fontWeight: '500',
+    },
+    queryingBox: {
+      marginTop: 16,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.card,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+      gap: 8,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    queryingText: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    errorBox: {
+      marginTop: 16,
+      backgroundColor: colors.dangerSoft,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.danger,
+    },
+    errorText: {
+      color: colors.danger,
+      fontSize: 13,
+      fontWeight: '600',
+      textAlign: 'center',
+    },
+    productCard: {
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: colors.card,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      padding: 22,
+      paddingBottom: 28,
+      borderTopWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: -4 },
+      shadowOpacity: colors.isDark ? 0.45 : 0.9,
+      shadowRadius: 14,
+      elevation: 16,
+    },
+    productHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      marginBottom: 16,
+    },
+    productCode: {
+      color: colors.textDim,
+      fontSize: 11,
+      fontWeight: '600',
+      marginBottom: 3,
+      fontVariant: ['tabular-nums'],
+    },
+    productName: {
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: '700',
+    },
+    productBrand: {
+      color: colors.primary,
+      fontSize: 13,
+      fontWeight: '600',
+      marginTop: 2,
+    },
+    btnRescan: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      backgroundColor: colors.surface,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    btnRescanText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    macroGrid: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 16,
+      padding: 12,
+      marginBottom: 16,
+    },
+    macroItem: {
+      alignItems: 'center',
+      flex: 1,
+    },
+    macroLabel: {
+      fontSize: 11,
+      color: colors.textMuted,
+      fontWeight: '600',
+      marginBottom: 3,
+    },
+    macroVal: {
+      fontSize: 14,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    inputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 16,
+    },
+    inputLabel: {
+      color: colors.textMuted,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    gramInput: {
+      backgroundColor: colors.surface,
+      color: colors.text,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      width: 96,
+      textAlign: 'center',
+      fontWeight: '700',
+      fontSize: 16,
+      fontVariant: ['tabular-nums'],
+    },
+    mealTypeRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: 18,
+      gap: 7,
+    },
+    mealBtn: {
+      flex: 1,
+      paddingVertical: 9,
+      backgroundColor: colors.surface,
+      borderRadius: 999,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    mealBtnActive: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primarySoft,
+    },
+    mealBtnText: {
+      fontSize: 12,
+      color: colors.textMuted,
+      fontWeight: '600',
+    },
+    mealBtnTextActive: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    btnCommit: {
+      backgroundColor: colors.primary,
+      paddingVertical: 15,
+      borderRadius: 16,
+      alignItems: 'center',
+    },
+    btnCommitDisabled: {
+      opacity: 0.6,
+    },
+    btnCommitText: {
+      color: colors.onPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+  });
+

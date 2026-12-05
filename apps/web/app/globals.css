@@ -2,30 +2,79 @@
 @tailwind components;
 @tailwind utilities;
 
-:root.dark {
-  --bg-main: #0b0f17;
-  --bg-card: #131b26;
-  --border-card: #1f2b3d;
-  --text-primary: #f8fafc;
-  --text-muted: #94a3b8;
-  --accent-sakura: #f472b6;
-  --accent-sakura-hover: #fb7185;
-  --accent-emerald: #10b981;
+:root,
+:root.light {
+  color-scheme: light;
+
+  /* Soft & Zen — Washi & Matcha (Light-first default) */
+  --hk-bg: 247 245 240;                /* #F7F5F0 */
+  --hk-surface: 240 237 230;           /* #F0EDE6 */
+  --hk-card: 255 255 255;              /* #FFFFFF */
+  --hk-surface-high: 234 230 220;      /* #EAE6DC */
+  --hk-surface-highest: 222 217 206;   /* #DED9CE */
+  --hk-border: 228 224 214;            /* #E4E0D6 */
+  --hk-text: 31 41 36;                 /* #1F2924 */
+  --hk-muted: 91 104 96;               /* #5B6860 */
+  --hk-dim: 132 145 136;               /* #849188 */
+  --hk-primary: 79 122 101;            /* #4F7A65 */
+  --hk-primary-container: 62 99 81;    /* #3E6351 */
+  --hk-on-primary: 255 255 255;        /* #FFFFFF */
+  --hk-on-primary-container: 255 255 255;
+  --hk-sakura: 217 139 154;            /* #D98B9A */
+  --hk-secondary-container: 249 235 238;
+  --hk-on-secondary: 45 20 26;
+  --hk-on-secondary-container: 138 64 80;
+  --hk-clay: 201 138 99;               /* #C98A63 */
+  --hk-tertiary-container: 248 237 228;
+  --hk-on-tertiary: 45 25 14;
+  --hk-on-tertiary-container: 126 74 42;
+  --hk-error: 199 93 93;               /* #C75D5D */
+  --hk-error-container: 252 236 236;
+  --hk-on-error: 255 255 255;
+  --hk-on-error-container: 140 48 48;
 }
 
-:root.light-sage {
-  --bg-main: #f9f8f6;
-  --bg-card: #ffffff;
-  --border-card: #e5e3dc;
-  --text-primary: #2d3748;
-  --text-muted: #718096;
-  --accent-sakura: #52796f;
-  --accent-sakura-hover: #354f52;
-  --accent-emerald: #40916c;
+:root.dark {
+  color-scheme: dark;
+
+  /* Soft & Zen — Zen Charcoal (Dark mode) */
+  --hk-bg: 21 24 23;                   /* #151817 */
+  --hk-surface: 27 31 29;              /* #1B1F1D */
+  --hk-card: 32 37 35;                 /* #202523 */
+  --hk-surface-high: 40 47 44;         /* #282F2C */
+  --hk-surface-highest: 49 58 54;      /* #313A36 */
+  --hk-border: 47 56 52;               /* #2F3834 */
+  --hk-text: 238 242 239;              /* #EEF2EF */
+  --hk-muted: 163 176 168;             /* #A3B0A8 */
+  --hk-dim: 116 130 121;               /* #748279 */
+  --hk-primary: 115 168 142;           /* #73A88E */
+  --hk-primary-container: 86 137 113;  /* #568971 */
+  --hk-on-primary: 15 31 24;           /* #0F1F18 */
+  --hk-on-primary-container: 15 31 24;
+  --hk-sakura: 227 158 171;            /* #E39EAB */
+  --hk-secondary-container: 68 42 49;
+  --hk-on-secondary: 42 18 24;
+  --hk-on-secondary-container: 242 198 206;
+  --hk-clay: 217 159 123;              /* #D99F7B */
+  --hk-tertiary-container: 66 47 36;
+  --hk-on-tertiary: 42 24 14;
+  --hk-on-tertiary-container: 238 197 170;
+  --hk-error: 224 122 122;             /* #E07A7A */
+  --hk-error-container: 69 36 36;
+  --hk-on-error: 36 14 14;
+  --hk-on-error-container: 246 196 196;
 }
 
 body {
-  background-color: var(--bg-main, #0b0f17);
-  color: var(--text-primary, #f8fafc);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background-color: rgb(var(--hk-bg));
+  color: rgb(var(--hk-text));
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.tabular-nums,
+.font-label-data-sm,
+.font-label-data-md,
+.font-label-data-lg {
+  font-variant-numeric: tabular-nums;
 }

@@ -227,64 +227,72 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-      <div className="bg-surface-container-low border border-surface-container-highest rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="bg-surface-container border border-outline-variant text-on-surface rounded-2xl w-full max-w-3xl overflow-hidden shadow-xl flex flex-col max-h-[90vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Modal Header */}
-        <div className="flex items-center justify-between p-5 border-b border-surface-container-high bg-surface-container-lowest/50">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-primary/10 text-primary">
+        <div className="flex items-center justify-between gap-3 p-5 border-b border-outline-variant bg-surface-container-low">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 rounded-xl bg-primary/10 text-primary shrink-0">
               <Database className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-lg font-bold text-on-surface flex items-center gap-2">
-                Universal Data Portability Engine
-                <span className="text-xs px-2 py-0.5 rounded-full bg-surface-container font-mono text-outline">
-                  RFC-4180 / Sovereign
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-semibold text-on-surface flex flex-wrap items-center gap-2">
+                <span>Importa ed Esporta Dati</span>
+                <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-surface-container border border-outline-variant text-on-surface-variant">
+                  CSV / Excel / JSON
                 </span>
               </h2>
               <p className="text-xs text-on-surface-variant">
-                Importa ed esporta liberamente le tue metriche senza lock-in proprietario.
+                Gestisci e porta con te i tuoi dati in ogni momento, senza vincoli.
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container transition-colors"
+            aria-label="Chiudi"
+            className="p-1.5 rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Mode Selector Tabs */}
-        <div className="flex border-b border-surface-container-high bg-surface-container-lowest">
+        <div className="flex border-b border-outline-variant bg-surface-container-low">
           <button
             type="button"
             onClick={() => setTab('import')}
-            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors ${
+            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
               tab === 'import'
                 ? 'border-primary text-primary bg-primary/5'
                 : 'border-transparent text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            <UploadCloud className="w-4 h-4" />
-            Importa CSV (HaruKaizen / Strong / Hevy / MFP)
+            <UploadCloud className="w-4 h-4 shrink-0" />
+            <span>Importa CSV / Excel</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('export')}
-            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors ${
+            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
               tab === 'export'
                 ? 'border-primary text-primary bg-primary/5'
                 : 'border-transparent text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            <DownloadCloud className="w-4 h-4" />
-            Esporta Dati Sovrani (CSV & Full JSON GDPR)
+            <DownloadCloud className="w-4 h-4 shrink-0" />
+            <span>Esporta Dati</span>
           </button>
         </div>
 
         {/* Body Content */}
-        <div className="p-6 overflow-y-auto space-y-5 flex-1">
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
           {tab === 'import' ? (
             <div className="space-y-5">
               {/* Target Selector */}
@@ -292,20 +300,20 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                 <label className="block text-xs font-semibold text-on-surface uppercase tracking-wider mb-2">
                   1. Seleziona tipologia di dati
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {[
-                    { id: 'MEASUREMENTS', label: 'Biometrie & Peso' },
+                    { id: 'MEASUREMENTS', label: 'Biometrie e Peso' },
                     { id: 'NUTRITION_LOGS', label: 'Diario Nutrizionale' },
-                    { id: 'WORKOUT_LOGS', label: 'Allenamenti (Strong/Hevy)' },
+                    { id: 'WORKOUT_LOGS', label: 'Allenamenti' },
                   ].map((t) => (
                     <button
                       key={t.id}
                       type="button"
                       onClick={() => setTarget(t.id as PortabilityTarget)}
-                      className={`py-2 px-3 rounded-lg text-xs font-medium border text-center transition-all ${
+                      className={`py-2.5 px-3 rounded-xl text-xs font-medium border text-center transition-colors cursor-pointer ${
                         target === t.id
                           ? 'border-primary bg-primary/10 text-primary font-semibold'
-                          : 'border-surface-container-high bg-surface-container hover:bg-surface-container-high text-on-surface-variant'
+                          : 'border-outline-variant bg-surface-container-low hover:bg-surface-container-high text-on-surface-variant'
                       }`}
                     >
                       {t.label}
@@ -317,9 +325,9 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
               {/* Duplicate Strategy */}
               <div>
                 <label className="block text-xs font-semibold text-on-surface uppercase tracking-wider mb-2">
-                  2. Strategia in caso di duplicati
+                  2. Gestione duplicati
                 </label>
-                <div className="flex gap-4">
+                <div className="flex flex-col sm:flex-row gap-3 sm:gap-5">
                   <label className="flex items-center gap-2 text-xs text-on-surface cursor-pointer">
                     <input
                       type="radio"
@@ -328,7 +336,7 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                       onChange={() => setStrategy('SKIP')}
                       className="accent-primary"
                     />
-                    <span>Ignora duplicati (Conserva record esistenti)</span>
+                    <span>Ignora duplicati (mantieni i dati attuali)</span>
                   </label>
                   <label className="flex items-center gap-2 text-xs text-on-surface cursor-pointer">
                     <input
@@ -344,14 +352,14 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
               </div>
 
               {/* Template Download Ribbon */}
-              <div className="p-3 rounded-xl bg-surface-container border border-surface-container-high">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
                     <span className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
-                      <FileSpreadsheet className="w-4 h-4 text-primary" />
-                      Template Standard HaruKaizen (.CSV con UTF-8 BOM)
+                      <FileSpreadsheet className="w-4 h-4 text-primary shrink-0" />
+                      <span>Modelli pronti (.CSV per Excel e Fogli)</span>
                     </span>
-                    <p className="text-[11px] text-on-surface-variant">
+                    <p className="text-[11px] text-on-surface-variant mt-0.5">
                       Scarica il formato pronto per Microsoft Excel, Google Fogli o Apple Numbers.
                     </p>
                   </div>
@@ -359,32 +367,32 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                     <button
                       type="button"
                       onClick={downloadWorkoutTemplateCsv}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border cursor-pointer ${
                         target === 'WORKOUT_LOGS'
-                          ? 'bg-primary/20 border-primary text-primary hover:bg-primary/30'
-                          : 'bg-surface-container-high border-surface-container-highest text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest'
+                          ? 'bg-primary/15 border-primary text-primary hover:bg-primary/20'
+                          : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
                       }`}
                     >
                       <DownloadCloud className="w-3.5 h-3.5" />
-                      Template Scheda Allenamento (.CSV)
+                      Template Allenamento (.CSV)
                     </button>
                     <button
                       type="button"
                       onClick={downloadNutritionTemplateCsv}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border cursor-pointer ${
                         target === 'NUTRITION_LOGS'
-                          ? 'bg-primary/20 border-primary text-primary hover:bg-primary/30'
-                          : 'bg-surface-container-high border-surface-container-highest text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest'
+                          ? 'bg-primary/15 border-primary text-primary hover:bg-primary/20'
+                          : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
                       }`}
                     >
                       <DownloadCloud className="w-3.5 h-3.5" />
-                      Template Diario Nutrizione (.CSV)
+                      Template Nutrizione (.CSV)
                     </button>
                     {target === 'MEASUREMENTS' && (
                       <button
                         type="button"
                         onClick={downloadMeasurementsTemplateCsv}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border bg-primary/20 border-primary text-primary hover:bg-primary/30"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border bg-primary/15 border-primary text-primary hover:bg-primary/20 cursor-pointer"
                       >
                         <DownloadCloud className="w-3.5 h-3.5" />
                         Template Biometrie (.CSV)
@@ -395,18 +403,18 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
               </div>
 
               {/* Dynamic Column Schema Helper Box */}
-              <div className="p-3.5 rounded-xl bg-surface-container-lowest border border-surface-container-high space-y-2">
-                <div className="flex items-center justify-between">
+              <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-on-surface">
-                    <Info className="w-4 h-4 text-secondary" />
+                    <Info className="w-4 h-4 text-primary shrink-0" />
                     <span>
-                      {target === 'WORKOUT_LOGS' && 'Colonne Richieste — Scheda & Log Allenamento'}
-                      {target === 'NUTRITION_LOGS' && 'Colonne Richieste — Diario Nutrizionale'}
-                      {target === 'MEASUREMENTS' && 'Colonne Richieste — Biometrie & Misure Corporee'}
+                      {target === 'WORKOUT_LOGS' && 'Colonne richieste — Scheda e Allenamento'}
+                      {target === 'NUTRITION_LOGS' && 'Colonne richieste — Diario Nutrizionale'}
+                      {target === 'MEASUREMENTS' && 'Colonne richieste — Biometrie e Misure'}
                     </span>
                   </div>
-                  <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-surface-container text-outline">
-                    Auto-Mapping Attivo
+                  <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-surface-container border border-outline-variant text-on-surface-variant">
+                    Riconoscimento automatico
                   </span>
                 </div>
 
@@ -416,14 +424,14 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                       {WORKOUT_TEMPLATE.headers.map((h) => (
                         <span
                           key={h}
-                          className="px-2 py-0.5 rounded bg-surface-container-high text-on-surface text-[11px] font-mono border border-surface-container-highest"
+                          className="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface text-[11px] font-medium border border-outline-variant"
                         >
                           {h}
                         </span>
                       ))}
                     </div>
-                    <p className="text-[11px] text-outline pt-1">
-                      Compatibile con export Strong App e Hevy App. Supporta schemi compatti nella colonna serie/ripetizioni (es. &quot;4x10&quot; o &quot;3x8-12&quot;).
+                    <p className="text-[11px] text-on-surface-variant pt-1">
+                      Compatibile con export Strong e Hevy. Supporta anche formati compatti per serie e ripetizioni (es. &quot;4x10&quot; o &quot;3x8-12&quot;).
                     </p>
                   </>
                 )}
@@ -434,14 +442,14 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                       {NUTRITION_TEMPLATE.headers.map((h) => (
                         <span
                           key={h}
-                          className="px-2 py-0.5 rounded bg-surface-container-high text-on-surface text-[11px] font-mono border border-surface-container-highest"
+                          className="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface text-[11px] font-medium border border-outline-variant"
                         >
                           {h}
                         </span>
                       ))}
                     </div>
-                    <p className="text-[11px] text-outline pt-1">
-                      Valori pasto ammessi: <span className="font-mono text-on-surface-variant">COLAZIONE, PRANZO, CENA, SPUNTINO</span>. Compatibile con export MyFitnessPal.
+                    <p className="text-[11px] text-on-surface-variant pt-1">
+                      Valori pasto ammessi: <span className="font-medium text-on-surface">COLAZIONE, PRANZO, CENA, SPUNTINO</span>. Compatibile con export MyFitnessPal.
                     </p>
                   </>
                 )}
@@ -452,14 +460,14 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                       {MEASUREMENTS_TEMPLATE.headers.map((h) => (
                         <span
                           key={h}
-                          className="px-2 py-0.5 rounded bg-surface-container-high text-on-surface text-[11px] font-mono border border-surface-container-highest"
+                          className="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface text-[11px] font-medium border border-outline-variant"
                         >
                           {h}
                         </span>
                       ))}
                     </div>
-                    <p className="text-[11px] text-outline pt-1">
-                      Campi obbligatori: <span className="font-mono text-on-surface-variant">Data, Peso</span>. Circonferenze corporee e % massa grassa sono opzionali.
+                    <p className="text-[11px] text-on-surface-variant pt-1">
+                      Campi obbligatori: <span className="font-medium text-on-surface">Data, Peso</span>. Circonferenze corporee e % massa grassa sono opzionali.
                     </p>
                   </>
                 )}
@@ -471,7 +479,7 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                   3. Carica o incolla il file CSV o Excel (.xlsx)
                 </label>
 
-                <div className="border-2 border-dashed border-surface-container-highest rounded-xl p-4 text-center hover:border-primary/50 transition-colors bg-surface-container-lowest/50">
+                <div className="border-2 border-dashed border-outline-variant rounded-xl p-4 text-center hover:border-primary/50 transition-colors bg-surface-container-low">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -486,22 +494,22 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                   >
                     <FileSpreadsheet className="w-8 h-8 text-primary" />
                     <span className="text-xs font-medium text-on-surface">
-                      {fileName ? `File selezionato: ${fileName}` : 'Clicca per selezionare un file .csv o .xlsx dal computer'}
+                      {fileName ? `File selezionato: ${fileName}` : 'Clicca per selezionare un file .csv o .xlsx'}
                     </span>
-                    <span className="text-[11px] text-outline">
-                      Compatibile con export Excel, Strong, Hevy, MyFitnessPal e HaruKaizen Standard
+                    <span className="text-[11px] text-on-surface-variant">
+                      Compatibile con export Excel, Strong, Hevy, MyFitnessPal e HaruKaizen
                     </span>
                   </label>
                 </div>
 
                 <div className="mt-3">
-                  <div className="flex justify-between items-center mb-1">
-                    <span className="text-[11px] text-outline">Oppure incolla il testo CSV qui:</span>
+                  <div className="flex justify-between items-center mb-1.5">
+                    <span className="text-[11px] text-on-surface-variant">Oppure incolla il testo CSV qui:</span>
                     {(csvContent || selectedFile || fileName) && (
                       <button
                         type="button"
                         onClick={() => handleCsvTextChange('')}
-                        className="text-[11px] text-error hover:underline"
+                        className="text-[11px] text-error font-medium hover:underline cursor-pointer"
                       >
                         Pulisci
                       </button>
@@ -512,7 +520,7 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                     value={csvContent}
                     onChange={(e) => handleCsvTextChange(e.target.value)}
                     placeholder="Date,Weight,BodyFat&#10;2026-10-20,75.5,14.2"
-                    className="w-full bg-surface-container rounded-lg p-3 text-xs font-mono text-on-surface border border-surface-container-high focus:outline-none focus:border-primary resize-none"
+                    className="w-full bg-surface-container-low rounded-xl p-3 text-xs text-on-surface placeholder:text-outline border border-outline-variant focus:outline-none focus:border-primary resize-none"
                   />
                 </div>
               </div>
@@ -520,26 +528,26 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
               {/* Preview Table */}
               {previewHeaders.length > 0 && (
                 <div>
-                  <label className="block text-xs font-semibold text-on-surface uppercase tracking-wider mb-2 flex items-center justify-between">
-                    <span>Anteprima Colonne Rilevate ({previewHeaders.length} colonne)</span>
-                    <span className="text-[11px] text-primary font-normal">Auto-mapping attivo</span>
+                  <label className="text-xs font-semibold text-on-surface uppercase tracking-wider mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="tabular-nums">Anteprima Colonne ({previewHeaders.length} colonne)</span>
+                    <span className="text-[11px] text-primary font-normal normal-case">Riconoscimento automatico attivo</span>
                   </label>
-                  <div className="overflow-x-auto border border-surface-container-high rounded-lg max-h-40">
+                  <div className="overflow-x-auto border border-outline-variant rounded-xl max-h-40 bg-surface-container-low">
                     <table className="w-full text-[11px] text-left">
-                      <thead className="bg-surface-container text-on-surface-variant font-mono uppercase text-[10px]">
+                      <thead className="bg-surface-container-high text-on-surface-variant uppercase text-[10px]">
                         <tr>
                           {previewHeaders.map((h, i) => (
-                            <th key={i} className="px-3 py-2 border-b border-surface-container-high whitespace-nowrap">
+                            <th key={i} className="px-3 py-2 border-b border-outline-variant whitespace-nowrap font-semibold">
                               {h}
                             </th>
                           ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-surface-container-high bg-surface-container-low font-mono">
+                      <tbody className="divide-y divide-outline-variant/60">
                         {previewRows.map((r, ri) => (
-                          <tr key={ri} className="hover:bg-surface-container/50">
+                          <tr key={ri} className="hover:bg-surface-container/60">
                             {r.map((cell, ci) => (
-                              <td key={ci} className="px-3 py-1.5 whitespace-nowrap text-on-surface">
+                              <td key={ci} className="px-3 py-1.5 whitespace-nowrap text-on-surface tabular-nums">
                                 {cell || '-'}
                               </td>
                             ))}
@@ -553,22 +561,22 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
 
               {/* Error feedback */}
               {importError && (
-                <div className="p-3 rounded-lg bg-error/10 border border-error/30 text-error text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
+                <div className="p-3 rounded-xl bg-error-container border border-error/30 text-on-error-container text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-error" />
                   <span>{importError}</span>
                 </div>
               )}
 
               {/* Success / Summary feedback */}
               {importSummary && (
-                <div className="p-4 rounded-xl bg-surface-container border border-surface-container-high space-y-2.5">
+                <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant space-y-3">
                   <div className="flex items-center gap-2 text-primary font-semibold text-xs">
-                    <CheckCircle2 className="w-4 h-4" />
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>Importazione completata con successo</span>
                   </div>
 
                   {importSummary.createdPlanName && (
-                    <div className="p-2.5 rounded-lg bg-primary/10 border border-primary/30 text-on-surface text-xs flex items-center gap-2 animate-in fade-in">
+                    <div className="p-2.5 rounded-xl bg-primary/10 border border-primary/25 text-on-surface text-xs flex items-center gap-2 animate-in fade-in">
                       <Dumbbell className="w-4 h-4 text-primary shrink-0" />
                       <span>
                         Nuova scheda creata:{' '}
@@ -580,41 +588,41 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                     </div>
                   )}
 
-                  <div className="grid grid-cols-3 gap-2 text-xs font-mono pt-1">
-                    <div className="p-2 rounded bg-surface-container-low">
-                      <span className="text-outline block text-[10px]">TOTALI</span>
+                  <div className="grid grid-cols-3 gap-2 text-xs pt-1 tabular-nums">
+                    <div className="p-2.5 rounded-xl bg-surface-container border border-outline-variant/70">
+                      <span className="text-on-surface-variant block text-[10px] font-semibold uppercase">Totali</span>
                       <span className="text-on-surface font-bold text-sm">{importSummary.totalRows}</span>
                     </div>
-                    <div className="p-2 rounded bg-primary/10">
-                      <span className="text-primary block text-[10px]">IMPORTATI</span>
+                    <div className="p-2.5 rounded-xl bg-primary/10 border border-primary/25">
+                      <span className="text-primary block text-[10px] font-semibold uppercase">Importati</span>
                       <span className="text-primary font-bold text-sm">{importSummary.importedCount}</span>
                     </div>
-                    <div className="p-2 rounded bg-surface-container-low">
-                      <span className="text-outline block text-[10px]">SALTATI</span>
-                      <span className="text-outline font-bold text-sm">{importSummary.skippedCount}</span>
+                    <div className="p-2.5 rounded-xl bg-surface-container border border-outline-variant/70">
+                      <span className="text-on-surface-variant block text-[10px] font-semibold uppercase">Saltati</span>
+                      <span className="text-on-surface-variant font-bold text-sm">{importSummary.skippedCount}</span>
                     </div>
                   </div>
 
                   {importSummary.errors.length > 0 && (
-                    <div className="mt-2 pt-2 border-t border-surface-container-high">
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[11px] text-error font-semibold block">
+                    <div className="mt-2 pt-2.5 border-t border-outline-variant">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[11px] text-error font-semibold block tabular-nums">
                           Righe con errori ({importSummary.errors.length}):
                         </span>
                         <button
                           type="button"
                           onClick={handleCopyErrorLog}
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono transition-all border ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors border cursor-pointer ${
                             isCopied
-                              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 shadow-sm'
-                              : 'bg-surface-container-high hover:bg-surface-container-highest text-on-surface-variant hover:text-on-surface border-surface-container-highest'
+                              ? 'bg-primary/15 text-primary border-primary/30'
+                              : 'bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface border-outline-variant'
                           }`}
                         >
-                          {isCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                          <span>{isCopied ? 'Copiato!' : 'Copia Log'}</span>
+                          {isCopied ? <Check className="w-3 h-3 text-primary" /> : <Copy className="w-3 h-3" />}
+                          <span>{isCopied ? 'Copiato!' : 'Copia Dettagli'}</span>
                         </button>
                       </div>
-                      <ul className="text-[10px] text-error/90 max-h-24 overflow-y-auto space-y-0.5 font-mono">
+                      <ul className="text-[11px] text-on-error-container bg-error-container/50 rounded-xl p-2.5 max-h-24 overflow-y-auto space-y-0.5 tabular-nums">
                         {importSummary.errors.map((e, idx) => (
                           <li key={idx}>
                             Riga {e.row}: {e.message}
@@ -631,32 +639,32 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                 type="button"
                 onClick={handleExecuteImport}
                 disabled={isImporting || (!selectedFile && !csvContent.trim())}
-                className="w-full py-2.5 px-4 rounded-lg bg-primary hover:bg-primary/90 text-on-primary font-semibold text-xs flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_16px_-2px_rgba(16,185,129,0.35)]"
+                className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-semibold text-xs flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm cursor-pointer"
               >
                 {isImporting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Elaborazione & Validazione Transazionale...</span>
+                    <span>Importazione in corso...</span>
                   </>
                 ) : (
                   <>
                     <ArrowRight className="w-4 h-4" />
-                    <span>Esegui Importazione CSV</span>
+                    <span>Esegui Importazione</span>
                   </>
                 )}
               </button>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="p-3 rounded-lg bg-surface-container border border-surface-container-high flex items-center gap-3">
+              <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant flex items-center gap-3">
                 <ShieldCheck className="w-5 h-5 text-primary shrink-0" />
-                <p className="text-xs text-on-surface-variant">
-                  Garanzia Sovrana HaruKaizen: I tuoi dati ti appartengono al 100%. Puoi scaricare i file sorgenti in CSV conformi RFC-4180 o uno snapshot JSON completo in qualunque momento.
+                <p className="text-xs text-on-surface-variant leading-relaxed">
+                  I tuoi dati restano sempre tuoi. Puoi scaricare i file in formato CSV standard o un archivio JSON completo in qualsiasi momento.
                 </p>
               </div>
 
               {exportMessage && (
-                <div className="p-3 rounded-lg bg-primary/10 border border-primary/30 text-primary text-xs flex items-center gap-2">
+                <div className="p-3 rounded-xl bg-primary/10 border border-primary/30 text-primary text-xs flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>{exportMessage}</span>
                 </div>
@@ -664,21 +672,21 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {/* 1. Measurements CSV */}
-                <div className="p-4 rounded-xl bg-surface-container border border-surface-container-high flex flex-col justify-between space-y-3">
+                <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant flex flex-col justify-between space-y-3">
                   <div>
                     <div className="flex items-center gap-2 text-on-surface font-semibold text-xs mb-1">
                       <FileSpreadsheet className="w-4 h-4 text-primary" />
-                      <span>Biometrie & Misure Corporee</span>
+                      <span>Biometrie e Misure Corporee</span>
                     </div>
-                    <p className="text-[11px] text-on-surface-variant">
-                      Serie storica peso, massa grassa, circonferenze vita, braccia e torace in formato CSV.
+                    <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                      Storico peso, massa grassa, circonferenze vita, braccia e torace in formato CSV.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleTriggerExport('MEASUREMENTS', 'harukaizen_measurements.csv')}
                     disabled={exportLoadingTarget !== null}
-                    className="w-full py-1.5 px-3 rounded bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-medium text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="w-full py-2 px-3 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface font-medium text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     {exportLoadingTarget === 'MEASUREMENTS' ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -690,21 +698,21 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                 </div>
 
                 {/* 2. Nutrition CSV */}
-                <div className="p-4 rounded-xl bg-surface-container border border-surface-container-high flex flex-col justify-between space-y-3">
+                <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant flex flex-col justify-between space-y-3">
                   <div>
                     <div className="flex items-center gap-2 text-on-surface font-semibold text-xs mb-1">
                       <FileSpreadsheet className="w-4 h-4 text-primary" />
-                      <span>Diario Nutrizionale & Pasti</span>
+                      <span>Diario Nutrizionale e Pasti</span>
                     </div>
-                    <p className="text-[11px] text-on-surface-variant">
-                      Tutti gli alimenti loggati, macro-nutrienti (proteine, carboidrati, grassi) e calorie consumate.
+                    <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                      Tutti gli alimenti registrati, macronutrienti e calorie giornaliere.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleTriggerExport('NUTRITION_LOGS', 'harukaizen_nutrition.csv')}
                     disabled={exportLoadingTarget !== null}
-                    className="w-full py-1.5 px-3 rounded bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-medium text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="w-full py-2 px-3 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface font-medium text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     {exportLoadingTarget === 'NUTRITION_LOGS' ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -716,21 +724,21 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                 </div>
 
                 {/* 3. Workout Logs CSV */}
-                <div className="p-4 rounded-xl bg-surface-container border border-surface-container-high flex flex-col justify-between space-y-3">
+                <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant flex flex-col justify-between space-y-3">
                   <div>
                     <div className="flex items-center gap-2 text-on-surface font-semibold text-xs mb-1">
                       <FileSpreadsheet className="w-4 h-4 text-primary" />
-                      <span>Allenamenti & Serie</span>
+                      <span>Allenamenti e Serie</span>
                     </div>
-                    <p className="text-[11px] text-on-surface-variant">
-                      Cronologia workout, esercizi, serie effettuate (kg, reps, RPE, tipologia working/warmup).
+                    <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                      Cronologia sessioni, esercizi, carichi, ripetizioni e serie eseguite.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleTriggerExport('WORKOUT_LOGS', 'harukaizen_workouts.csv')}
                     disabled={exportLoadingTarget !== null}
-                    className="w-full py-1.5 px-3 rounded bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-medium text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="w-full py-2 px-3 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface font-medium text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     {exportLoadingTarget === 'WORKOUT_LOGS' ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -742,28 +750,28 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
                 </div>
 
                 {/* 4. Complete GDPR Snapshot JSON */}
-                <div className="p-4 rounded-xl bg-surface-container border border-surface-container-high flex flex-col justify-between space-y-3">
+                <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant flex flex-col justify-between space-y-3">
                   <div>
                     <div className="flex items-center gap-2 text-on-surface font-semibold text-xs mb-1">
-                      <FileCode className="w-4 h-4 text-secondary" />
-                      <span>Backup Sovrano Completo (JSON)</span>
+                      <FileCode className="w-4 h-4 text-on-secondary-container" />
+                      <span>Backup Completo (JSON)</span>
                     </div>
-                    <p className="text-[11px] text-on-surface-variant">
-                      Snapshot completo GDPR-grade: profilo utente, preferenze LLM, documenti Semi-RAG, insight AI e tutti i log.
+                    <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                      Archivio completo del profilo, documenti, analisi AI e tutto lo storico dei registri.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleTriggerExport('ALL_JSON', 'harukaizen_sovereign_backup.json')}
                     disabled={exportLoadingTarget !== null}
-                    className="w-full py-1.5 px-3 rounded bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="w-full py-2 px-3 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
                   >
                     {exportLoadingTarget === 'ALL_JSON' ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <DownloadCloud className="w-3.5 h-3.5" />
                     )}
-                    <span>Scarica Backup Sovrano JSON</span>
+                    <span>Scarica Backup JSON</span>
                   </button>
                 </div>
               </div>

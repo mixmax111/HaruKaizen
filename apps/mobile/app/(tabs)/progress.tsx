@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -9,10 +9,11 @@ import {
   Alert,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { COLORS } from '../../src/config';
 import { GhostingCameraModal } from '../../src/components/progress/GhostingCameraModal';
 import { useSyncStore } from '../../src/stores/syncStore';
 import { hapticFeedback } from '../../src/utils/haptics';
+import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
+import { CameraIcon, ScaleIcon } from '../../src/components/ZenIcons';
 
 interface ProgressPhotoItem {
   id: string;
@@ -23,12 +24,21 @@ interface ProgressPhotoItem {
   isLocalOnly: boolean;
 }
 
+const CATEGORY_LABELS: Record<'FRONT' | 'SIDE' | 'BACK', string> = {
+  FRONT: 'Frontale',
+  SIDE: 'Laterale',
+  BACK: 'Posteriore',
+};
+
 export default function ProgressScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const { addPendingMediaUpload } = useSyncStore();
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<'FRONT' | 'SIDE' | 'BACK'>('FRONT');
 
-  // Foto storica di riferimento per il Ghosting overlay (URL demo o ultima foto approvata dall'API)
+  // Foto storica di riferimento per la guida visiva (URL demo o ultima foto approvata dall'API)
   const [latestGhostPhotoUri, setLatestGhostPhotoUri] = useState<string | null>(
     'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=800&q=80'
   );
@@ -46,7 +56,7 @@ export default function ProgressScreen() {
 
   const handleOpenGhostCamera = (cat: 'FRONT' | 'SIDE' | 'BACK') => {
     setSelectedCategory(cat);
-    // Trova l'ultima foto della stessa categoria per l'overlay fantasma
+    // Trova l'ultima foto della stessa categoria per l'overlay di guida
     const lastMatching = photosList.find((p) => p.category === cat);
     if (lastMatching) {
       setLatestGhostPhotoUri(lastMatching.uri);
@@ -69,13 +79,13 @@ export default function ProgressScreen() {
       localFileUri: persistentLocalUri,
       category: selectedCategory,
       weightKg,
-      notes: `Foto progresso ${selectedCategory} da Ghosting Camera`,
+      notes: `Foto progresso ${selectedCategory}`,
     });
 
     const newPhotoItem: ProgressPhotoItem = {
       id: clientSyncId,
       uri: persistentLocalUri,
-      date: 'Oggi (In coda sync)',
+      date: 'Oggi · In coda sync',
       category: selectedCategory,
       weightKg,
       isLocalOnly: true,
@@ -85,8 +95,8 @@ export default function ProgressScreen() {
     setLatestGhostPhotoUri(persistentLocalUri);
 
     Alert.alert(
-      'Foto Salvata!',
-      `La foto ${selectedCategory} ${weightKg ? `(${weightKg}kg)` : ''} è stata salvata sul disco locale ed inserita nella coda di sincronizzazione multipart.`,
+      'Foto salvata',
+      `Lo scatto ${CATEGORY_LABELS[selectedCategory]} ${weightKg ? `(${weightKg} kg)` : ''} è stato salvato sul dispositivo ed è pronto per la sincronizzazione.`,
     );
   };
 
@@ -95,9 +105,9 @@ export default function ProgressScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.title}>Progressi & Ghosting</Text>
+          <Text style={styles.title}>Progressi visivi</Text>
           <Text style={styles.subtitle}>
-            Mantieni la stessa identica posa e illuminazione sovrapponendo l&apos;ultimo scatto o la sagoma di baseline
+            Confronta l&apos;evoluzione nel tempo mantenendo la stessa posa e luce grazie alla guida trasparente
           </Text>
         </View>
 
@@ -111,15 +121,18 @@ export default function ProgressScreen() {
                 hapticFeedback.light();
                 handleOpenGhostCamera(cat);
               }}
+              activeOpacity={0.82}
             >
-              <Text style={styles.btnSnapIcon}>📸</Text>
-              <Text style={styles.btnSnapLabel}>{cat}</Text>
+              <View style={styles.snapIconBadge}>
+                <CameraIcon size={20} color={colors.primary} />
+              </View>
+              <Text style={styles.btnSnapLabel}>{CATEGORY_LABELS[cat]}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
         {/* Galleria Scatti */}
-        <Text style={styles.sectionHeader}>CRONOLOGIA FOTOGRAFICA</Text>
+        <Text style={styles.sectionHeader}>Cronologia scatti</Text>
         <View style={styles.galleryGrid}>
           {photosList.map((item) => (
             <View key={item.id} style={styles.photoCard}>
@@ -132,12 +145,23 @@ export default function ProgressScreen() {
               />
               <View style={styles.photoInfo}>
                 <View style={styles.badgeRow}>
-                  <Text style={styles.photoCategoryBadge}>{item.category}</Text>
-                  {item.isLocalOnly && <Text style={styles.offlineBadge}>LOCALE</Text>}
+                  <View style={styles.categoryPill}>
+                    <Text style={styles.photoCategoryBadge}>
+                      {CATEGORY_LABELS[item.category]}
+                    </Text>
+                  </View>
+                  {item.isLocalOnly && (
+                    <View style={styles.offlineBadge}>
+                      <Text style={styles.offlineBadgeText}>In coda</Text>
+                    </View>
+                  )}
                 </View>
                 <Text style={styles.photoDate}>{item.date}</Text>
                 {item.weightKg ? (
-                  <Text style={styles.weightBadgeText}>⚖️ {item.weightKg} kg</Text>
+                  <View style={styles.weightRow}>
+                    <ScaleIcon size={12} color={colors.primary} />
+                    <Text style={styles.weightBadgeText}>{item.weightKg} kg</Text>
+                  </View>
                 ) : null}
               </View>
             </View>
@@ -145,7 +169,7 @@ export default function ProgressScreen() {
         </View>
       </ScrollView>
 
-      {/* Modal Fotocamera Ghosting */}
+      {/* Modal Fotocamera Guida Visiva */}
       <Modal visible={isCameraOpen} animationType="slide">
         <GhostingCameraModal
           isOpen={isCameraOpen}
@@ -171,109 +195,142 @@ export default function ProgressScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  header: {
-    marginBottom: 20,
-  },
-  title: {
-    color: COLORS.text,
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    marginTop: 4,
-    lineHeight: 18,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 24,
-  },
-  btnSnap: {
-    flex: 1,
-    backgroundColor: COLORS.card,
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-  },
-  btnSnapIcon: {
-    fontSize: 22,
-    marginBottom: 4,
-  },
-  btnSnapLabel: {
-    color: COLORS.primary,
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  sectionHeader: {
-    color: COLORS.textDim,
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1,
-    marginBottom: 12,
-  },
-  galleryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  photoCard: {
-    width: '48%',
-    backgroundColor: COLORS.card,
-    borderRadius: 14,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-  },
-  photoThumb: {
-    width: '100%',
-    height: 180,
-    backgroundColor: '#27272a',
-  },
-  photoInfo: {
-    padding: 10,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  photoCategoryBadge: {
-    color: COLORS.primary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  offlineBadge: {
-    backgroundColor: '#3f3f46',
-    color: '#fbbf24',
-    fontSize: 9,
-    fontWeight: '700',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  photoDate: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-  },
-  weightBadgeText: {
-    color: '#34d399',
-    fontSize: 11,
-    fontWeight: '700',
-    marginTop: 2,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      padding: 18,
+      paddingBottom: 40,
+    },
+    header: {
+      marginBottom: 20,
+    },
+    title: {
+      color: colors.text,
+      fontSize: 24,
+      fontWeight: '700',
+      letterSpacing: -0.4,
+    },
+    subtitle: {
+      color: colors.textMuted,
+      fontSize: 13,
+      marginTop: 4,
+      lineHeight: 19,
+    },
+    actionsRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginBottom: 24,
+    },
+    btnSnap: {
+      flex: 1,
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.8,
+      shadowRadius: 8,
+      elevation: 1,
+    },
+    snapIconBadge: {
+      width: 40,
+      height: 40,
+      borderRadius: 14,
+      backgroundColor: colors.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 8,
+    },
+    btnSnapLabel: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    sectionHeader: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+      marginBottom: 12,
+    },
+    galleryGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      rowGap: 12,
+    },
+    photoCard: {
+      width: '48.3%',
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.8,
+      shadowRadius: 8,
+      elevation: 1,
+    },
+    photoThumb: {
+      width: '100%',
+      height: 182,
+      backgroundColor: colors.surface,
+    },
+    photoInfo: {
+      padding: 12,
+    },
+    badgeRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 6,
+      gap: 6,
+    },
+    categoryPill: {
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 999,
+    },
+    photoCategoryBadge: {
+      color: colors.primary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    offlineBadge: {
+      backgroundColor: colors.secondaryContainer,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      borderRadius: 999,
+    },
+    offlineBadgeText: {
+      color: colors.secondary,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    photoDate: {
+      color: colors.textMuted,
+      fontSize: 12,
+    },
+    weightRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginTop: 5,
+    },
+    weightBadgeText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+  });
+

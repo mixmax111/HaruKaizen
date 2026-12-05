@@ -20,18 +20,11 @@ import {
   Plus,
   Timer,
   Pause,
-  RotateCcw,
-  Sparkles,
   Trophy,
-  Flame,
   Search,
   X,
-  FileText,
-  AlertCircle,
   Loader2,
-  ChevronRight,
   ArrowLeft,
-  Calendar,
 } from 'lucide-react';
 
 type SetType = 'WARMUP' | 'WORKING' | 'DROPSET' | 'FAILURE';
@@ -678,41 +671,41 @@ export default function LiveGymLoggerPage() {
   }, [catalogExercises, catalogSearch, catalogCategory]);
 
   return (
-    <AppLayout breadcrumbs={['HaruKaizen', 'Workouts', 'Live Gym Logger']}>
+    <AppLayout breadcrumbs={['HaruKaizen', 'Allenamenti', 'Sessione Live']}>
       <div className="w-full flex flex-col gap-6 pb-20 max-w-5xl mx-auto">
         {/* SE NESSUNA SESSIONE ATTIVA: INTERFACCIA AVVIO */}
         {!session && !finishSummary && (
-          <div className="bg-surface-container-low border border-surface-container-high rounded-2xl p-6 sm:p-8 flex flex-col gap-6 shadow-xl animate-in fade-in">
-            <div className="flex items-start justify-between">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-xl bg-primary/10 text-primary border border-primary/20">
+          <div className="bg-surface-container-low border border-outline-variant rounded-2xl p-5 sm:p-8 flex flex-col gap-6 shadow-sm animate-in fade-in">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-primary/10 text-primary border border-primary/20 shrink-0">
                     <Dumbbell className="w-6 h-6" />
                   </div>
-                  <h1 className="text-xl sm:text-2xl font-bold text-on-surface">
-                    Live Gym Logger
+                  <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface">
+                    Sessione di Allenamento
                   </h1>
                 </div>
-                <p className="text-xs sm:text-sm text-outline">
-                  Registra le serie in tempo reale durante l'allenamento con timer di recupero e ricalcolo automatico del volume.
+                <p className="text-xs sm:text-sm text-on-surface-variant">
+                  Registra le serie in tempo reale con timer di recupero e calcolo automatico del volume.
                 </p>
               </div>
 
               <button
                 type="button"
                 onClick={() => router.push('/workouts')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-surface-container-high text-xs text-outline hover:text-on-surface hover:bg-surface-container transition-colors"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-outline-variant bg-surface-container text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors self-start cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Torna a Schede</span>
+                <span>Torna alle Schede</span>
               </button>
             </div>
 
             {/* Selezione Scheda & Giorno */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-outline block">
-                  1. Seleziona Scheda Prescrittiva
+                <label className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant block">
+                  1. Scheda di Allenamento
                 </label>
                 <select
                   value={selectedPlanId}
@@ -723,32 +716,32 @@ export default function LiveGymLoggerPage() {
                       setSelectedDayId(chosen.workoutDays[0].id);
                     }
                   }}
-                  className="w-full px-4 py-3 rounded-xl bg-surface-container border border-surface-container-high text-on-surface text-sm focus:outline-none focus:border-primary font-medium"
+                  className="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant text-on-surface text-sm focus:outline-none focus:border-primary font-medium"
                 >
-                  <option value="">-- Sessione Libera (Nessuna Scheda) --</option>
+                  <option value="">Sessione libera (senza scheda)</option>
                   {plans.map((plan) => (
                     <option key={plan.id} value={plan.id}>
-                      {plan.name} {plan.isActive ? '★ [Attiva]' : ''}
+                      {plan.name} {plan.isActive ? '• Attiva' : ''}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-outline block">
-                  2. Seleziona Routine del Giorno
+                <label className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant block">
+                  2. Routine del Giorno
                 </label>
                 {selectedPlanId ? (
                   <select
                     value={selectedDayId}
                     onChange={(e) => setSelectedDayId(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-surface-container border border-surface-container-high text-on-surface text-sm focus:outline-none focus:border-primary font-medium"
+                    className="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant text-on-surface text-sm focus:outline-none focus:border-primary font-medium"
                   >
                     {plans
                       .find((p) => p.id === selectedPlanId)
                       ?.workoutDays?.map((d: any) => (
                         <option key={d.id} value={d.id}>
-                          {d.name} ({d.exercises?.length || 0} esercizi prescritti)
+                          {d.name} ({d.exercises?.length || 0} esercizi)
                         </option>
                       ))}
                   </select>
@@ -757,30 +750,30 @@ export default function LiveGymLoggerPage() {
                     type="text"
                     value={customDayName}
                     onChange={(e) => setCustomDayName(e.target.value)}
-                    placeholder="Nome Sessione (es. Full Body, Cardio, ecc.)"
-                    className="w-full px-4 py-3 rounded-xl bg-surface-container border border-surface-container-high text-on-surface text-sm focus:outline-none focus:border-primary"
+                    placeholder="Nome sessione (es. Full Body, Parte Alta...)"
+                    className="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant text-on-surface placeholder:text-outline text-sm focus:outline-none focus:border-primary"
                   />
                 )}
               </div>
             </div>
 
             {/* Pulsante Avvio Sessione */}
-            <div className="pt-4 border-t border-surface-container-high/60 flex items-center justify-end">
+            <div className="pt-4 border-t border-outline-variant flex items-center justify-end">
               <button
                 type="button"
                 onClick={handleStartSession}
                 disabled={isLoading}
-                className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-primary text-on-primary font-bold text-sm hover:bg-primary/90 transition-all flex items-center justify-center gap-2 shadow-xl shadow-primary/25 disabled:opacity-50 cursor-pointer"
+                className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-semibold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 {isLoading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Inizializzazione Telemetria...</span>
+                    <span>Preparazione sessione...</span>
                   </>
                 ) : (
                   <>
                     <Play className="w-4 h-4 fill-current" />
-                    <span>Inizia Sessione Live</span>
+                    <span>Inizia Sessione</span>
                   </>
                 )}
               </button>
@@ -788,89 +781,92 @@ export default function LiveGymLoggerPage() {
           </div>
         )}
 
-        {/* MODALE DI COMPLETAMENTO SESSIONE (CELEBRAZIONE) */}
+        {/* MODALE DI COMPLETAMENTO SESSIONE */}
         {finishSummary && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in zoom-in-95 duration-200">
-            <div className="relative w-full max-w-md bg-surface-container-low border border-surface-container-high rounded-3xl p-6 sm:p-8 text-center flex flex-col items-center gap-5 shadow-2xl">
-              <div className="w-16 h-16 rounded-full bg-primary/20 border-2 border-primary flex items-center justify-center text-primary animate-bounce">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
+            <div className="relative w-full max-w-md bg-surface-container border border-outline-variant text-on-surface rounded-2xl p-6 sm:p-8 text-center flex flex-col items-center gap-5 shadow-xl">
+              <div className="w-16 h-16 rounded-full bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
                 <Trophy className="w-8 h-8" />
               </div>
 
               <div>
-                <span className="text-xs uppercase tracking-widest text-primary font-bold">
-                  Sessione Conclusa & Sincronizzata
+                <span className="text-xs uppercase tracking-wider text-primary font-semibold">
+                  Sessione Conclusa
                 </span>
-                <h2 className="text-2xl font-black text-on-surface mt-1">
-                  Ottimo Lavoro, Guerriero!
+                <h2 className="font-display text-2xl font-semibold text-on-surface mt-1">
+                  Ottimo lavoro!
                 </h2>
-                <p className="text-xs text-outline mt-1">
-                  Tutti i parametri di sovraccarico progressivo sono stati registrati nella cronologia ACID.
+                <p className="text-xs text-on-surface-variant mt-1">
+                  Tutti i dati della sessione sono stati salvati nel tuo diario.
                 </p>
               </div>
 
               {/* Grid Riepilogo Metric */}
-              <div className="grid grid-cols-2 gap-3 w-full py-2">
-                <div className="p-3 rounded-2xl bg-surface-container border border-surface-container-high/60">
-                  <span className="text-[10px] uppercase font-semibold text-outline block">
-                    Durata Allenamento
+              <div className="grid grid-cols-2 gap-3 w-full py-1">
+                <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant">
+                  <span className="text-[11px] font-medium text-on-surface-variant block">
+                    Durata
                   </span>
-                  <span className="text-lg font-bold text-on-surface font-label-data-sm">
+                  <span className="text-lg font-bold text-on-surface tabular-nums">
                     {finishSummary.durationMinutes} min
                   </span>
                 </div>
 
-                <div className="p-3 rounded-2xl bg-surface-container border border-surface-container-high/60">
-                  <span className="text-[10px] uppercase font-semibold text-outline block">
-                    Volume Effettivo
+                <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant">
+                  <span className="text-[11px] font-medium text-on-surface-variant block">
+                    Volume Totale
                   </span>
-                  <span className="text-lg font-bold text-primary font-label-data-sm">
+                  <span className="text-lg font-bold text-primary tabular-nums">
                     {finishSummary.totalWorkingVolumeKg.toLocaleString()} kg
                   </span>
                 </div>
 
-                <div className="p-3 rounded-2xl bg-surface-container border border-surface-container-high/60">
-                  <span className="text-[10px] uppercase font-semibold text-outline block cursor-help" title="Valore stimato al netto del metabolismo basale (formula ACSM)">
+                <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant">
+                  <span
+                    className="text-[11px] font-medium text-on-surface-variant block cursor-help"
+                    title="Valore stimato al netto del metabolismo basale (formula ACSM)"
+                  >
                     Calorie attive (stima) ⓘ
                   </span>
-                  <span className="text-lg font-bold text-secondary font-label-data-sm">
+                  <span className="text-lg font-bold text-on-secondary-container tabular-nums">
                     {finishSummary.caloriesBurned !== null
                       ? `~${finishSummary.caloriesBurned} kcal`
                       : '— kcal'}
                   </span>
-                  <span className="text-[9px] text-outline/80 block mt-0.5">
+                  <span className="text-[10px] text-on-surface-variant block mt-0.5">
                     Al netto del metabolismo basale
                   </span>
                   {finishSummary.caloriesBurned === null && liveExpenditure.eligibilityMessage && (
-                    <span className="text-[10px] text-amber-400 block mt-0.5">
+                    <span className="text-[10px] text-on-tertiary-container block mt-0.5">
                       {liveExpenditure.eligibilityMessage}
                     </span>
                   )}
                 </div>
 
-                <div className="p-3 rounded-2xl bg-surface-container border border-surface-container-high/60">
-                  <span className="text-[10px] uppercase font-semibold text-outline block">
+                <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant">
+                  <span className="text-[11px] font-medium text-on-surface-variant block">
                     Serie Completate
                   </span>
-                  <span className="text-lg font-bold text-tertiary font-label-data-sm">
+                  <span className="text-lg font-bold text-on-tertiary-container tabular-nums">
                     {finishSummary.totalSets} serie
                   </span>
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-3 w-full mt-2">
+              <div className="flex flex-col sm:flex-row gap-3 w-full mt-1">
                 <button
                   type="button"
                   onClick={() => router.push('/dashboard')}
-                  className="w-full py-3 rounded-xl bg-primary text-on-primary text-xs font-bold hover:bg-primary/90 transition-all shadow-lg shadow-primary/20"
+                  className="w-full py-3 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors shadow-sm cursor-pointer"
                 >
-                  Torna alla Dashboard
+                  Torna alla Panoramica
                 </button>
                 <button
                   type="button"
                   onClick={() => router.push('/workouts')}
-                  className="w-full py-3 rounded-xl bg-surface-container border border-surface-container-high text-xs font-semibold text-on-surface hover:bg-surface-container-high transition-colors"
+                  className="w-full py-3 rounded-xl bg-surface-container-low border border-outline-variant text-xs font-semibold text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
                 >
-                  Vedi Schede & Storico
+                  Vedi Schede e Storico
                 </button>
               </div>
             </div>
@@ -880,54 +876,64 @@ export default function LiveGymLoggerPage() {
         {/* INTERFACCIA LIVE RUNNING SESSION */}
         {session && (
           <>
-            {/* Top Bar Telemetria Sessione (Sticky Header Live) */}
-            <div className="sticky top-18 z-30 bg-surface-container-low/95 backdrop-blur-xl border border-surface-container-high rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xl">
-              <div>
+            {/* Top Bar Sessione (Sticky Header Live) */}
+            <div className="sticky top-18 z-30 bg-surface-container-low/95 backdrop-blur-md border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-primary animate-pulse"></span>
-                  <h2 className="text-base sm:text-lg font-bold text-on-surface">
+                  <span className="w-2.5 h-2.5 rounded-full bg-primary animate-pulse shrink-0" />
+                  <h2 className="font-display text-base sm:text-lg font-semibold text-on-surface truncate">
                     {session.dayNameSnapshot}
                   </h2>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-outline mt-0.5 font-label-data-sm flex-wrap">
-                  <span>Tempo: <strong className="text-on-surface">{formatTime(elapsedSeconds)}</strong></span>
+                <div className="flex items-center gap-2.5 text-xs text-on-surface-variant mt-1 flex-wrap tabular-nums">
+                  <span>
+                    Tempo: <strong className="text-on-surface">{formatTime(elapsedSeconds)}</strong>
+                  </span>
                   <span>•</span>
-                  <span>Volume: <strong className="text-primary">{calculateCurrentVolume().toLocaleString()} kg</strong></span>
+                  <span>
+                    Volume: <strong className="text-primary">{calculateCurrentVolume().toLocaleString()} kg</strong>
+                  </span>
                   <span>•</span>
-                  <span>Calorie attive (stima): <strong className="text-secondary font-bold cursor-help" title="Valore stimato al netto del metabolismo basale (formula ACSM)">
-                    {liveExpenditure.caloriesBurned !== null
-                      ? `~${liveExpenditure.caloriesBurned} kcal`
-                      : '— kcal'}
-                  </strong>
-                  {liveExpenditure.caloriesBurned === null && liveExpenditure.eligibilityMessage && (
-                    <span className="text-[10px] text-amber-400 ml-1">
-                      ({liveExpenditure.eligibilityMessage})
-                    </span>
-                  )}
-                  {liveExpenditure.weightWarning && (
-                    <span className="text-[10px] text-amber-400 ml-1">
-                      ({liveExpenditure.weightWarning})
-                    </span>
-                  )}</span>
+                  <span>
+                    Calorie attive:{' '}
+                    <strong
+                      className="text-on-secondary-container font-semibold cursor-help"
+                      title="Valore stimato al netto del metabolismo basale (formula ACSM)"
+                    >
+                      {liveExpenditure.caloriesBurned !== null
+                        ? `~${liveExpenditure.caloriesBurned} kcal`
+                        : '— kcal'}
+                    </strong>
+                    {liveExpenditure.caloriesBurned === null && liveExpenditure.eligibilityMessage && (
+                      <span className="text-[11px] text-on-tertiary-container ml-1">
+                        ({liveExpenditure.eligibilityMessage})
+                      </span>
+                    )}
+                    {liveExpenditure.weightWarning && (
+                      <span className="text-[11px] text-on-tertiary-container ml-1">
+                        ({liveExpenditure.weightWarning})
+                      </span>
+                    )}
+                  </span>
                 </div>
               </div>
 
               {/* Pulsanti Controllo Sessione */}
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={handleOpenCatalog}
-                  className="px-3.5 py-2 rounded-xl bg-secondary/15 hover:bg-secondary/25 text-secondary border border-secondary/30 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-secondary-container hover:bg-secondary/20 text-on-secondary-container border border-secondary/30 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Aggiungi Esercizio</span>
-                  <span className="sm:hidden">+ Ex</span>
+                  <span className="sm:hidden">Esercizio</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleFinishWorkout}
-                  className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold hover:bg-primary/90 transition-all flex items-center gap-1.5 shadow-lg shadow-primary/20 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Termina Allenamento</span>
@@ -935,18 +941,18 @@ export default function LiveGymLoggerPage() {
               </div>
             </div>
 
-            {/* REST TIMER HUD (Visual Countdown Bar) */}
+            {/* REST TIMER (Visual Countdown Bar) */}
             {(isRestTimerRunning || restTimerSeconds > 0) && (
-              <div className="bg-surface-container-high/90 border border-primary/40 rounded-2xl p-4 flex items-center justify-between gap-4 shadow-lg animate-in slide-in-from-top-2">
+              <div className="bg-surface-container-low border border-primary/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-sm animate-in slide-in-from-top-2">
                 <div className="flex items-center gap-3">
                   <div className="p-2.5 rounded-xl bg-primary/10 text-primary border border-primary/20">
-                    <Timer className="w-5 h-5 animate-spin" style={{ animationDuration: '4s' }} />
+                    <Timer className="w-5 h-5" />
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase font-bold text-primary tracking-wider">
-                      Timer di Recupero Attivo
+                    <span className="text-[11px] uppercase font-semibold text-primary tracking-wider">
+                      Recupero in corso
                     </span>
-                    <div className="text-2xl font-black text-on-surface font-label-data-sm">
+                    <div className="text-2xl font-bold text-on-surface tabular-nums">
                       {formatTime(restTimerSeconds)}
                     </div>
                   </div>
@@ -960,14 +966,15 @@ export default function LiveGymLoggerPage() {
                       restRemainingRef.current = next;
                       setRestTimerSeconds(next);
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-surface-container text-xs font-bold text-on-surface hover:bg-surface-container-lowest transition-colors"
+                    className="px-3 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface hover:bg-surface-container-high transition-colors tabular-nums cursor-pointer"
                   >
                     +30s
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsRestTimerRunning(!isRestTimerRunning)}
-                    className="p-2 rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-lowest transition-colors"
+                    aria-label={isRestTimerRunning ? 'Pausa timer' : 'Avvia timer'}
+                    className="p-2 rounded-xl bg-surface-container border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
                   >
                     {isRestTimerRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
                   </button>
@@ -978,7 +985,7 @@ export default function LiveGymLoggerPage() {
                       setIsRestTimerRunning(false);
                       setRestTimerSeconds(0);
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-surface-container text-xs font-semibold text-outline hover:text-error transition-colors"
+                    className="px-3 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-xs font-medium text-on-surface-variant hover:text-error transition-colors cursor-pointer"
                   >
                     Salta
                   </button>
@@ -989,16 +996,16 @@ export default function LiveGymLoggerPage() {
             {/* LISTA ESERCIZI ATTIVI */}
             <div className="flex flex-col gap-5">
               {session.exercises.length === 0 ? (
-                <div className="p-8 text-center rounded-2xl bg-surface-container-low border border-surface-container-high">
-                  <Dumbbell className="w-8 h-8 text-outline mx-auto mb-2 opacity-50" />
+                <div className="p-8 text-center rounded-2xl bg-surface-container-low border border-outline-variant shadow-sm">
+                  <Dumbbell className="w-8 h-8 text-outline mx-auto mb-2 opacity-60" />
                   <p className="text-sm font-semibold text-on-surface">Nessun esercizio nella sessione</p>
-                  <p className="text-xs text-outline mt-1 mb-4">
-                    Aggiungi gli esercizi che intendi eseguire oggi dal catalogo completo.
+                  <p className="text-xs text-on-surface-variant mt-1 mb-4">
+                    Aggiungi gli esercizi che intendi eseguire oggi dal catalogo.
                   </p>
                   <button
                     type="button"
                     onClick={handleOpenCatalog}
-                    className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold hover:bg-primary/90 transition-all cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors cursor-pointer"
                   >
                     + Aggiungi Primo Esercizio
                   </button>
@@ -1007,63 +1014,63 @@ export default function LiveGymLoggerPage() {
                 session.exercises.map((ex, exIdx) => (
                   <div
                     key={ex.id || `ex-${exIdx}`}
-                    className="bg-surface-container-low border border-surface-container-high rounded-2xl p-5 flex flex-col gap-4 shadow-sm"
+                    className="bg-surface-container-low border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-4 shadow-sm"
                   >
                     {/* Exercise Card Header */}
                     <div className="flex items-center justify-between flex-wrap gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <span className="w-6 h-6 rounded-lg bg-surface-container-high text-outline text-xs font-bold flex items-center justify-center font-label-data-sm">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-6 h-6 rounded-lg bg-surface-container text-on-surface-variant border border-outline-variant text-xs font-semibold flex items-center justify-center tabular-nums shrink-0">
                           {exIdx + 1}
                         </span>
-                        <div>
-                          <h3 className="text-sm sm:text-base font-bold text-on-surface">
+                        <div className="min-w-0">
+                          <h3 className="text-sm sm:text-base font-semibold text-on-surface truncate">
                             {ex.exerciseNameSnapshot}
                           </h3>
                           {ex.isExtraExercise && (
-                            <span className="text-[10px] uppercase font-bold text-secondary bg-secondary/10 px-2 py-0.5 rounded-md border border-secondary/20">
+                            <span className="text-[10px] font-semibold text-on-secondary-container bg-secondary-container px-2 py-0.5 rounded-full border border-secondary/25 inline-block mt-0.5">
                               Fuori Scheda
                             </span>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => startRestTimer(ex.restSeconds || 90)}
-                          className="px-2.5 py-1 rounded-lg bg-surface-container text-[11px] font-medium text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1"
+                          className="px-2.5 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1.5 tabular-nums cursor-pointer"
                         >
-                          <Timer className="w-3 h-3 text-primary" />
-                          <span>Timer {ex.restSeconds || 90}s</span>
+                          <Timer className="w-3.5 h-3.5 text-primary" />
+                          <span>Recupero {ex.restSeconds || 90}s</span>
                         </button>
                       </div>
                     </div>
 
                     {/* Set Execution Matrix (Table) */}
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs border-collapse">
+                      <table className="w-full min-w-[520px] text-left text-xs border-collapse">
                         <thead>
-                          <tr className="border-b border-surface-container-high/60 text-[11px] text-outline uppercase font-semibold">
+                          <tr className="border-b border-outline-variant text-[11px] text-on-surface-variant uppercase font-semibold">
                             <th className="py-2 px-2 w-12 text-center">Set</th>
-                            <th className="py-2 px-2 w-28">Tipo</th>
+                            <th className="py-2 px-2 w-32">Tipo</th>
                             <th className="py-2 px-2 w-24">Kg</th>
                             <th className="py-2 px-2 w-20">Reps</th>
                             <th className="py-2 px-2 w-16">RPE</th>
-                            <th className="py-2 px-2 w-20 text-center">Stato</th>
+                            <th className="py-2 px-2 w-20 text-center">Fatto</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-surface-container-high/30">
+                        <tbody className="divide-y divide-outline-variant/50">
                           {ex.sets.map((set, setIdx) => (
                             <tr
                               key={set.clientSideId}
                               className={`transition-colors ${
                                 set.isSaved
                                   ? 'bg-primary/5 hover:bg-primary/10'
-                                  : 'hover:bg-surface-container/50'
+                                  : 'hover:bg-surface-container/60'
                               }`}
                             >
                               {/* Set Order */}
-                              <td className="py-2.5 px-2 text-center font-bold text-outline font-label-data-sm">
+                              <td className="py-2.5 px-2 text-center font-semibold text-on-surface-variant tabular-nums">
                                 #{set.setOrder}
                               </td>
 
@@ -1079,12 +1086,12 @@ export default function LiveGymLoggerPage() {
                                       e.target.value as SetType
                                     )
                                   }
-                                  className="w-full py-1 px-1.5 rounded-lg bg-surface-container border border-surface-container-high text-[11px] font-semibold text-on-surface focus:outline-none focus:border-primary"
+                                  className="w-full min-w-[105px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface focus:outline-none focus:border-primary"
                                 >
-                                  <option value="WORKING">Working</option>
-                                  <option value="WARMUP">Warmup</option>
+                                  <option value="WORKING">Serie Allenante</option>
+                                  <option value="WARMUP">Riscaldamento</option>
                                   <option value="DROPSET">Dropset</option>
-                                  <option value="FAILURE">Failure</option>
+                                  <option value="FAILURE">Cedimento</option>
                                 </select>
                               </td>
 
@@ -1104,7 +1111,7 @@ export default function LiveGymLoggerPage() {
                                       parseFloat(e.target.value) || 0
                                     )
                                   }
-                                  className="w-full py-1 px-2 rounded-lg bg-surface-container border border-surface-container-high text-xs font-bold text-on-surface focus:outline-none focus:border-primary font-label-data-sm"
+                                  className="w-full min-w-[68px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface focus:outline-none focus:border-primary tabular-nums"
                                 />
                               </td>
 
@@ -1124,7 +1131,7 @@ export default function LiveGymLoggerPage() {
                                       parseInt(e.target.value, 10) || 0
                                     )
                                   }
-                                  className="w-full py-1 px-2 rounded-lg bg-surface-container border border-surface-container-high text-xs font-bold text-on-surface focus:outline-none focus:border-primary font-label-data-sm"
+                                  className="w-full min-w-[60px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface focus:outline-none focus:border-primary tabular-nums"
                                 />
                               </td>
 
@@ -1145,7 +1152,7 @@ export default function LiveGymLoggerPage() {
                                       parseFloat(e.target.value) || undefined
                                     )
                                   }
-                                  className="w-full py-1 px-2 rounded-lg bg-surface-container border border-surface-container-high text-xs font-medium text-on-surface focus:outline-none focus:border-primary font-label-data-sm"
+                                  className="w-full min-w-[54px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-medium text-on-surface focus:outline-none focus:border-primary tabular-nums"
                                 />
                               </td>
 
@@ -1154,12 +1161,12 @@ export default function LiveGymLoggerPage() {
                                 <button
                                   type="button"
                                   onClick={() => handleToggleCommitSet(exIdx, setIdx)}
-                                  className={`w-8 h-8 rounded-xl flex items-center justify-center mx-auto transition-all cursor-pointer ${
+                                  className={`w-8 h-8 rounded-xl flex items-center justify-center mx-auto transition-colors cursor-pointer ${
                                     set.isSaved
-                                      ? 'bg-primary text-on-primary shadow-md shadow-primary/25'
-                                      : 'bg-surface-container border border-surface-container-high text-outline hover:border-primary hover:text-primary'
+                                      ? 'bg-primary text-on-primary shadow-sm'
+                                      : 'bg-surface-container border border-outline-variant text-on-surface-variant hover:border-primary hover:text-primary'
                                   }`}
-                                  title={set.isSaved ? 'Serie Completata (Clicca per risalvare)' : 'Marca come Eseguita'}
+                                  title={set.isSaved ? 'Serie completata (clicca per aggiornare)' : 'Segna come eseguita'}
                                 >
                                   <Check className="w-4 h-4 stroke-[2.5]" />
                                 </button>
@@ -1175,7 +1182,7 @@ export default function LiveGymLoggerPage() {
                       <button
                         type="button"
                         onClick={() => handleAddSetRow(exIdx)}
-                        className="py-1.5 px-3 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface border border-surface-container-high transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="py-2 px-3.5 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-semibold text-on-surface border border-outline-variant transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5 text-primary" />
                         <span>Aggiungi Serie</span>
@@ -1185,7 +1192,7 @@ export default function LiveGymLoggerPage() {
                       <div className="flex-1 max-w-md">
                         <input
                           type="text"
-                          placeholder="Note personali (es. presa più larga, gomiti a 45°)..."
+                          placeholder="Note personali (es. presa più larga, ritmo lento)..."
                           value={ex.notes || ''}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1197,7 +1204,7 @@ export default function LiveGymLoggerPage() {
                             });
                           }}
                           onBlur={(e) => handleSaveNotes(ex.id, e.target.value)}
-                          className="w-full py-1.5 px-3 rounded-xl bg-surface-container/60 border border-surface-container-high text-xs text-on-surface placeholder:text-outline/60 focus:outline-none focus:border-primary transition-colors"
+                          className="w-full py-2 px-3 rounded-xl bg-surface-container border border-outline-variant text-xs text-on-surface placeholder:text-outline focus:outline-none focus:border-primary transition-colors"
                         />
                       </div>
                     </div>
@@ -1211,7 +1218,7 @@ export default function LiveGymLoggerPage() {
               <button
                 type="button"
                 onClick={handleOpenCatalog}
-                className="px-6 py-3 rounded-2xl bg-surface-container border border-surface-container-high hover:border-primary text-xs font-bold text-on-surface hover:text-primary transition-all flex items-center gap-2 shadow-lg cursor-pointer"
+                className="px-6 py-3 rounded-2xl bg-surface-container-low border border-outline-variant hover:border-primary text-xs font-semibold text-on-surface hover:text-primary transition-colors flex items-center gap-2 shadow-sm cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>Aggiungi Esercizio (Fuori Scheda)</span>
@@ -1222,54 +1229,68 @@ export default function LiveGymLoggerPage() {
 
         {/* MODALE CATALOGO ESERCIZI (FUORI SCHEDA) */}
         {isCatalogOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-150">
-            <div className="relative w-full max-w-2xl bg-surface-container-low border border-surface-container-high rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={() => setIsCatalogOpen(false)}
+          >
+            <div
+              className="relative w-full max-w-2xl bg-surface-container border border-outline-variant text-on-surface rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[85vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
               {/* Header */}
-              <div className="flex items-center justify-between px-6 py-4 border-b border-surface-container-high/60 bg-surface-container-lowest/60">
+              <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-outline-variant bg-surface-container-low">
                 <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-xl bg-secondary/10 text-secondary border border-secondary/20">
+                  <div className="p-2 rounded-xl bg-secondary-container text-on-secondary-container border border-secondary/25">
                     <Dumbbell className="w-5 h-5" />
                   </div>
                   <div>
-                    <h2 className="text-base font-bold text-on-surface">Catalogo Esercizi</h2>
-                    <p className="text-xs text-outline">Seleziona un esercizio da aggiungere alla sessione live</p>
+                    <h2 className="text-base font-semibold text-on-surface">Catalogo Esercizi</h2>
+                    <p className="text-xs text-on-surface-variant">Seleziona un esercizio da aggiungere alla sessione</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsCatalogOpen(false)}
-                  className="p-1.5 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container transition-colors"
+                  aria-label="Chiudi"
+                  className="p-1.5 rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
               {/* Search & Filter Strip */}
-              <div className="p-4 border-b border-surface-container-high/40 flex flex-col sm:flex-row gap-3">
+              <div className="p-4 border-b border-outline-variant flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1">
-                  <Search className="w-4 h-4 absolute left-3 top-3 text-outline" />
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-outline" />
                   <input
                     type="text"
                     value={catalogSearch}
                     onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Cerca per nome o muscolo bersaglio..."
-                    className="w-full pl-9 pr-4 py-2 rounded-xl bg-surface-container border border-surface-container-high text-xs text-on-surface focus:outline-none focus:border-primary"
+                    placeholder="Cerca per nome o muscolo..."
+                    className="w-full pl-9 pr-4 py-2 rounded-xl bg-surface-container-low border border-outline-variant text-xs text-on-surface placeholder:text-outline focus:outline-none focus:border-primary"
                   />
                 </div>
 
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-                  {['ALL', 'CHEST', 'BACK', 'LEGS', 'SHOULDERS', 'ARMS'].map((cat) => (
+                  {[
+                    { id: 'ALL', label: 'Tutti' },
+                    { id: 'CHEST', label: 'Petto' },
+                    { id: 'BACK', label: 'Schiena' },
+                    { id: 'LEGS', label: 'Gambe' },
+                    { id: 'SHOULDERS', label: 'Spalle' },
+                    { id: 'ARMS', label: 'Braccia' },
+                  ].map((cat) => (
                     <button
-                      key={cat}
+                      key={cat.id}
                       type="button"
-                      onClick={() => setCatalogCategory(cat)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold uppercase transition-all shrink-0 ${
-                        catalogCategory === cat
-                          ? 'bg-secondary text-on-secondary'
-                          : 'bg-surface-container text-outline hover:text-on-surface'
+                      onClick={() => setCatalogCategory(cat.id)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors shrink-0 cursor-pointer ${
+                        catalogCategory === cat.id
+                          ? 'bg-primary text-on-primary'
+                          : 'bg-surface-container-low border border-outline-variant text-on-surface-variant hover:text-on-surface'
                       }`}
                     >
-                      {cat}
+                      {cat.label}
                     </button>
                   ))}
                 </div>
@@ -1278,22 +1299,22 @@ export default function LiveGymLoggerPage() {
               {/* Exercises List */}
               <div className="p-4 overflow-y-auto space-y-2 flex-1">
                 {filteredCatalog.length === 0 ? (
-                  <div className="py-12 text-center text-outline text-xs">
-                    Nessun esercizio trovato per "{catalogSearch}".
+                  <div className="py-12 text-center text-on-surface-variant text-xs">
+                    Nessun esercizio trovato per &quot;{catalogSearch}&quot;.
                   </div>
                 ) : (
                   filteredCatalog.map((item) => (
                     <div
                       key={item.id}
                       onClick={() => handleAddExtraExercise(item)}
-                      className="p-3.5 rounded-xl bg-surface-container hover:bg-surface-container-high border border-surface-container-high/40 transition-all flex items-center justify-between cursor-pointer group"
+                      className="p-3.5 rounded-xl bg-surface-container-low hover:bg-surface-container-high border border-outline-variant transition-colors flex items-center justify-between gap-2 cursor-pointer group"
                     >
-                      <div>
-                        <h4 className="text-xs font-bold text-on-surface group-hover:text-primary transition-colors">
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-semibold text-on-surface group-hover:text-primary transition-colors truncate">
                           {item.name}
                         </h4>
-                        <div className="flex items-center gap-2 text-[10px] text-outline mt-0.5 font-label-data-sm">
-                          <span className="uppercase text-secondary font-semibold">
+                        <div className="flex items-center gap-2 text-[11px] text-on-surface-variant mt-0.5">
+                          <span className="font-medium text-on-secondary-container">
                             {item.primaryMuscleGroup}
                           </span>
                           {item.equipment && (
@@ -1307,7 +1328,8 @@ export default function LiveGymLoggerPage() {
 
                       <button
                         type="button"
-                        className="p-2 rounded-lg bg-surface-container-high group-hover:bg-primary group-hover:text-on-primary text-outline transition-all"
+                        aria-label={`Aggiungi ${item.name}`}
+                        className="p-2 rounded-xl bg-surface-container group-hover:bg-primary group-hover:text-on-primary text-on-surface-variant transition-colors shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>

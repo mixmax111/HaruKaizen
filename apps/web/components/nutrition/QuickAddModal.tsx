@@ -94,47 +94,55 @@ export function QuickAddModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={onClose}
+    >
       <div
-        className="relative w-full max-w-md bg-[#131b26] border border-[#1f2b3d] rounded-2xl p-6 shadow-2xl flex flex-col gap-4 text-slate-200"
+        className="relative w-full max-w-md bg-surface-container border border-outline-variant rounded-2xl p-5 sm:p-6 shadow-xl flex flex-col gap-4 text-on-surface"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-amber-500/10 text-amber-400 rounded-lg">
+        <div className="flex items-center justify-between border-b border-outline-variant pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-tertiary-container text-on-tertiary-container rounded-xl">
               <Zap size={18} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-100">Registrazione Rapida (Quick Add)</h3>
-              <p className="text-[11px] text-slate-500">Inserisci calorie e macro al volo senza cercare nel database</p>
+              <h3 className="text-sm font-semibold text-on-surface">Registrazione Rapida</h3>
+              <p className="text-xs text-on-surface-variant">Inserisci calorie e macro al volo nel diario</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Chiudi"
+            className="p-1.5 rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
+          >
             <X size={18} />
           </button>
         </div>
 
         {error && (
-          <div className="p-2.5 rounded-lg bg-red-950/40 border border-red-500/40 text-red-300 text-xs">
+          <div className="p-3 rounded-xl bg-error-container border border-error/30 text-on-error-container text-xs">
             {error}
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
           <div>
-            <label className="block text-slate-400 mb-1 font-medium">Descrizione / Nome</label>
+            <label className="block text-on-surface-variant mb-1.5 font-medium">Descrizione o nome</label>
             <input
               type="text"
-              placeholder="es. Pranzo di lavoro, Snack proteico..."
+              placeholder="es. Pranzo di lavoro, Spuntino..."
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-amber-500"
+              className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-400 mb-1 font-medium">Calorie (kcal) *</label>
+              <label className="block text-on-surface-variant mb-1.5 font-medium">Calorie (kcal) *</label>
               <input
                 type="number"
                 required
@@ -143,16 +151,16 @@ export function QuickAddModal({
                 placeholder="es. 450"
                 value={calories}
                 onChange={(e) => setCalories(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-100 font-bold placeholder-slate-600 focus:outline-none focus:border-amber-500"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-semibold tabular-nums placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1 font-medium">Pasto / Slot</label>
+              <label className="block text-on-surface-variant mb-1.5 font-medium">Pasto</label>
               <select
                 value={selectedSlotId}
                 onChange={(e) => setSelectedSlotId(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-amber-500"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               >
                 {mealSlots.map((slot) => (
                   <option key={slot.id} value={slot.id}>
@@ -163,9 +171,9 @@ export function QuickAddModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-2 pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
             <div>
-              <label className="block text-slate-400 mb-1 text-[11px]">Proteine (g)</label>
+              <label className="block text-on-surface-variant mb-1 text-[11px]">Proteine (g)</label>
               <input
                 type="number"
                 step="0.1"
@@ -173,11 +181,11 @@ export function QuickAddModal({
                 placeholder="0"
                 value={protein}
                 onChange={(e) => setProtein(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-2.5 py-1.5 text-center text-slate-200 focus:outline-none"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-2.5 py-1.5 text-center text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1 text-[11px]">Carb (g)</label>
+              <label className="block text-on-surface-variant mb-1 text-[11px]">Carboidrati (g)</label>
               <input
                 type="number"
                 step="0.1"
@@ -185,11 +193,11 @@ export function QuickAddModal({
                 placeholder="0"
                 value={carbs}
                 onChange={(e) => setCarbs(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-2.5 py-1.5 text-center text-slate-200 focus:outline-none"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-2.5 py-1.5 text-center text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1 text-[11px]">Grassi (g)</label>
+              <label className="block text-on-surface-variant mb-1 text-[11px]">Grassi (g)</label>
               <input
                 type="number"
                 step="0.1"
@@ -197,11 +205,11 @@ export function QuickAddModal({
                 placeholder="0"
                 value={fat}
                 onChange={(e) => setFat(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-2.5 py-1.5 text-center text-slate-200 focus:outline-none"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-2.5 py-1.5 text-center text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1 text-[11px]">Fibre (g)</label>
+              <label className="block text-on-surface-variant mb-1 text-[11px]">Fibre (g)</label>
               <input
                 type="number"
                 step="0.1"
@@ -209,23 +217,23 @@ export function QuickAddModal({
                 placeholder="0"
                 value={fiber}
                 onChange={(e) => setFiber(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-2.5 py-1.5 text-center text-slate-200 focus:outline-none"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-2.5 py-1.5 text-center text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
               />
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-800 flex justify-end gap-2">
+          <div className="pt-3 border-t border-outline-variant flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl transition"
+              className="px-4 py-2 bg-surface-container-low hover:bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface rounded-xl font-medium transition-colors cursor-pointer"
             >
               Annulla
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold rounded-xl transition flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary font-semibold rounded-xl transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-sm cursor-pointer"
             >
               {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : <Zap size={15} />}
               Registra

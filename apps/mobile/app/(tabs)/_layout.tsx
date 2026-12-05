@@ -1,71 +1,111 @@
+import React from 'react';
+import { Platform } from 'react-native';
 import { Tabs } from 'expo-router';
-import { Text } from 'react-native';
-import { COLORS } from '../../src/config';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useThemeColors } from '../../src/stores/themeStore';
+import {
+  CameraIcon,
+  DumbbellIcon,
+  HomeIcon,
+  LeafIcon,
+  UserIcon,
+} from '../../src/components/ZenIcons';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const TypedTabs: any = Tabs;
 
 export default function TabsLayout() {
+  const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Platform.OS === 'ios' ? Math.max(insets.bottom, 16) : Math.max(insets.bottom, 10);
+
   return (
     <TypedTabs
       screenOptions={{
         headerShown: true,
+        headerShadowVisible: false,
         headerStyle: {
-          backgroundColor: COLORS.card,
+          backgroundColor: colors.card,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.cardBorder,
         },
         headerTitleStyle: {
-          color: COLORS.text,
+          color: colors.text,
           fontWeight: '700',
+          fontSize: 17,
+        },
+        sceneStyle: {
+          backgroundColor: colors.background,
         },
         tabBarStyle: {
-          backgroundColor: COLORS.card,
-          borderTopColor: COLORS.cardBorder,
-          height: 60,
-          paddingBottom: 8,
-          paddingTop: 6,
+          backgroundColor: colors.card,
+          borderTopColor: colors.cardBorder,
+          borderTopWidth: 1,
+          height: 54 + bottomInset,
+          paddingBottom: bottomInset,
+          paddingTop: 8,
+          elevation: 0,
+          shadowColor: colors.shadow,
+          shadowOffset: { width: 0, height: -2 },
+          shadowOpacity: colors.isDark ? 0.25 : 0.6,
+          shadowRadius: 8,
         },
-        tabBarActiveTintColor: COLORS.primary,
-        tabBarInactiveTintColor: COLORS.textDim,
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+          marginTop: 2,
+        },
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textDim,
       }}
     >
       <TypedTabs.Screen
         name="index"
         options={{
-          title: 'Home',
+          title: 'Panoramica',
           headerTitle: 'HaruKaizen',
-          tabBarIcon: ({ color }: { color: string }) => <Text style={{ fontSize: 18, color }}>🏠</Text>,
+          tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
+            <HomeIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
+          ),
         }}
       />
       <TypedTabs.Screen
         name="workout"
         options={{
-          title: 'Gym Tracker',
-          headerTitle: 'Modalità Palestra',
-          tabBarIcon: ({ color }: { color: string }) => <Text style={{ fontSize: 18, color }}>🏋️</Text>,
+          title: 'Allenamenti',
+          headerTitle: 'Allenamento',
+          tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
+            <DumbbellIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
+          ),
         }}
       />
       <TypedTabs.Screen
         name="nutrition"
         options={{
           title: 'Nutrizione',
-          headerTitle: 'Diario & Barcode',
-          tabBarIcon: ({ color }: { color: string }) => <Text style={{ fontSize: 18, color }}>🥗</Text>,
+          headerTitle: 'Diario Alimentare',
+          tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
+            <LeafIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
+          ),
         }}
       />
       <TypedTabs.Screen
         name="progress"
         options={{
           title: 'Progressi',
-          headerTitle: 'Ghosting Camera',
-          tabBarIcon: ({ color }: { color: string }) => <Text style={{ fontSize: 18, color }}>📷</Text>,
+          headerTitle: 'Progressi Visivi',
+          tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
+            <CameraIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
+          ),
         }}
       />
       <TypedTabs.Screen
         name="profile"
         options={{
           title: 'Profilo',
-          headerTitle: 'Profilo & Biometria',
-          tabBarIcon: ({ color }: { color: string }) => <Text style={{ fontSize: 18, color }}>👤</Text>,
+          headerTitle: 'Profilo e Preferenze',
+          tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
+            <UserIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
+          ),
         }}
       />
     </TypedTabs>

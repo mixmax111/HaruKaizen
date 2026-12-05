@@ -64,41 +64,51 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
   const fPct = (targets.fatG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.fat ?? 0) / targets.fatG) * 100)) : 0;
   const fibPct = (targets.fiberG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.fiber ?? 0) / targets.fiberG) * 100)) : 0;
 
+  const modeLabel = targets.targetMode === 'AUTO' ? 'Automatico' : 'Manuale';
+  const goalLabel =
+    targets.goalType === 'CUT'
+      ? 'Deficit'
+      : targets.goalType === 'BULK'
+      ? 'Surplus'
+      : 'Mantenimento';
+
   return (
-    <div className="flex flex-col gap-3">
-      {/* Disclaimer clinico obbligatorio */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-xl px-4 py-2 flex items-center justify-between text-[11px] text-slate-400">
-        <span className="flex items-center gap-1.5">
-          <Info size={13} className="text-slate-500 shrink-0" />
-          {targets.clinicalDisclaimer ||
-            "HaruKaizen non fornisce pareri medici e non sostituisce un medico, un dietista o un nutrizionista qualificato."}
+    <div className="flex flex-col gap-3.5">
+      {/* Disclaimer informativo */}
+      <div className="bg-surface-container border border-outline-variant rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-on-surface-variant">
+        <span className="flex items-start sm:items-center gap-2">
+          <Info size={14} className="text-outline shrink-0 mt-0.5 sm:mt-0" />
+          <span>
+            {targets.clinicalDisclaimer ||
+              'HaruKaizen non fornisce pareri medici e non sostituisce un medico, un dietista o un nutrizionista qualificato.'}
+          </span>
         </span>
-        <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-slate-800 text-slate-400">
-          Modo: {targets.targetMode} ({targets.goalType})
+        <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-surface-container-low border border-outline-variant text-on-surface-variant shrink-0 self-start sm:self-auto">
+          {modeLabel} • {goalLabel}
         </span>
       </div>
 
       {/* Avviso Pavimento Calorico */}
       {targets.floorAdjustmentApplied && (
-        <div className="bg-amber-950/30 border border-amber-600/40 rounded-xl p-3 flex items-start gap-2.5 text-xs text-amber-200">
-          <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+        <div className="bg-tertiary-container border border-tertiary/40 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-on-tertiary-container">
+          <AlertTriangle size={16} className="text-tertiary shrink-0 mt-0.5" />
           <div>
-            <p className="font-semibold text-amber-300">Pavimento calorico fisiologico applicato</p>
-            <p className="text-amber-300/80 text-[11px] mt-0.5">
-              Il target calorico giornaliero è stato elevato per rispettare la soglia minima di sicurezza
-              metabolica (1200 kcal F / 1500 kcal M) ed evitare alterazioni ormonali o carenze nutrizionali.
+            <p className="font-semibold">Soglia calorica minima applicata</p>
+            <p className="opacity-90 text-[11px] mt-0.5 leading-relaxed">
+              Il target calorico giornaliero è stato regolato per rispettare il fabbisogno minimo di sicurezza
+              (<span className="tabular-nums">1200 kcal</span> F / <span className="tabular-nums">1500 kcal</span> M) e tutelare il metabolismo.
             </p>
           </div>
         </div>
       )}
 
-      {/* Avvisi del motore target (es. gruppi speciali / età) */}
+      {/* Avvisi del motore target */}
       {targets.advisoryWarnings && targets.advisoryWarnings.length > 0 && (
-        <div className="bg-sky-950/30 border border-sky-600/40 rounded-xl p-3 flex items-start gap-2.5 text-xs text-sky-200">
-          <ShieldAlert size={16} className="text-sky-400 shrink-0 mt-0.5" />
+        <div className="bg-secondary-container border border-secondary/40 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-on-secondary-container">
+          <ShieldAlert size={16} className="text-secondary shrink-0 mt-0.5" />
           <div className="space-y-1">
             {targets.advisoryWarnings.map((warn, i) => (
-              <p key={i} className="text-[11px] text-sky-200/90 leading-tight">
+              <p key={i} className="text-[11px] leading-relaxed">
                 {warn}
               </p>
             ))}
@@ -107,38 +117,42 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
       )}
 
       {/* Griglia KPI Bilancio Energetico */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Card 1: Target Effettivo */}
-        <div className="bg-[#131b26] border border-[#1f2b3d] p-4 rounded-xl flex flex-col justify-between">
-          <span className="text-slate-400 text-xs font-medium flex items-center justify-between">
-            Target Effettivo
-            <Sparkles size={14} className="text-pink-400" />
+        <div className="bg-surface-container-low border border-outline-variant p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+          <span className="text-on-surface-variant text-xs font-medium flex items-center justify-between gap-2">
+            <span>Target Effettivo</span>
+            <Sparkles size={14} className="text-primary shrink-0" />
           </span>
-          <div className="mt-2">
-            <span className="text-2xl font-bold text-slate-100">{balance.effectiveTargetCalories ?? targets.calories ?? 0}</span>
-            <span className="text-slate-500 text-xs ml-1">kcal</span>
+          <div className="mt-2 tabular-nums">
+            <span className="text-xl sm:text-2xl font-bold text-on-surface">
+              {balance.effectiveTargetCalories ?? targets.calories ?? 0}
+            </span>
+            <span className="text-on-surface-variant text-xs ml-1">kcal</span>
           </div>
-          <span className="text-[10px] text-slate-500 mt-1">
+          <span className="text-[11px] text-on-surface-variant mt-1 tabular-nums">
             {balance.calorieBalanceMode === 'ACTIVE'
               ? `Base ${targets.calories} + ${recoveredBurned} rec`
-              : 'Modalità Simple (TDEE base)'}
+              : 'Modalità semplice'}
           </span>
         </div>
 
-        {/* Card 2: Calorie Mangiate */}
-        <div className="bg-[#131b26] border border-[#1f2b3d] p-4 rounded-xl flex flex-col justify-between">
-          <span className="text-slate-400 text-xs font-medium flex items-center justify-between">
-            Mangiate
-            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+        {/* Card 2: Calorie Consumate */}
+        <div className="bg-surface-container-low border border-outline-variant p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+          <span className="text-on-surface-variant text-xs font-medium flex items-center justify-between gap-2">
+            <span>Consumate</span>
+            <span className="w-2 h-2 rounded-full bg-primary shrink-0" />
           </span>
-          <div className="mt-2">
-            <span className="text-2xl font-bold text-emerald-400">{consumed.calories ?? 0}</span>
-            <span className="text-slate-500 text-xs ml-1">kcal</span>
+          <div className="mt-2 tabular-nums">
+            <span className="text-xl sm:text-2xl font-bold text-primary">{consumed.calories ?? 0}</span>
+            <span className="text-on-surface-variant text-xs ml-1">kcal</span>
           </div>
-          <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2 overflow-hidden">
+          <div className="w-full bg-surface-container-high rounded-full h-1.5 mt-2 overflow-hidden">
             <div
-              className={`h-full ${
-                (consumed.calories ?? 0) > (balance.effectiveTargetCalories ?? targets.calories ?? 0) ? 'bg-amber-400' : 'bg-emerald-400'
+              className={`h-full rounded-full transition-all ${
+                (consumed.calories ?? 0) > (balance.effectiveTargetCalories ?? targets.calories ?? 0)
+                  ? 'bg-tertiary'
+                  : 'bg-primary'
               }`}
               style={{
                 width: `${Math.min(100, Math.round(((consumed.calories ?? 0) / Math.max(1, balance.effectiveTargetCalories ?? targets.calories ?? 1)) * 100))}%`,
@@ -148,62 +162,66 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
         </div>
 
         {/* Card 3: Calorie Bruciate */}
-        <div className="bg-[#131b26] border border-[#1f2b3d] p-4 rounded-xl flex flex-col justify-between">
-          <span className="text-slate-400 text-xs font-medium flex items-center justify-between">
-            Bruciate (Attività)
-            <Flame size={14} className="text-orange-400" />
+        <div className="bg-surface-container-low border border-outline-variant p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+          <span className="text-on-surface-variant text-xs font-medium flex items-center justify-between gap-2">
+            <span>Attività</span>
+            <Flame size={14} className="text-tertiary shrink-0" />
           </span>
-          <div className="mt-2">
-            <span className="text-2xl font-bold text-orange-400">{burnedCalories ?? 0}</span>
-            <span className="text-slate-500 text-xs ml-1">kcal</span>
+          <div className="mt-2 tabular-nums">
+            <span className="text-xl sm:text-2xl font-bold text-on-tertiary-container">{burnedCalories ?? 0}</span>
+            <span className="text-on-surface-variant text-xs ml-1">kcal</span>
           </div>
-          <span className="text-[10px] text-slate-500 mt-1">
+          <span className="text-[11px] text-on-surface-variant mt-1 tabular-nums">
             {balance.calorieBalanceMode === 'SIMPLE'
-              ? 'Incluso in TDEE (no doppio conteggio)'
+              ? 'Già incluse nel fabbisogno'
               : `Recupero: +${recoveredBurned} kcal`}
           </span>
         </div>
 
         {/* Card 4: Bilancio Netto Stimato */}
-        <div className="bg-[#131b26] border border-[#1f2b3d] p-4 rounded-xl flex flex-col justify-between">
-          <span className="text-slate-400 text-xs font-medium flex items-center justify-between">
-            Bilancio Netto Stimato
-            <Activity size={14} className="text-sky-400" />
+        <div className="bg-surface-container-low border border-outline-variant p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+          <span className="text-on-surface-variant text-xs font-medium flex items-center justify-between gap-2">
+            <span>Bilancio Stimato</span>
+            <Activity size={14} className="text-primary shrink-0" />
           </span>
           <div className="mt-2">
             {isHidden ? (
               <div>
-                <span className="text-sm font-semibold text-slate-400 italic">Non applicabile</span>
-                <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">{balance.hiddenReason || 'Nascosto per tutela fisiologica'}</p>
+                <span className="text-sm font-medium text-on-surface-variant italic">Non applicabile</span>
+                <p className="text-[11px] text-on-surface-variant mt-0.5 leading-tight">
+                  {balance.hiddenReason || 'Nascosto per tutela fisiologica'}
+                </p>
               </div>
             ) : (
-              <>
+              <div className="tabular-nums">
                 <span
-                  className={`text-2xl font-bold ${
-                    (netBalance ?? 0) <= 0 ? 'text-sky-400' : 'text-amber-400'
+                  className={`text-xl sm:text-2xl font-bold ${
+                    (netBalance ?? 0) <= 0 ? 'text-primary' : 'text-on-tertiary-container'
                   }`}
                 >
                   {(netBalance ?? 0) > 0 ? `+${netBalance}` : netBalance}
                 </span>
-                <span className="text-slate-500 text-xs ml-1">kcal</span>
-              </>
+                <span className="text-on-surface-variant text-xs ml-1">kcal</span>
+              </div>
             )}
           </div>
           {!isHidden && (
-            <span className="text-[10px] text-slate-500 mt-1">
-              {(netBalance ?? 0) < 0 ? 'In deficit energetico' : 'In surplus / pareggio'}
+            <span className="text-[11px] text-on-surface-variant mt-1">
+              {(netBalance ?? 0) < 0 ? 'In deficit energetico' : 'In surplus o pareggio'}
             </span>
           )}
         </div>
       </div>
 
       {/* Ripartizione Macronutrienti & Fibre */}
-      <div className="bg-[#131b26] border border-[#1f2b3d] p-4 rounded-xl">
-        <div className="flex items-center justify-between mb-3">
-          <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Macronutrienti & Fibre</h4>
+      <div className="bg-surface-container-low border border-outline-variant p-4 sm:p-5 rounded-2xl shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+          <h4 className="text-xs font-semibold text-on-surface uppercase tracking-wider">
+            Macronutrienti e Fibre
+          </h4>
           {consumed.isFiberIncomplete && (
-            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-              Fibre n.d. (dato parziale: {consumed.fiberDisplay})
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-tertiary-container text-on-tertiary-container border border-tertiary/30 tabular-nums">
+              Fibre parziali: {consumed.fiberDisplay}
             </span>
           )}
         </div>
@@ -211,53 +229,53 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
           {/* Proteine */}
           <div>
-            <div className="flex justify-between text-slate-400 mb-1">
-              <span className="font-medium text-slate-300">Proteine</span>
-              <span>
-                <b className="text-slate-100">{consumed.protein}g</b> / {targets.proteinG}g
+            <div className="flex justify-between text-on-surface-variant mb-1.5">
+              <span className="font-medium text-on-surface">Proteine</span>
+              <span className="tabular-nums">
+                <b className="text-on-surface">{consumed.protein}g</b> / {targets.proteinG}g
               </span>
             </div>
-            <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
-              <div className="bg-pink-500 h-full rounded-full transition-all" style={{ width: `${pPct}%` }} />
+            <div className="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+              <div className="bg-primary h-full rounded-full transition-all" style={{ width: `${pPct}%` }} />
             </div>
           </div>
 
           {/* Carboidrati */}
           <div>
-            <div className="flex justify-between text-slate-400 mb-1">
-              <span className="font-medium text-slate-300">Carboidrati</span>
-              <span>
-                <b className="text-slate-100">{consumed.carbs}g</b> / {targets.carbsG}g
+            <div className="flex justify-between text-on-surface-variant mb-1.5">
+              <span className="font-medium text-on-surface">Carboidrati</span>
+              <span className="tabular-nums">
+                <b className="text-on-surface">{consumed.carbs}g</b> / {targets.carbsG}g
               </span>
             </div>
-            <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
-              <div className="bg-sky-400 h-full rounded-full transition-all" style={{ width: `${cPct}%` }} />
+            <div className="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+              <div className="bg-secondary h-full rounded-full transition-all" style={{ width: `${cPct}%` }} />
             </div>
           </div>
 
           {/* Grassi */}
           <div>
-            <div className="flex justify-between text-slate-400 mb-1">
-              <span className="font-medium text-slate-300">Grassi</span>
-              <span>
-                <b className="text-slate-100">{consumed.fat}g</b> / {targets.fatG}g
+            <div className="flex justify-between text-on-surface-variant mb-1.5">
+              <span className="font-medium text-on-surface">Grassi</span>
+              <span className="tabular-nums">
+                <b className="text-on-surface">{consumed.fat}g</b> / {targets.fatG}g
               </span>
             </div>
-            <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
-              <div className="bg-amber-400 h-full rounded-full transition-all" style={{ width: `${fPct}%` }} />
+            <div className="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+              <div className="bg-tertiary h-full rounded-full transition-all" style={{ width: `${fPct}%` }} />
             </div>
           </div>
 
           {/* Fibre */}
           <div>
-            <div className="flex justify-between text-slate-400 mb-1">
-              <span className="font-medium text-slate-300">Fibre</span>
-              <span>
-                <b className="text-slate-100">{consumed.fiberDisplay}</b> / {targets.fiberG}g
+            <div className="flex justify-between text-on-surface-variant mb-1.5">
+              <span className="font-medium text-on-surface">Fibre</span>
+              <span className="tabular-nums">
+                <b className="text-on-surface">{consumed.fiberDisplay}</b> / {targets.fiberG}g
               </span>
             </div>
-            <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
-              <div className="bg-emerald-400 h-full rounded-full transition-all" style={{ width: `${fibPct}%` }} />
+            <div className="w-full bg-surface-container-high rounded-full h-2 overflow-hidden">
+              <div className="bg-primary-container h-full rounded-full transition-all" style={{ width: `${fibPct}%` }} />
             </div>
           </div>
         </div>

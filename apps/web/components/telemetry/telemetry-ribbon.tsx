@@ -13,49 +13,59 @@ interface TelemetryRibbonProps {
 }
 
 export function TelemetryRibbon({
-  daemonStatus = 'DAEMON ONLINE',
-  version = 'v2.4.1-local-wal',
-  nodeAddress = '127.0.0.1:8080',
+  daemonStatus = 'Sincronizzato',
+  version = 'Diario personale',
   onExport,
   onSync,
   onLogActivity,
 }: TelemetryRibbonProps) {
   return (
-    <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-md pt-space-xs">
-      <div>
-        <h1 className="font-headline-xl text-headline-xl tracking-tight text-on-surface">
-          Overview & Telemetry
+    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-1">
+      <div className="space-y-1">
+        <div className="inline-flex items-center gap-2 text-xs font-medium text-on-surface-variant">
+          <span className="w-2 h-2 rounded-full bg-primary" />
+          <span>{daemonStatus}</span>
+          <span aria-hidden="true">•</span>
+          <span>{version}</span>
+        </div>
+        <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-on-surface">
+          Panoramica quotidiana
         </h1>
       </div>
 
       {/* Action Buttons */}
-      <div className="flex flex-wrap items-center gap-space-xs">
-        <button
-          type="button"
-          onClick={onExport}
-          className="flex items-center gap-1.5 px-space-md py-space-xs rounded bg-surface-container hover:bg-surface-container-high text-on-surface font-body-sm text-body-sm transition-colors"
-        >
-          <Database className="text-body-md text-outline w-4 h-4" />
-          <span>Sovereign CSV / JSON</span>
-        </button>
-        <button
-          type="button"
-          onClick={onSync}
-          className="flex items-center gap-1.5 px-space-md py-space-xs rounded bg-surface-container hover:bg-surface-container-high text-on-surface font-body-sm text-body-sm transition-colors"
-        >
-          <RefreshCw className="text-body-md text-outline w-4 h-4" />
-          <span>Sync HealthKit</span>
-        </button>
-        <button
-          type="button"
-          onClick={onLogActivity}
-          className="flex items-center gap-1.5 px-space-md py-space-xs rounded bg-primary-container hover:bg-primary text-on-primary-container font-body-sm text-body-sm font-semibold shadow-[0_0_16px_-2px_rgba(16,185,129,0.35)] transition-all"
-        >
-          <PlusCircle className="text-body-md w-4 h-4" />
-          <span>Log Activity</span>
-        </button>
+      <div className="flex flex-wrap items-center gap-2.5">
+        {onExport && (
+          <button
+            type="button"
+            onClick={onExport}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-outline-variant text-on-surface font-sans text-xs font-medium transition-colors cursor-pointer"
+          >
+            <Database className="text-on-surface-variant w-4 h-4" />
+            <span>Esporta / Importa</span>
+          </button>
+        )}
+        {onSync && (
+          <button
+            type="button"
+            onClick={onSync}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-outline-variant text-on-surface font-sans text-xs font-medium transition-colors cursor-pointer"
+          >
+            <RefreshCw className="text-on-surface-variant w-4 h-4" />
+            <span>Sincronizza dati</span>
+          </button>
+        )}
+        {onLogActivity && (
+          <button
+            type="button"
+            onClick={onLogActivity}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-sans text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Registra attività</span>
+          </button>
+        )}
       </div>
     </div>
   );
 }
-

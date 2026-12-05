@@ -149,23 +149,23 @@ export function ByokModelCard() {
   };
 
   return (
-    <div className="bg-[#131b26] border border-[#1f2b3d] p-6 rounded-2xl flex flex-col gap-5 shadow-xl">
-      <div className="flex items-center justify-between">
+    <div className="bg-surface-container-low border border-outline-variant p-5 sm:p-6 rounded-2xl flex flex-col gap-5 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-pink-500/10 border border-pink-500/20 text-pink-400 rounded-xl">
+          <div className="p-2.5 bg-primary/10 border border-primary/20 text-primary rounded-xl shrink-0">
             <Cpu size={20} />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              Sovereign AI Engine (BYOK & Local LLM)
+            <h3 className="text-sm font-semibold text-on-surface">
+              Motore AI Personale (Cloud o Locale)
             </h3>
-            <p className="text-[11px] text-slate-400">
-              Scegli il tuo fornitore d'intelligenza artificiale, inserisci la tua chiave API o connettiti al tuo LLM locale
+            <p className="text-xs text-on-surface-variant">
+              Scegli il fornitore AI, inserisci la tua chiave API o collega un modello locale
             </p>
           </div>
         </div>
-        <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-          Air-Gap Ready
+        <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20 self-start sm:self-auto shrink-0">
+          Privacy Locale Supportata
         </span>
       </div>
 
@@ -173,8 +173,8 @@ export function ByokModelCard() {
         <div
           className={`p-3 rounded-xl text-xs flex items-center gap-2 border ${
             feedback.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              ? 'bg-primary/10 border-primary/30 text-primary'
+              : 'bg-error-container border-error/30 text-on-error-container'
           }`}
         >
           {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
@@ -185,71 +185,71 @@ export function ByokModelCard() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Fornitore LLM */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-            <Globe size={14} className="text-slate-400" /> Fornitore / Provider
+          <label className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
+            <Globe size={14} className="text-on-surface-variant" /> Fornitore / Provider
           </label>
           <select
             value={provider}
             onChange={(e) => handleProviderChange(e.target.value)}
-            className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500 transition"
+            className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
           >
-            <option value="gemini">Google Gemini (Consigliato - Multimodale & Veloce)</option>
+            <option value="gemini">Google Gemini (Consigliato - Multimodale e veloce)</option>
             <option value="openai">OpenAI (GPT-4o / o3-mini)</option>
             <option value="anthropic">Anthropic (Claude 3.5 / 3.7)</option>
-            <option value="openrouter">OpenRouter (Aggregatore Multi-Model)</option>
-            <option value="local_custom">100% Locale / Air-Gapped (Ollama / LM Studio / vLLM)</option>
+            <option value="openrouter">OpenRouter (Multi-modello)</option>
+            <option value="local_custom">100% Locale (Ollama / LM Studio / vLLM)</option>
           </select>
         </div>
 
         {/* Preset Modello Ibrido */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-            <Zap size={14} className="text-slate-400" /> Profilo Modello
+          <label className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
+            <Zap size={14} className="text-on-surface-variant" /> Profilo Modello
           </label>
-          <div className="grid grid-cols-4 gap-1 bg-[#0b0f17] p-1 rounded-xl border border-[#1f2b3d]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-surface-container p-1 rounded-xl border border-outline-variant">
             <button
               type="button"
               onClick={() => setModelType('fast')}
-              className={`py-2 text-[11px] font-semibold rounded-lg transition ${
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                 modelType === 'fast'
-                  ? 'bg-pink-500 text-white shadow-md'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-primary text-on-primary shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Flash / Fast
+              Veloce
             </button>
             <button
               type="button"
               onClick={() => setModelType('reasoning')}
-              className={`py-2 text-[11px] font-semibold rounded-lg transition ${
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                 modelType === 'reasoning'
-                  ? 'bg-pink-500 text-white shadow-md'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-primary text-on-primary shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Reasoning
+              Analisi
             </button>
             <button
               type="button"
               onClick={() => setModelType('vision')}
-              className={`py-2 text-[11px] font-semibold rounded-lg transition ${
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                 modelType === 'vision'
-                  ? 'bg-pink-500 text-white shadow-md'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-primary text-on-primary shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Vision
+              Visione
             </button>
             <button
               type="button"
               onClick={() => setModelType('custom')}
-              className={`py-2 text-[11px] font-semibold rounded-lg transition ${
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                 modelType === 'custom'
-                  ? 'bg-pink-500 text-white shadow-md'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-primary text-on-primary shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Custom...
+              Personalizzato
             </button>
           </div>
         </div>
@@ -258,15 +258,15 @@ export function ByokModelCard() {
       {/* Input ID Modello Personalizzato (se custom) */}
       {modelType === 'custom' && (
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-semibold text-slate-300">
-            Model Identifier personalizzato
+          <label className="text-xs font-semibold text-on-surface">
+            Identificativo modello personalizzato
           </label>
           <input
             type="text"
             placeholder="es. deepseek/deepseek-r1, llama3.3:70b, mistral-large-latest"
             value={customModelId}
             onChange={(e) => setCustomModelId(e.target.value)}
-            className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500 transition"
+            className="w-full bg-surface-container border border-outline-variant text-on-surface placeholder:text-outline text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
           />
         </div>
       )}
@@ -274,12 +274,12 @@ export function ByokModelCard() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Chiave API Mascherata */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+          <label className="text-xs font-semibold text-on-surface flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5">
-              <Key size={14} className="text-slate-400" /> Chiave API (Crittografia AES-256-GCM)
+              <Key size={14} className="text-on-surface-variant" /> Chiave API (cifrata)
             </span>
             {hasExistingKey && (
-              <span className="text-[10px] text-emerald-400 font-medium">✓ Chiave presente nel DB</span>
+              <span className="text-[11px] text-primary font-medium">✓ Chiave salvata</span>
             )}
           </label>
           <div className="relative">
@@ -287,72 +287,74 @@ export function ByokModelCard() {
               type={showKey ? 'text' : 'password'}
               placeholder={
                 provider === 'local_custom'
-                  ? 'Opzionale per server locali (es. non richiesta per Ollama)'
+                  ? 'Opzionale per server locali (es. Ollama)'
                   : hasExistingKey
                   ? '•••••••••••••••••••••••••••••• (già salvata, scrivi per aggiornare)'
                   : 'Incolla la tua chiave API...'
               }
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 pr-10 focus:outline-none focus:border-pink-500 transition"
+              className="w-full bg-surface-container border border-outline-variant text-on-surface placeholder:text-outline text-xs rounded-xl p-3 pr-10 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
             />
             <button
               type="button"
               onClick={() => setShowKey(!showKey)}
-              className="absolute right-3 top-3 text-slate-400 hover:text-slate-200"
+              aria-label={showKey ? 'Nascondi chiave API' : 'Mostra chiave API'}
+              className="absolute right-3 top-3 text-on-surface-variant hover:text-on-surface cursor-pointer"
             >
               {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
         </div>
 
-        {/* Custom Base URL (per Ollama, LM Studio o reverse proxy) */}
+        {/* Custom Base URL */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-            <Server size={14} className="text-slate-400" /> Base URL Personalizzato (OpenAI-compatible)
+          <label className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
+            <Server size={14} className="text-on-surface-variant" /> Indirizzo Server Personalizzato (opzionale)
           </label>
           <input
             type="text"
             placeholder={
               provider === 'local_custom'
                 ? 'http://localhost:11434/v1 (Ollama) o http://localhost:1234/v1'
-                : 'Default endpoint ufficiale'
+                : 'Endpoint ufficiale predefinito'
             }
             value={customBaseUrl}
             onChange={(e) => setCustomBaseUrl(e.target.value)}
-            className="w-full bg-[#0b0f17] border border-[#1f2b3d] text-slate-200 text-xs rounded-xl p-3 focus:outline-none focus:border-pink-500 transition"
+            className="w-full bg-surface-container border border-outline-variant text-on-surface placeholder:text-outline text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
           />
         </div>
       </div>
 
       {/* Guida Local LLM Collapsible */}
-      <div className="border border-[#1f2b3d] rounded-xl overflow-hidden bg-[#0b0f17]/50">
+      <div className="border border-outline-variant rounded-xl overflow-hidden bg-surface-container/60">
         <button
           type="button"
           onClick={() => setShowGuide(!showGuide)}
-          className="w-full p-3.5 flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-slate-100 transition"
+          className="w-full p-3.5 flex items-center justify-between gap-2 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer"
         >
-          <span className="flex items-center gap-2">
-            <HelpCircle size={16} className="text-pink-400" />
-            Guida Setup 100% Offline & Locale (Ollama / LM Studio)
+          <span className="flex items-center gap-2 text-left">
+            <HelpCircle size={16} className="text-primary shrink-0" />
+            <span>Guida alla configurazione 100% locale (Ollama / LM Studio)</span>
           </span>
-          {showGuide ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          {showGuide ? <ChevronUp size={16} className="shrink-0" /> : <ChevronDown size={16} className="shrink-0" />}
         </button>
 
         {showGuide && (
-          <div className="p-4 pt-1 text-xs text-slate-400 border-t border-[#1f2b3d] flex flex-col gap-3">
-            <p>
-              Per garantire sovranità totale e privacy assoluta sui dati sanitari, puoi eseguire un LLM sul tuo computer o server locale senza alcuna connessione internet:
+          <div className="p-4 pt-2 text-xs text-on-surface-variant border-t border-outline-variant flex flex-col gap-3">
+            <p className="leading-relaxed">
+              Per mantenere i tuoi dati esclusivamente sul tuo computer o server locale, puoi collegare un modello eseguito con Ollama o LM Studio:
             </p>
-            <div className="bg-[#0b0f17] p-3 rounded-lg border border-slate-800 font-mono text-[11px] text-pink-300 space-y-1">
-              <p># 1. Avvia Ollama consentendo richieste da HaruKaizen:</p>
-              <p className="text-slate-300">OLLAMA_ORIGINS="*" ollama run llama3.3:70b</p>
-              <p className="text-slate-500 mt-2"># 2. In HaruKaizen imposta:</p>
-              <p className="text-slate-300">Fornitore: 100% Locale / Air-Gapped</p>
-              <p className="text-slate-300">Base URL: http://localhost:11434/v1 (oppure IP LAN: http://192.168.1.X:11434/v1)</p>
+            <div className="bg-surface-container-lowest p-3 rounded-xl border border-outline-variant font-mono text-[11px] text-on-surface space-y-1 overflow-x-auto">
+              <p className="text-primary"># 1. Avvia Ollama consentendo richieste da HaruKaizen:</p>
+              <p>OLLAMA_ORIGINS=&quot;*&quot; ollama run llama3.3:70b</p>
+              <p className="text-on-surface-variant mt-2"># 2. In HaruKaizen imposta:</p>
+              <p>Fornitore: 100% Locale</p>
+              <p>Indirizzo: http://localhost:11434/v1</p>
             </div>
-            <p className="text-[11px] text-slate-500">
-              * Nota: Con LM Studio, attiva il "Local Inference Server" su porta 1234 e imposta `http://localhost:1234/v1`.
+            <p className="text-[11px] text-on-surface-variant">
+              Con LM Studio, attiva il server locale sulla porta <span className="tabular-nums">1234</span> e imposta{' '}
+              <code className="text-primary font-mono">http://localhost:1234/v1</code>.
             </p>
           </div>
         )}
@@ -363,7 +365,7 @@ export function ByokModelCard() {
           type="button"
           onClick={handleSave}
           disabled={saving}
-          className="px-6 py-2.5 bg-pink-500 hover:bg-pink-600 text-white rounded-xl text-xs font-semibold shadow-lg shadow-pink-500/20 transition disabled:opacity-50"
+          className="px-6 py-2.5 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
         >
           {saving ? 'Salvataggio in corso...' : 'Salva Configurazione AI'}
         </button>

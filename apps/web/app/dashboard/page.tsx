@@ -1,35 +1,63 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
+import Link from 'next/link';
 import { AppLayout } from '../../components/layout/app-layout';
+import { useAuth } from '../../lib/auth-context';
 import {
   useTelemetryNutrition,
   useTelemetryMeasurements,
   useTelemetryWorkouts,
   useTelemetryAiInsights,
 } from '../../lib/queries/telemetry';
-import { TelemetryRibbon } from '../../components/telemetry/telemetry-ribbon';
 import { StatCard } from '../../components/telemetry/stat-card';
 import { ChartWidget } from '../../components/telemetry/chart-widget';
 import { MacroPartition } from '../../components/telemetry/macro-partition';
 import { KaizenInsightCard } from '../../components/telemetry/kaizen-insight-card';
-import { WorkoutHistoryList, WorkoutSessionItem } from '../../components/telemetry/workout-history-list';
+import {
+  WorkoutHistoryList,
+  WorkoutSessionItem,
+} from '../../components/telemetry/workout-history-list';
 import { FastCaptureCard } from '../../components/telemetry/fast-capture-card';
-import { HardwareDiagnosticsRibbon } from '../../components/telemetry/hardware-diagnostics-ribbon';
 import { CsvPortabilityModal } from '../../components/portability/CsvPortabilityModal';
 import { ProfileSettingsModal } from '../../components/profile/ProfileSettingsModal';
 import { AdvancedFastCaptureModal } from '../../components/nutrition/AdvancedFastCaptureModal';
 import {
   Flame,
   TrendingUp,
+  TrendingDown,
   Dumbbell,
   Scale,
-  ArrowDown,
-  Moon,
+  Leaf,
+  Plus,
+  UtensilsCrossed,
+  CheckCircle2,
+  Database,
 } from 'lucide-react';
 
+const emptySubscribe = () => () => {};
+
+function formatDecimalWeight(weight: number): string {
+  return Number.isInteger(Math.round(weight * 100) / 10)
+    ? weight.toFixed(1)
+    : weight.toFixed(2);
+}
+
+function getItalianGreeting(hour: number): string {
+  if (hour < 12) return 'Buongiorno';
+  if (hour < 18) return 'Buon pomeriggio';
+  return 'Buonasera';
+}
+
 export default function DashboardPage() {
-  const [fastCaptureMessage, setFastCaptureMessage] = useState<string | null>(null);
+  const { user } = useAuth();
+  const isHydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isPortabilityModalOpen, setIsPortabilityModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isFastCaptureModalOpen, setIsFastCaptureModalOpen] = useState(false);
@@ -40,12 +68,27 @@ export default function DashboardPage() {
   const { data: workoutsData } = useTelemetryWorkouts();
   const { data: insightsData } = useTelemetryAiInsights();
 
-  const handleCommitFastCapture = (value: string) => {
-    setFastCaptureMessage(`Registrato con successo: ${value}`);
-    setTimeout(() => setFastCaptureMessage(null), 3500);
+  const showTransientBanner = (message: string) => {
+    setStatusMessage(message);
+    setTimeout(() => setStatusMessage(null), 3500);
   };
 
-  // 1. Energetics & Caloric Equilibrium (Live or Zero)
+  const handleCommitFastCapture = (value: string) => {
+    showTransientBanner(`Registrato con successo: ${value}`);
+  };
+
+  // Greeting & localized date (hydration-safe)
+  const displayName = user?.email ? user.email.split('@')[0] : '';
+  const greeting = isHydrated ? getItalianGreeting(new Date().getHours()) : 'Bentornato';
+  const todayLabel = isHydrated
+    ? new Date().toLocaleDateString('it-IT', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+      })
+    : 'Equilibrio quotidiano';
+
+  // 1. Calorie oggi (Milestone 3 /nutrition/summary mapping preserved)
   const caloriesConsumed =
     nutritionData?.consumed?.calories ?? nutritionData?.totalCalories ?? 0;
   const caloriesTarget =
@@ -54,8 +97,9 @@ export default function DashboardPage() {
     caloriesTarget > 0
       ? Math.min(100, Math.round((caloriesConsumed / caloriesTarget) * 100))
       : 0;
+  const caloriesDiff = Math.round(caloriesConsumed - caloriesTarget);
 
-  // 2. Body Mass Metric (Pure dynamic from live telemetry)
+  // 2. Peso attuale (Decimal formatting preserved)
   const hasMeasurements = Boolean(measurementsData && measurementsData.length > 0);
   const latestWeight = hasMeasurements
     ? Number(measurementsData![0].weightKg)
@@ -66,12 +110,32 @@ export default function DashboardPage() {
       ? Number(measurementsData[measurementsData.length - 1].weightKg)
       : latestWeight;
 
+  const weightDelta =
+    latestWeight !== null && startingWeight !== null
+      ? latestWeight - startingWeight
+      : 0;
   const netMassLoss =
     latestWeight !== null && startingWeight !== null
-      ? (latestWeight - startingWeight).toFixed(2)
+      ? weightDelta.toFixed(2)
       : '0.00';
 
-  // 3. Workouts Sessions Formatting (Purged mock data)
+  // 3. Allenamenti della settimana & cronologia (Milestone 3 /workout/logs mapping preserved)
+  const weeklyWorkoutsCount = (() => {
+    if (!workoutsData || workoutsData.length === 0) return 0;
+    const weekStart = new Date();
+    weekStart.setHours(0, 0, 0, 0);
+    const dayOfWeek = weekStart.getDay();
+    const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    weekStart.setDate(weekStart.getDate() - diffToMonday);
+    const cutoff = weekStart.getTime();
+    return workoutsData.filter((w) => {
+      const rawDate = w.completedAt || w.finishedAt || w.startedAt || w.createdAt;
+      if (!rawDate) return true;
+      const ts = new Date(rawDate).getTime();
+      return Number.isFinite(ts) && ts >= cutoff;
+    }).length;
+  })();
+
   const formattedWorkouts: WorkoutSessionItem[] =
     workoutsData && workoutsData.length > 0
       ? workoutsData.slice(0, 5).map((w, idx) => {
@@ -96,16 +160,16 @@ export default function DashboardPage() {
             id: w.id || `w-${idx}`,
             name: w.dayNameSnapshot || w.name || `Sessione #${idx + 1}`,
             badge: {
-              text: w.isPR ? 'PR' : 'Log',
+              text: w.isPR ? 'Record' : 'Log',
               isPR: Boolean(w.isPR),
               className: w.isPR
-                ? 'bg-primary-container text-on-primary-container'
+                ? 'bg-primary/15 text-primary border border-primary/25'
                 : 'bg-secondary-container text-on-secondary-container',
             },
             metrics: [
               `${w.durationMinutes ?? 0} min`,
               `${w.caloriesBurned ?? 0} kcal`,
-              `${totalSets} total sets`,
+              `${totalSets} serie totali`,
             ],
             topAchievement: {
               icon: 'check',
@@ -115,7 +179,7 @@ export default function DashboardPage() {
         })
       : [];
 
-  // 4. Macro Partitioning (Live or Zero)
+  // 4. Ripartizione Macronutrienti (Milestone 3 /nutrition/summary mapping preserved)
   const proteinCurrent =
     nutritionData?.consumed?.protein ?? nutritionData?.totalProtein ?? 0;
   const proteinGoal =
@@ -129,64 +193,105 @@ export default function DashboardPage() {
   const fatGoal =
     nutritionData?.targets?.fatG ?? nutritionData?.fatTarget ?? 60;
 
-  // 5. AI Insight (Live or Contextual Default)
-  const latestInsight = insightsData && insightsData.length > 0 ? insightsData[0] : null;
+  // 5. Insight Coach AI (Milestone 3 /ai/insights mapping preserved)
+  const latestInsight =
+    insightsData && insightsData.length > 0 ? insightsData[0] : null;
   const insightTitle = latestInsight
     ? latestInsight.title ||
       (latestInsight.reportType
         ? `Report ${latestInsight.reportType}${
             latestInsight.timeframeCode ? ` • ${latestInsight.timeframeCode}` : ''
           }`
-        : latestInsight.timeframeCode || 'Report AI Kaizen')
-    : 'Adattamento Metabolico Rilevato';
+        : latestInsight.timeframeCode || 'Consiglio Coach Kaizen')
+    : 'Equilibrio e continuità';
   const insightSummary =
     latestInsight?.coachMessage ||
     latestInsight?.summary ||
-    'Il recupero del sistema nervoso centrale e i parametri di riposo sono nella media ottimale. I marcatori di affaticamento rimangono stabili.';
+    'Mantieni un ritmo costante tra allenamento, alimentazione e riposo. I tuoi progressi quotidiani guidano i suggerimenti personalizzati.';
   const insightPrescription =
     latestInsight?.actionItems?.[0] ||
     latestInsight?.prescription ||
-    "Incrementa l'apporto di carboidrati (+35g) prima del prossimo allenamento per massimizzare la prestazione senza eccedere il target calorico.";
+    'Registra il peso di oggi e annota i tuoi pasti per mantenere il quadro sempre aggiornato senza stress.';
 
   return (
-    <AppLayout breadcrumbs={['HaruKaizen', 'Telemetry', 'Dashboard']}>
-      <div className="flex flex-col w-full gap-space-lg pb-space-2xl">
-        {/* Fast Capture Notification Banner if committed */}
-        {fastCaptureMessage && (
-          <div className="bg-primary/10 border border-primary/30 text-primary text-xs px-4 py-2 rounded-lg font-sans flex items-center justify-between animate-in fade-in">
-            <span className="flex items-center gap-1.5 font-medium">
-              <span className="text-primary font-bold">✓</span>
-              <span>{fastCaptureMessage}</span>
+    <AppLayout breadcrumbs={['HaruKaizen', 'Panoramica']}>
+      <div className="flex flex-col w-full gap-6 pb-12 max-w-7xl mx-auto">
+        {/* Inline Confirmation Banner */}
+        {statusMessage && (
+          <div className="bg-primary/10 border border-primary/25 text-primary text-xs px-4 py-3 rounded-xl font-sans flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{statusMessage}</span>
             </span>
-            <span className="font-mono text-[11px] text-primary/80">Sincronizzato</span>
+            <span className="text-[11px] text-primary/80 font-medium shrink-0">
+              Aggiornato
+            </span>
           </div>
         )}
 
-        {/* 1. Top Level Command & Status Ribbon */}
-        <TelemetryRibbon
-          onExport={() => setIsPortabilityModalOpen(true)}
-          onSync={() => setIsPortabilityModalOpen(true)}
-          onLogActivity={() => setIsFastCaptureModalOpen(true)}
-        />
+        {/* 1. Warm Italian Greeting Header + Quick Actions */}
+        <section className="rounded-2xl bg-surface-container-low border border-outline-variant p-6 sm:p-7 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-primary">
+              <Leaf className="w-3.5 h-3.5 shrink-0" />
+              <span className="capitalize">{todayLabel}</span>
+            </div>
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-on-surface">
+              {greeting}
+              {displayName ? `, ${displayName}` : ''}
+            </h1>
+            <p className="font-sans text-sm text-on-surface-variant max-w-xl leading-relaxed">
+              Un passo sereno alla volta: osserva energia, peso corporeo e allenamenti nel tuo spazio personale.
+            </p>
+          </div>
 
-        {/* 2. KPI Grid (4 High-Density Instrumentation Tiles) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md">
-          {/* Tile 1: Energy Equilibrium */}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsProfileModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface font-sans text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-primary" />
+              <span>Registra peso</span>
+            </button>
+
+            <Link
+              href="/workouts/live"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-sans text-xs font-semibold shadow-sm transition-colors"
+            >
+              <Dumbbell className="w-3.5 h-3.5" />
+              <span>Nuovo allenamento</span>
+            </Link>
+
+            <Link
+              href="/nutrition"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface font-sans text-xs font-semibold transition-colors"
+            >
+              <UtensilsCrossed className="w-3.5 h-3.5 text-tertiary" />
+              <span>Diario pasti</span>
+            </Link>
+          </div>
+        </section>
+
+        {/* 2. Three Serene KPI Cards */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {/* Card 1: Calorie oggi */}
           <StatCard
-            title="Energy Equilibrium"
+            title="Calorie oggi"
             icon={Flame}
-            iconColorClass="text-primary"
-            value={caloriesConsumed.toLocaleString()}
-            valueUnit={`/ ${caloriesTarget.toLocaleString()} kcal`}
+            iconColorClass="text-on-tertiary-container"
+            iconBgClass="bg-tertiary-container border-tertiary/25"
+            value={Math.round(caloriesConsumed).toLocaleString('it-IT')}
+            valueUnit={`/ ${Math.round(caloriesTarget).toLocaleString('it-IT')} kcal`}
             trendText={
               caloriesConsumed > 0
-                ? `${caloriesConsumed >= caloriesTarget ? '+' : ''}${
-                    caloriesConsumed - caloriesTarget
-                  } kcal vs target`
-                : 'Nessun log per oggi'
+                ? `${caloriesDiff >= 0 ? '+' : ''}${caloriesDiff.toLocaleString('it-IT')} kcal rispetto al target`
+                : 'Nessun pasto registrato oggi'
             }
             trendIcon={TrendingUp}
-            trendColorClass="text-primary"
+            trendColorClass={
+              caloriesConsumed > 0 ? 'text-primary' : 'text-on-surface-variant'
+            }
             circularGauge={{
               percentage: caloriePercent,
             }}
@@ -194,117 +299,104 @@ export default function DashboardPage() {
               percentage: caloriePercent,
               colorClass: 'bg-primary',
             }}
-            footerLeft={`Target: ${caloriesTarget} kcal`}
+            footerLeft={`Obiettivo: ${Math.round(caloriesTarget).toLocaleString('it-IT')} kcal`}
             footerRight={
-              <span className="text-primary font-medium">
-                {caloriePercent}% completato
+              <span className="font-label-data-sm text-primary font-semibold">
+                {caloriePercent}%
               </span>
             }
           />
 
-          {/* Tile 2: Training Microcycle */}
+          {/* Card 2: Peso attuale con modifica rapida */}
           <StatCard
-            title="Training Microcycle"
-            icon={Dumbbell}
-            iconColorClass="text-secondary"
-            value={
-              workoutsData && workoutsData.length > 0
-                ? String(workoutsData.length)
-                : '0'
-            }
-            valueUnit="/ 5 sessioni"
-            subtitle="Microciclo settimanale"
-            trendText={
-              workoutsData && workoutsData.length > 0
-                ? 'Sessioni completate'
-                : 'Nessuna sessione ancora'
-            }
-            trendColorClass="text-on-surface-variant"
-            statusBadge={
-              workoutsData && workoutsData.length > 0
-                ? {
-                    text: 'In Corso',
-                    icon: Flame,
-                    bgClass: 'bg-surface-container',
-                    colorClass: 'text-tertiary',
-                  }
-                : undefined
-            }
-            footerRight="Target microciclo"
-          />
-
-          {/* Tile 3: Body Mass Metric */}
-          <StatCard
-            title="Body Mass Metric"
+            title="Peso attuale"
             icon={Scale}
             iconColorClass="text-primary"
-            value={
-              latestWeight !== null
-                ? Number.isInteger(Math.round(latestWeight * 100) / 10)
-                  ? latestWeight.toFixed(1)
-                  : latestWeight.toFixed(2)
-                : '--'
-            }
+            iconBgClass="bg-primary/10 border-primary/20"
+            value={latestWeight !== null ? formatDecimalWeight(latestWeight) : '--'}
             valueUnit={latestWeight !== null ? 'kg' : ''}
             trendText={
               latestWeight !== null
-                ? `${Number(netMassLoss) <= 0 ? '' : '+'}${netMassLoss} kg traiettoria`
+                ? `${weightDelta > 0 ? '+' : ''}${netMassLoss} kg nel periodo`
                 : 'Registra la prima pesata'
             }
-            trendIcon={ArrowDown}
-            trendColorClass="text-primary"
+            trendIcon={weightDelta > 0 ? TrendingUp : TrendingDown}
+            trendColorClass={
+              latestWeight !== null ? 'text-primary' : 'text-on-surface-variant'
+            }
             subtitle={
               latestWeight !== null
-                ? `Ultimo rilevamento: ${
-                    Number.isInteger(Math.round(latestWeight * 100) / 10)
-                      ? latestWeight.toFixed(1)
-                      : latestWeight.toFixed(2)
-                  } kg`
-                : 'Nessuna misurazione'
+                ? `Ultimo rilevamento: ${formatDecimalWeight(latestWeight)} kg`
+                : 'Nessuna misurazione ancora'
             }
+            footerLeft="Bilancio corporeo"
             footerRight={
               <button
                 type="button"
                 onClick={() => setIsProfileModalOpen(true)}
-                className="text-[11px] text-primary hover:underline font-sans cursor-pointer font-medium"
+                className="text-xs text-primary hover:text-primary-container font-sans font-semibold cursor-pointer transition-colors"
               >
-                + Aggiorna peso
+                Modifica peso
               </button>
             }
           />
 
-          {/* Tile 4: CNS Readiness Index */}
+          {/* Card 3: Allenamenti della settimana */}
           <StatCard
-            title="CNS Readiness Index"
-            icon={Moon}
-            iconColorClass="text-secondary"
-            value="94%"
-            valueUnit="Readiness"
-            subtitle="Recupero neurale ottimale • HRV 68ms"
+            title="Allenamenti della settimana"
+            icon={Dumbbell}
+            iconColorClass="text-on-secondary-container"
+            iconBgClass="bg-secondary-container border-secondary/25"
+            value={String(weeklyWorkoutsCount)}
+            valueUnit="/ 5 sessioni"
+            subtitle={
+              workoutsData && workoutsData.length > 0
+                ? `${workoutsData.length} sessioni totali registrate`
+                : 'Pronto per la prima sessione'
+            }
+            trendText={
+              weeklyWorkoutsCount > 0
+                ? 'Costanza settimanale attiva'
+                : 'Nessun allenamento questa settimana'
+            }
+            trendColorClass={
+              weeklyWorkoutsCount > 0 ? 'text-primary' : 'text-on-surface-variant'
+            }
             statusBadge={{
-              text: 'Peak State',
-              bgClass: 'bg-secondary/15',
-              colorClass: 'text-secondary',
+              text: weeklyWorkoutsCount > 0 ? 'In ritmo' : 'In attesa',
+              bgClass:
+                weeklyWorkoutsCount > 0
+                  ? 'bg-primary/10'
+                  : 'bg-surface-container',
+              colorClass:
+                weeklyWorkoutsCount > 0
+                  ? 'text-primary'
+                  : 'text-on-surface-variant',
             }}
-            footerRight="Sonno: 8h 12m"
+            footerRight={
+              <Link
+                href="/workouts"
+                className="text-xs text-primary hover:text-primary-container font-sans font-semibold transition-colors"
+              >
+                Vedi schede
+              </Link>
+            }
           />
-        </div>
+        </section>
 
-        {/* 3. Main Telemetry Grid (8 Cols Analytics & 4 Cols Feeds) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg">
-          {/* Left Column: 8 Cols on Desktop */}
-          <div className="lg:col-span-8 flex flex-col gap-space-lg">
-            {/* Trajectory Convergence Graph Panel with live measurements */}
+        {/* 3. Balanced 2-Column Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left Column: ChartWidget + MacroPartition */}
+          <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-6">
             <ChartWidget
               measurements={measurementsData || []}
               onLogWeight={() => setIsProfileModalOpen(true)}
             />
 
-            {/* Nutritional Macro Partitioning Strip */}
             <MacroPartition
               macros={[
                 {
-                  label: 'Protein (4 kcal/g)',
+                  label: 'Proteine',
                   calPerG: '4 kcal/g',
                   currentG: proteinCurrent,
                   targetG: proteinGoal,
@@ -315,7 +407,7 @@ export default function DashboardPage() {
                   barBgClass: 'bg-primary',
                 },
                 {
-                  label: 'Carbohydrates',
+                  label: 'Carboidrati',
                   calPerG: '4 kcal/g',
                   currentG: carbsCurrent,
                   targetG: carbsGoal,
@@ -326,7 +418,7 @@ export default function DashboardPage() {
                   barBgClass: 'bg-secondary',
                 },
                 {
-                  label: 'Lipids / Fats',
+                  label: 'Grassi',
                   calPerG: '9 kcal/g',
                   currentG: fatCurrent,
                   targetG: fatGoal,
@@ -337,13 +429,17 @@ export default function DashboardPage() {
                   barBgClass: 'bg-tertiary',
                 },
               ]}
+              footerNote={
+                nutritionData?.consumed?.fiberDisplay
+                  ? `Fibre oggi: ${nutritionData.consumed.fiberDisplay}`
+                  : 'Calcolato sui pasti registrati oggi'
+              }
               onLogMeal={() => setIsFastCaptureModalOpen(true)}
             />
           </div>
 
-          {/* Right Column: 4 Cols Machine Intelligence & Insights */}
-          <div className="lg:col-span-4 flex flex-col gap-space-lg">
-            {/* AI Automated Insight with Live Data or Fallback */}
+          {/* Right Column: KaizenInsightCard + WorkoutHistoryList + FastCaptureCard */}
+          <div className="lg:col-span-5 xl:col-span-4 flex flex-col gap-6">
             <KaizenInsightCard
               title={insightTitle}
               summary={insightSummary}
@@ -352,37 +448,49 @@ export default function DashboardPage() {
                 latestInsight?.timeframeCode ||
                 (latestInsight?.createdAt
                   ? new Date(latestInsight.createdAt).toLocaleDateString('it-IT')
-                  : undefined)
+                  : 'Oggi')
               }
-              onApply={() => alert('Raccomandazione applicata al piano!')}
-              onDismiss={() => alert('Insight archiviato.')}
+              onApply={() =>
+                showTransientBanner('Suggerimento salvato nei tuoi obiettivi.')
+              }
+              onDismiss={() =>
+                showTransientBanner('Consiglio contrassegnato come letto.')
+              }
             />
 
-            {/* Workout History connected to TanStack Query (no mock items) */}
             <WorkoutHistoryList workouts={formattedWorkouts} />
 
-            {/* Fast Capture Card opening modal */}
-            <FastCaptureCard onCommit={() => setIsFastCaptureModalOpen(true)} />
+            <FastCaptureCard
+              onCommit={() => setIsFastCaptureModalOpen(true)}
+              onOpenModal={() => setIsFastCaptureModalOpen(true)}
+            />
           </div>
         </div>
 
-        {/* 4. Bottom Hardware & Telemetry Diagnostics Ribbon */}
-        <HardwareDiagnosticsRibbon />
+        {/* Quiet Data Portability Access */}
+        <div className="flex justify-end pt-1">
+          <button
+            type="button"
+            onClick={() => setIsPortabilityModalOpen(true)}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low border border-transparent hover:border-outline-variant transition-colors cursor-pointer"
+          >
+            <Database className="w-3.5 h-3.5" />
+            <span>Importa o esporta dati (CSV / JSON)</span>
+          </button>
+        </div>
 
-        {/* 5. Universal CSV & XLSX Portability Modal */}
+        {/* Modals */}
         <CsvPortabilityModal
           isOpen={isPortabilityModalOpen}
           onClose={() => setIsPortabilityModalOpen(false)}
         />
 
-        {/* 6. Profile Settings & Weight Modal */}
         <ProfileSettingsModal
           isOpen={isProfileModalOpen}
           onClose={() => setIsProfileModalOpen(false)}
-          initialWeight={latestWeight || undefined}
+          initialWeight={latestWeight ?? undefined}
         />
 
-        {/* 7. Advanced Fast Capture & Recipes Modal */}
         <AdvancedFastCaptureModal
           isOpen={isFastCaptureModalOpen}
           onClose={() => setIsFastCaptureModalOpen(false)}
@@ -392,3 +500,4 @@ export default function DashboardPage() {
     </AppLayout>
   );
 }
+

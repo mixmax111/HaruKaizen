@@ -11,8 +11,6 @@ import {
   Loader2,
   Camera,
   Layers,
-  FileText,
-  Cpu,
 } from 'lucide-react';
 import { ByokModelCard } from '../../components/ai/ByokModelCard';
 import { DocumentManager } from '../../components/ai/DocumentManager';
@@ -63,46 +61,49 @@ export default function InsightsPage() {
   };
 
   return (
-    <AppLayout>
-      <div className="flex flex-col gap-8 pb-16">
+    <AppLayout breadcrumbs={['HaruKaizen', 'Coach AI']}>
+      <div className="flex flex-col gap-7 max-w-6xl mx-auto pb-16">
         {/* Header Principale */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
-              Sovereign AI Coach & Semi-RAG Engine <Sparkles size={22} className="text-pink-400" />
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface flex items-center gap-2.5">
+              <span>Coach AI e Analisi</span>
+              <Sparkles size={22} className="text-primary shrink-0" />
             </h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Feedback continuo Kaizen, guardrail clinici basati sulle tue analisi del sangue e sandbox per schede protette
+            <p className="text-sm text-on-surface-variant mt-1">
+              Consigli Kaizen sui tuoi progressi, documenti medici di riferimento e bozze di piani da rivedere
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 bg-[#131b26] border border-[#1f2b3d] px-3.5 py-2.5 rounded-xl text-xs text-slate-300 cursor-pointer hover:border-slate-700 transition">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="flex items-center gap-2 bg-surface-container-low border border-outline-variant px-3.5 py-2.5 rounded-xl text-xs text-on-surface cursor-pointer hover:border-primary/40 transition-colors shadow-sm">
               <input
                 type="checkbox"
                 checked={includePhotos}
                 onChange={(e) => setIncludePhotos(e.target.checked)}
-                className="rounded accent-pink-500"
+                className="rounded border-outline-variant accent-primary"
               />
-              <Camera size={15} className="text-pink-400" />
-              <span>Vision Multimodale (Foto)</span>
+              <Camera size={15} className="text-primary" />
+              <span>Includi foto progressi</span>
             </label>
 
             <button
+              type="button"
               onClick={() => setIsPlanModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs shadow-lg shadow-amber-500/10 transition"
+              className="flex items-center gap-2 px-4 py-2.5 bg-secondary-container hover:bg-secondary/20 text-on-secondary-container border border-secondary/30 font-semibold rounded-xl text-xs shadow-sm transition-colors cursor-pointer"
             >
-              <Layers size={16} /> Genera Bozza Sandbox
+              <Layers size={16} /> Genera Bozza Piano
             </button>
 
             <button
+              type="button"
               onClick={handleGenerateOnDemand}
               disabled={generating}
-              className="flex items-center gap-2 px-5 py-2.5 bg-pink-500 hover:bg-pink-600 text-white rounded-xl text-xs font-semibold shadow-lg shadow-pink-500/20 transition disabled:opacity-50"
+              className="flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
             >
               {generating ? (
                 <>
-                  <Loader2 size={16} className="animate-spin" /> Elaborazione Dati...
+                  <Loader2 size={16} className="animate-spin" /> Elaborazione in corso...
                 </>
               ) : (
                 <>
@@ -116,7 +117,7 @@ export default function InsightsPage() {
         {/* 1. Card BYOK & Hybrid Model Selector */}
         <ByokModelCard />
 
-        {/* 2. Medical & Coach Documents Manager (Semi-RAG) */}
+        {/* 2. Medical & Coach Documents Manager */}
         <DocumentManager />
 
         {/* 3. AI Sandbox Drafts Section */}
@@ -124,36 +125,36 @@ export default function InsightsPage() {
 
         {/* 4. Storico Report & Report Settimanale Attivo */}
         <div className="flex flex-col gap-3">
-          <h2 className="text-sm font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
-            <Calendar size={16} className="text-pink-400" /> Report Settimanali Kaizen
+          <h2 className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider flex items-center gap-2">
+            <Calendar size={15} className="text-primary" /> Report Settimanali
           </h2>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Colonna Storico */}
-            <div className="bg-[#131b26] border border-[#1f2b3d] p-5 rounded-2xl flex flex-col gap-3 h-fit shadow-md">
-              <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">
+            <div className="bg-surface-container-low border border-outline-variant p-5 rounded-2xl flex flex-col gap-3 h-fit shadow-sm">
+              <h3 className="text-xs font-semibold text-on-surface uppercase tracking-wider mb-1">
                 Archivio Feedback
               </h3>
               {reports.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4 text-center">Nessun report generato finora.</p>
+                <p className="text-xs text-on-surface-variant py-4 text-center">Nessun report generato finora.</p>
               ) : (
                 reports.map((report) => (
                   <div
                     key={report.id}
                     onClick={() => setActiveReport(report)}
-                    className={`p-3.5 rounded-xl border text-xs cursor-pointer transition ${
+                    className={`p-3.5 rounded-xl border text-xs cursor-pointer transition-colors ${
                       activeReport?.id === report.id
-                        ? 'bg-pink-500/10 border-pink-500/30 text-pink-300'
-                        : 'bg-[#0b0f17] border-slate-800 text-slate-400 hover:text-slate-200'
+                        ? 'bg-primary/10 border-primary/40 text-on-surface'
+                        : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/50'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold">{report.reportType}</span>
-                      <span className="text-[10px] text-slate-500">
+                      <span className="text-[11px] text-on-surface-variant tabular-nums shrink-0">
                         {new Date(report.createdAt).toLocaleDateString('it-IT')}
                       </span>
                     </div>
-                    <p className="text-[10px] text-slate-500 mt-1 truncate">
+                    <p className="text-[11px] text-on-surface-variant mt-1 truncate tabular-nums">
                       Intervallo: {report.timeframeCode}
                     </p>
                   </div>
@@ -166,9 +167,9 @@ export default function InsightsPage() {
               {activeReport ? (
                 <>
                   {/* Checklist Action Items */}
-                  <div className="bg-[#131b26] border border-pink-500/20 p-6 rounded-2xl shadow-xl shadow-pink-500/5">
-                    <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2 mb-3">
-                      <CheckSquare size={18} className="text-pink-400" /> Checklist Obiettivi della Settimana
+                  <div className="bg-surface-container-low border border-outline-variant p-5 sm:p-6 rounded-2xl shadow-sm">
+                    <h3 className="text-sm font-semibold text-on-surface flex items-center gap-2 mb-3.5">
+                      <CheckSquare size={18} className="text-primary" /> Obiettivi della Settimana
                     </h3>
                     <div className="flex flex-col gap-2.5">
                       {activeReport.actionItems?.map((item: string, idx: number) => {
@@ -177,16 +178,16 @@ export default function InsightsPage() {
                           <div
                             key={idx}
                             onClick={() => toggleTask(item)}
-                            className={`p-3 rounded-xl border text-xs flex items-center gap-3 cursor-pointer transition select-none ${
+                            className={`p-3 rounded-xl border text-xs flex items-center gap-3 cursor-pointer transition-colors select-none ${
                               isDone
-                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 line-through'
-                                : 'bg-[#0b0f17] border-slate-800 text-slate-200 hover:border-slate-700'
+                                ? 'bg-primary/10 border-primary/30 text-primary line-through'
+                                : 'bg-surface-container border-outline-variant text-on-surface hover:border-primary/40'
                             }`}
                           >
                             {isDone ? (
-                              <CheckSquare size={16} className="text-emerald-400 shrink-0" />
+                              <CheckSquare size={16} className="text-primary shrink-0" />
                             ) : (
-                              <Square size={16} className="text-slate-500 shrink-0" />
+                              <Square size={16} className="text-outline shrink-0" />
                             )}
                             <span>{item}</span>
                           </div>
@@ -196,18 +197,18 @@ export default function InsightsPage() {
                   </div>
 
                   {/* Dialogo e Feedback Coach */}
-                  <div className="bg-[#131b26] border border-[#1f2b3d] p-6 rounded-2xl">
-                    <h3 className="text-sm font-bold text-slate-200 mb-4">
-                      Analisi Dettagliata & Considerazioni Cliniche
+                  <div className="bg-surface-container-low border border-outline-variant p-5 sm:p-6 rounded-2xl shadow-sm">
+                    <h3 className="text-sm font-semibold text-on-surface mb-3.5">
+                      Analisi e Considerazioni
                     </h3>
-                    <div className="text-xs text-slate-300 leading-relaxed whitespace-pre-line font-sans">
+                    <div className="text-xs sm:text-sm text-on-surface-variant leading-relaxed whitespace-pre-line font-sans">
                       {activeReport.coachMessage}
                     </div>
                   </div>
                 </>
               ) : (
-                <div className="bg-[#131b26] border border-[#1f2b3d] p-12 rounded-2xl text-center text-xs text-slate-500">
-                  Nessun report selezionato. Clicca su "Genera Report Settimanale" per iniziare.
+                <div className="bg-surface-container-low border border-outline-variant p-10 sm:p-12 rounded-2xl text-center text-xs text-on-surface-variant shadow-sm">
+                  Nessun report selezionato. Clicca su &quot;Genera Report Settimanale&quot; per iniziare.
                 </div>
               )}
             </div>

@@ -2,7 +2,8 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Terminal, Shield } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { ThemeToggle } from '../layout/theme-toggle';
 
 interface AuthCardProps {
   title: string;
@@ -14,51 +15,46 @@ interface AuthCardProps {
 
 export function AuthCard({
   title,
-  subtitle = 'Continuous Biometric & Nutritional Telemetry',
-  terminalNodeId = 'NODE: HK-AUTH-SECURE',
+  subtitle = 'Il tuo diario personale per allenamento e nutrizione',
   children,
   footer,
 }: AuthCardProps) {
   return (
-    <div className="min-h-screen relative flex items-center justify-center p-4 bg-zinc-950 text-slate-100 overflow-hidden font-body-md selection:bg-emerald-500 selection:text-black">
-      {/* Background Terminal Scanline & Ambient Flare */}
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[500px] bg-emerald-500/5 blur-[120px] rounded-full" />
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(18,19,26,0)_50%,rgba(0,0,0,0.25)_50%)] bg-[length:100%_4px] pointer-events-none opacity-40" />
+    <div className="min-h-screen relative flex flex-col items-center justify-center p-4 sm:p-6 bg-background text-on-surface overflow-x-hidden font-sans selection:bg-primary/20 selection:text-on-surface">
+      {/* Subtle Botanical Ambient Wash */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
+        <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-[620px] h-[360px] bg-primary/10 blur-[120px] rounded-full" />
+        <div className="absolute bottom-[-80px] right-[-60px] w-[420px] h-[300px] bg-secondary/10 blur-[120px] rounded-full" />
       </div>
 
-      {/* Centered Terminal Modal */}
-      <div className="relative z-10 w-full max-w-lg bg-zinc-900/90 border border-zinc-800 rounded-lg p-6 sm:p-8 shadow-2xl shadow-black/90 backdrop-blur-md">
-        {/* Terminal Header Ribbon */}
-        <div className="flex items-center justify-between pb-4 mb-6 border-b border-zinc-800">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-500/80 inline-block" />
-            <span className="w-2.5 h-2.5 rounded-full bg-yellow-500/80 inline-block" />
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block" />
-            <span className="ml-2 font-mono text-[11px] text-zinc-500">
-              {terminalNodeId}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 font-mono text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>TLS_v1.3_STRICT</span>
-          </div>
-        </div>
+      {/* Top Navigation & Theme Toggle */}
+      <div className="relative z-10 w-full max-w-lg flex items-center justify-between mb-4 px-1">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Torna alla home</span>
+        </Link>
+        <ThemeToggle variant="compact" />
+      </div>
 
-        {/* Title & Brand */}
+      {/* Serene Zen Card */}
+      <div className="relative z-10 w-full max-w-lg bg-surface-container-low border border-outline-variant rounded-2xl p-6 sm:p-8 shadow-sm">
+        {/* Brand & Title */}
         <div className="text-center mb-6">
-          <Link href="/" className="inline-flex items-center gap-2 group mb-2">
-            <div className="w-8 h-8 rounded bg-zinc-800 border border-zinc-700 flex items-center justify-center text-emerald-400">
-              <Terminal className="w-4 h-4" />
+          <Link href="/" className="inline-flex items-center gap-2.5 group mb-4">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-lg transition-transform group-hover:scale-105">
+              <span aria-hidden="true">🌸</span>
             </div>
-            <span className="font-extrabold text-xl tracking-tight text-slate-100 font-mono">
+            <span className="font-display font-semibold text-xl tracking-tight text-on-surface">
               HaruKaizen
             </span>
           </Link>
-          <h1 className="text-lg font-bold tracking-tight text-slate-100 font-mono">
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-on-surface">
             {title}
           </h1>
-          <p className="text-xs text-zinc-400 mt-1 font-mono">
+          <p className="text-sm text-on-surface-variant mt-1.5">
             {subtitle}
           </p>
         </div>
@@ -68,7 +64,7 @@ export function AuthCard({
 
         {/* Footer */}
         {footer && (
-          <div className="mt-6 pt-5 border-t border-zinc-800/80 text-center text-xs text-zinc-400 font-mono">
+          <div className="mt-6 pt-5 border-t border-outline-variant/80 text-center text-xs text-on-surface-variant">
             {footer}
           </div>
         )}
@@ -76,4 +72,3 @@ export function AuthCard({
     </div>
   );
 }
-

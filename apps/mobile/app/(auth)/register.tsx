@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -12,14 +12,18 @@ import {
   ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { COLORS, API_BASE_URL } from '../../src/config';
 import { apiClient, setAuthTokens } from '../../src/services/api';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { AltchaChallenge } from '../../src/components/auth/AltchaChallenge';
 import { solveAltcha, AltchaChallenge as IAltchaChallenge } from '../../src/utils/altchaSolver';
+import { ThemeColors, useThemeColors, useThemeStore } from '../../src/stores/themeStore';
+import { MoonIcon, SakuraIcon, SunIcon } from '../../src/components/ZenIcons';
 
 export default function MobileRegisterScreen() {
   const router = useRouter();
+  const colors = useThemeColors();
+  const toggleTheme = useThemeStore((state) => state.toggleTheme);
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   // Credenziali
   const [email, setEmail] = useState('');
@@ -46,17 +50,17 @@ export default function MobileRegisterScreen() {
 
   const handleRegister = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert('Errore', 'Inserisci email e password.');
+      Alert.alert('Campi mancanti', 'Inserisci email e password.');
       return;
     }
 
     if (password !== confirmPassword) {
-      Alert.alert('Errore', 'Le password inserite non coincidono.');
+      Alert.alert('Controllo password', 'Le password inserite non coincidono.');
       return;
     }
 
     if (password.length < 8) {
-      Alert.alert('Errore', 'La password deve contenere almeno 8 caratteri.');
+      Alert.alert('Password troppo breve', 'La password deve contenere almeno 8 caratteri.');
       return;
     }
 
@@ -66,19 +70,19 @@ export default function MobileRegisterScreen() {
     try {
       let payloadToSubmit = altchaPayload;
 
-      // Se il PoW non è ancora completato, calcolalo automaticamente on-the-fly in ~40ms
+      // Se la verifica non è ancora pronta, calcolala al volo in background
       if (!payloadToSubmit) {
         try {
           const challengeRes = await apiClient.get('/auth/altcha-challenge', { timeout: 10000 });
           const challengeData: IAltchaChallenge = challengeRes.data?.data || challengeRes.data;
           if (!challengeData?.challenge) {
-            throw new Error('Sfida crittografica non ricevuta dal gateway.');
+            throw new Error('Sfida di sicurezza non ricevuta dal server.');
           }
           const { base64Payload } = await solveAltcha(challengeData);
           payloadToSubmit = base64Payload;
           setAltchaPayload(base64Payload);
-        } catch (powErr: any) {
-          throw new Error('Impossibile completare la verifica crittografica anti-bot. Verifica la connessione al server.');
+        } catch {
+          throw new Error('Impossibile completare la verifica anti-bot. Controlla la connessione al server.');
         }
       }
 
@@ -140,24 +144,29 @@ export default function MobileRegisterScreen() {
 
       await hapticFeedback.success();
       Alert.alert(
-        'Inizializzazione Riuscita',
-        'Profilo sovrano creato con successo su HaruKaizen.',
-        [{ text: 'Accedi alla Dashboard', onPress: () => router.replace('/(tabs)') }]
+        'Profilo creato',
+        'Il tuo profilo personale su HaruKaizen è pronto.',
+        [{ text: 'Vai alla Panoramica', onPress: () => router.replace('/(tabs)') }]
       );
     } catch (err: any) {
       const msg =
         err.response?.data?.message ||
         err.response?.data?.error?.message ||
         err.message ||
-        'Errore di connessione al nodo backend o registrazione non riuscita.';
+        'Errore di connessione al server o registrazione non riuscita.';
       // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
       setAltchaPayload('');
       setAltchaResetKey((k) => k + 1);
-      Alert.alert('Registrazione Fallita', msg);
+      Alert.alert('Registrazione non riuscita', msg);
       await hapticFeedback.warning();
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleToggleTheme = async () => {
+    await hapticFeedback.light();
+    await toggleTheme();
   };
 
   return (
@@ -166,36 +175,51 @@ export default function MobileRegisterScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        {/* Terminal Header Ribbon */}
-        <View style={styles.terminalHeader}>
-          <View style={styles.headerDots}>
-            <View style={[styles.dot, { backgroundColor: '#ef4444' }]} />
-            <View style={[styles.dot, { backgroundColor: '#eab308' }]} />
-            <View style={[styles.dot, { backgroundColor: '#10b981' }]} />
-            <Text style={styles.terminalNodeText}>NODE: HK-MOBILE-PROVISION</Text>
-          </View>
-          <View style={styles.tlsBadge}>
-            <View style={styles.pulseDot} />
-            <Text style={styles.tlsText}>TLS_v1.3</Text>
-          </View>
+        {/* Top Bar */}
+        <View style={styles.topBar}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => router.replace('/(auth)/login')}
+          >
+            <Text style={styles.backBtnText}>← Accedi</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.themeToggleBtn}
+            onPress={handleToggleTheme}
+            activeOpacity={0.8}
+          >
+            {colors.isDark ? (
+              <SunIcon size={16} color={colors.secondary} />
+            ) : (
+              <MoonIcon size={16} color={colors.primary} />
+            )}
+            <Text style={styles.themeToggleText}>
+              {colors.isDark ? 'Chiaro' : 'Scuro'}
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Brand & Subtitle */}
         <View style={styles.brandContainer}>
-          <Text style={styles.brandIcon}>🌸</Text>
+          <View style={styles.brandEmblem}>
+            <SakuraIcon size={28} color={colors.tertiary} strokeWidth={1.75} />
+          </View>
           <Text style={styles.brandTitle}>HaruKaizen</Text>
           <Text style={styles.brandSubtitle}>
-            Sovereign Profile & Telemetry Provisioning
+            Crea il tuo spazio personale di benessere
           </Text>
         </View>
 
-        {/* Terminal Card */}
-        <View style={styles.terminalCard}>
-          <Text style={styles.cardHeader}>&gt; INITIALIZE_OPERATOR_IDENTITY</Text>
+        {/* Main Card */}
+        <View style={styles.card}>
+          <Text style={styles.cardHeader}>Nuovo profilo</Text>
+          <Text style={styles.cardSubheader}>
+            Inserisci le tue credenziali e, se desideri, i tuoi dati iniziali.
+          </Text>
 
           {/* Email Input */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>&gt; TARGET_EMAIL *</Text>
+            <Text style={styles.fieldLabel}>Email *</Text>
             <TextInput
               style={[
                 styles.textInput,
@@ -203,8 +227,8 @@ export default function MobileRegisterScreen() {
               ]}
               value={email}
               onChangeText={setEmail}
-              placeholder="operator@harukaizen.local"
-              placeholderTextColor={COLORS.textDim}
+              placeholder="nome@esempio.it"
+              placeholderTextColor={colors.textDim}
               autoCapitalize="none"
               keyboardType="email-address"
               onFocus={() => setIsFocusedEmail(true)}
@@ -214,7 +238,7 @@ export default function MobileRegisterScreen() {
 
           {/* Password Input */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>&gt; SECURE_PASSPHRASE *</Text>
+            <Text style={styles.fieldLabel}>Password *</Text>
             <TextInput
               style={[
                 styles.textInput,
@@ -222,8 +246,8 @@ export default function MobileRegisterScreen() {
               ]}
               value={password}
               onChangeText={setPassword}
-              placeholder="min. 8 caratteri"
-              placeholderTextColor={COLORS.textDim}
+              placeholder="Almeno 8 caratteri"
+              placeholderTextColor={colors.textDim}
               secureTextEntry
               onFocus={() => setIsFocusedPassword(true)}
               onBlur={() => setIsFocusedPassword(false)}
@@ -232,7 +256,7 @@ export default function MobileRegisterScreen() {
 
           {/* Confirm Password */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>&gt; CONFIRM_PASSPHRASE *</Text>
+            <Text style={styles.fieldLabel}>Conferma password *</Text>
             <TextInput
               style={[
                 styles.textInput,
@@ -240,8 +264,8 @@ export default function MobileRegisterScreen() {
               ]}
               value={confirmPassword}
               onChangeText={setConfirmPassword}
-              placeholder="ripeti passphrase"
-              placeholderTextColor={COLORS.textDim}
+              placeholder="Ripeti la password"
+              placeholderTextColor={colors.textDim}
               secureTextEntry
               onFocus={() => setIsFocusedConfirm(true)}
               onBlur={() => setIsFocusedConfirm(false)}
@@ -249,12 +273,16 @@ export default function MobileRegisterScreen() {
           </View>
 
           {/* Sezione Biometria */}
-          <Text style={styles.sectionDivider}>[PARAMETRI BIOMETRICI OPZIONALI]</Text>
+          <View style={styles.dividerRow}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.sectionDivider}>Dati fisici opzionali</Text>
+            <View style={styles.dividerLine} />
+          </View>
 
           <View style={styles.rowFields}>
             {/* Altezza */}
             <View style={[styles.fieldGroup, { flex: 1 }]}>
-              <Text style={styles.fieldLabel}>&gt; ALTEZZA (CM)</Text>
+              <Text style={styles.fieldLabel}>Altezza (cm)</Text>
               <TextInput
                 style={[
                   styles.textInput,
@@ -262,9 +290,9 @@ export default function MobileRegisterScreen() {
                 ]}
                 value={heightCm}
                 onChangeText={setHeightCm}
-                placeholder="178"
-                placeholderTextColor={COLORS.textDim}
-                keyboardType="numeric"
+                placeholder="175"
+                placeholderTextColor={colors.textDim}
+                keyboardType="decimal-pad"
                 onFocus={() => setIsFocusedHeight(true)}
                 onBlur={() => setIsFocusedHeight(false)}
               />
@@ -272,7 +300,7 @@ export default function MobileRegisterScreen() {
 
             {/* Peso */}
             <View style={[styles.fieldGroup, { flex: 1 }]}>
-              <Text style={styles.fieldLabel}>&gt; PESO (KG)</Text>
+              <Text style={styles.fieldLabel}>Peso (kg)</Text>
               <TextInput
                 style={[
                   styles.textInput,
@@ -280,8 +308,8 @@ export default function MobileRegisterScreen() {
                 ]}
                 value={weightKg}
                 onChangeText={setWeightKg}
-                placeholder="75.5"
-                placeholderTextColor={COLORS.textDim}
+                placeholder="72.5"
+                placeholderTextColor={colors.textDim}
                 keyboardType="decimal-pad"
                 onFocus={() => setIsFocusedWeight(true)}
                 onBlur={() => setIsFocusedWeight(false)}
@@ -291,7 +319,7 @@ export default function MobileRegisterScreen() {
 
           {/* Sesso biologico */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>&gt; SESSO BIOLOGICO</Text>
+            <Text style={styles.fieldLabel}>Sesso biologico</Text>
             <View style={styles.sexButtonsRow}>
               <TouchableOpacity
                 style={[
@@ -301,7 +329,7 @@ export default function MobileRegisterScreen() {
                 onPress={() => setSex('M')}
               >
                 <Text style={[styles.sexBtnText, sex === 'M' && styles.sexBtnTextActive]}>
-                  [MASCHIO]
+                  Maschio
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -312,21 +340,21 @@ export default function MobileRegisterScreen() {
                 onPress={() => setSex('F')}
               >
                 <Text style={[styles.sexBtnText, sex === 'F' && styles.sexBtnTextActive]}>
-                  [FEMMINA]
+                  Femmina
                 </Text>
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* Indice di attività */}
+          {/* Livello di attività */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>&gt; LIVELLO ATTIVITÀ FISICA</Text>
+            <Text style={styles.fieldLabel}>Livello di attività settimanale</Text>
             <View style={styles.activityGrid}>
               {[
                 { label: 'Sedentario (1.2)', val: '1.2' },
-                { label: 'Moderato 1-3x (1.375)', val: '1.375' },
-                { label: 'Attivo 3-5x (1.55)', val: '1.55' },
-                { label: 'Intenso 6-7x (1.725)', val: '1.725' },
+                { label: 'Leggero · 1–3 volte/sett. (1.375)', val: '1.375' },
+                { label: 'Moderato · 3–5 volte/sett. (1.55)', val: '1.55' },
+                { label: 'Intenso · 6–7 volte/sett. (1.725)', val: '1.725' },
               ].map((opt) => (
                 <TouchableOpacity
                   key={opt.val}
@@ -349,7 +377,7 @@ export default function MobileRegisterScreen() {
             </View>
           </View>
 
-          {/* Proof-of-Work Challenge */}
+          {/* Verifica Anti-Bot */}
           <AltchaChallenge
             isVerified={Boolean(altchaPayload)}
             resetKey={altchaResetKey}
@@ -361,22 +389,16 @@ export default function MobileRegisterScreen() {
           <TouchableOpacity
             style={[
               styles.btnRegister,
-              isLoading ? styles.btnRegisterDisabled : styles.btnRegisterActive,
+              isLoading && styles.btnRegisterDisabled,
             ]}
             disabled={isLoading}
             onPress={handleRegister}
+            activeOpacity={0.85}
           >
             {isLoading ? (
-              <ActivityIndicator color="#0d0e15" />
+              <ActivityIndicator color={colors.onPrimary} />
             ) : (
-              <Text
-                style={[
-                  styles.btnRegisterText,
-                  styles.btnRegisterTextActive,
-                ]}
-              >
-                [INIZIALIZZA PROFILO NODO]
-              </Text>
+              <Text style={styles.btnRegisterText}>Crea profilo</Text>
             )}
           </TouchableOpacity>
 
@@ -386,7 +408,8 @@ export default function MobileRegisterScreen() {
             onPress={() => router.replace('/(auth)/login')}
           >
             <Text style={styles.switchAuthText}>
-              Hai già un profilo attivo? <Text style={styles.switchAuthLink}>Accedi al Gateway &gt;</Text>
+              Hai già un profilo attivo?{' '}
+              <Text style={styles.switchAuthLink}>Accedi</Text>
             </Text>
           </TouchableOpacity>
         </View>
@@ -394,10 +417,7 @@ export default function MobileRegisterScreen() {
         {/* Footer info */}
         <View style={styles.footer}>
           <Text style={styles.footerText}>
-            Egress: 0.00 B • Zero External Telemetry
-          </Text>
-          <Text style={styles.footerSubtext}>
-            Node Target: {API_BASE_URL}
+            I tuoi dati restano custoditi sul tuo server personale
           </Text>
         </View>
       </ScrollView>
@@ -405,335 +425,234 @@ export default function MobileRegisterScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    padding: 20,
-    paddingTop: 40,
-    paddingBottom: 40,
-  },
-  terminalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272a',
-  },
-  headerDots: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-  },
-  terminalNodeText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-    marginLeft: 6,
-  },
-  tlsBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(78, 222, 163, 0.1)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(78, 222, 163, 0.2)',
-  },
-  pulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.primary,
-  },
-  tlsText: {
-    color: COLORS.primary,
-    fontSize: 10,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-  },
-  brandContainer: {
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  brandIcon: {
-    fontSize: 32,
-    marginBottom: 4,
-  },
-  brandTitle: {
-    color: COLORS.text,
-    fontSize: 22,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-    fontFamily: 'monospace',
-  },
-  brandSubtitle: {
-    color: COLORS.textDim,
-    fontSize: 11,
-    marginTop: 4,
-    fontFamily: 'monospace',
-  },
-  terminalCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-  },
-  cardHeader: {
-    color: COLORS.primary,
-    fontSize: 12,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-    marginBottom: 16,
-  },
-  sectionDivider: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-    marginVertical: 12,
-    letterSpacing: 0.5,
-  },
-  fieldGroup: {
-    marginBottom: 14,
-  },
-  rowFields: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  fieldLabel: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  textInput: {
-    backgroundColor: COLORS.background,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    color: COLORS.text,
-    fontFamily: 'monospace',
-    fontSize: 13,
-  },
-  textInputFocused: {
-    borderColor: COLORS.primary,
-    borderWidth: 1.5,
-  },
-  sexButtonsRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  sexBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    backgroundColor: COLORS.background,
-    alignItems: 'center',
-  },
-  sexBtnActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: 'rgba(78, 222, 163, 0.12)',
-  },
-  sexBtnText: {
-    color: COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  sexBtnTextActive: {
-    color: COLORS.primary,
-  },
-  activityGrid: {
-    gap: 6,
-  },
-  activityChip: {
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    backgroundColor: COLORS.background,
-  },
-  activityChipActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: 'rgba(78, 222, 163, 0.12)',
-  },
-  activityChipText: {
-    color: COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 10,
-  },
-  activityChipTextActive: {
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  altchaContainer: {
-    backgroundColor: COLORS.background,
-    borderRadius: 8,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    marginVertical: 14,
-  },
-  altchaHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  altchaTitle: {
-    color: COLORS.textMuted,
-    fontSize: 10,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-  },
-  altchaStatusText: {
-    color: COLORS.textDim,
-    fontSize: 9,
-    fontFamily: 'monospace',
-  },
-  altchaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  altchaAwaitText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  altchaBtn: {
-    backgroundColor: '#27272a',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  altchaBtnText: {
-    color: COLORS.primary,
-    fontSize: 11,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-  },
-  altchaComputingBox: {
-    gap: 6,
-  },
-  altchaComputeStats: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  altchaComputeText: {
-    color: COLORS.primary,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  altchaNonceText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  progressBarTrack: {
-    height: 5,
-    backgroundColor: '#27272a',
-    borderRadius: 2.5,
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: COLORS.primary,
-  },
-  altchaVerifiedBox: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: 'rgba(78, 222, 163, 0.1)',
-    padding: 8,
-    borderRadius: 6,
-  },
-  altchaVerifiedText: {
-    color: COLORS.primary,
-    fontSize: 11,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-  },
-  altchaHashText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  btnRegister: {
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  btnRegisterDisabled: {
-    backgroundColor: '#27272a',
-    opacity: 0.6,
-  },
-  btnRegisterActive: {
-    backgroundColor: COLORS.primary,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  btnRegisterText: {
-    color: COLORS.textDim,
-    fontSize: 12,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  btnRegisterTextActive: {
-    color: '#0d0e15',
-  },
-  switchAuthBtn: {
-    marginTop: 16,
-    alignItems: 'center',
-  },
-  switchAuthText: {
-    color: COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 11,
-  },
-  switchAuthLink: {
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  footer: {
-    marginTop: 20,
-    alignItems: 'center',
-    gap: 4,
-  },
-  footerText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  footerSubtext: {
-    color: '#52525b',
-    fontSize: 9,
-    fontFamily: 'monospace',
-  },
-});
-
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      padding: 20,
+      paddingTop: 48,
+      paddingBottom: 40,
+    },
+    topBar: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 20,
+    },
+    backBtn: {
+      paddingVertical: 6,
+      paddingHorizontal: 12,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 999,
+    },
+    backBtnText: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    themeToggleBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    themeToggleText: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    brandContainer: {
+      alignItems: 'center',
+      marginBottom: 22,
+    },
+    brandEmblem: {
+      width: 56,
+      height: 56,
+      borderRadius: 18,
+      backgroundColor: colors.sakuraSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 10,
+    },
+    brandTitle: {
+      color: colors.text,
+      fontSize: 26,
+      fontWeight: '700',
+      letterSpacing: -0.4,
+    },
+    brandSubtitle: {
+      color: colors.textMuted,
+      fontSize: 14,
+      marginTop: 4,
+      textAlign: 'center',
+    },
+    card: {
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      padding: 22,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: colors.isDark ? 0.3 : 1,
+      shadowRadius: 14,
+      elevation: 2,
+    },
+    cardHeader: {
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: '700',
+      marginBottom: 4,
+    },
+    cardSubheader: {
+      color: colors.textMuted,
+      fontSize: 13,
+      marginBottom: 18,
+      lineHeight: 19,
+    },
+    dividerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginVertical: 14,
+    },
+    dividerLine: {
+      flex: 1,
+      height: 1,
+      backgroundColor: colors.cardBorder,
+    },
+    sectionDivider: {
+      color: colors.textDim,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    fieldGroup: {
+      marginBottom: 14,
+    },
+    rowFields: {
+      flexDirection: 'row',
+      gap: 12,
+    },
+    fieldLabel: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+      marginBottom: 7,
+    },
+    textInput: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      color: colors.text,
+      fontSize: 15,
+    },
+    textInputFocused: {
+      borderColor: colors.primary,
+      borderWidth: 1.5,
+      backgroundColor: colors.card,
+    },
+    sexButtonsRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    sexBtn: {
+      flex: 1,
+      paddingVertical: 11,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+    },
+    sexBtnActive: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primarySoft,
+    },
+    sexBtnText: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    sexBtnTextActive: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    activityGrid: {
+      gap: 8,
+    },
+    activityChip: {
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      backgroundColor: colors.surface,
+    },
+    activityChipActive: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primarySoft,
+    },
+    activityChipText: {
+      color: colors.textMuted,
+      fontSize: 13,
+    },
+    activityChipTextActive: {
+      color: colors.primary,
+      fontWeight: '600',
+    },
+    btnRegister: {
+      backgroundColor: colors.primary,
+      borderRadius: 16,
+      paddingVertical: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 8,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.2,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    btnRegisterDisabled: {
+      opacity: 0.6,
+    },
+    btnRegisterText: {
+      color: colors.onPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    switchAuthBtn: {
+      marginTop: 18,
+      alignItems: 'center',
+    },
+    switchAuthText: {
+      color: colors.textMuted,
+      fontSize: 13,
+    },
+    switchAuthLink: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    footer: {
+      marginTop: 22,
+      alignItems: 'center',
+    },
+    footerText: {
+      color: colors.textDim,
+      fontSize: 12,
+      textAlign: 'center',
+    },
+  });

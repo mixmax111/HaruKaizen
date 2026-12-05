@@ -86,7 +86,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
         name: 'HaruKaizen Notifiche',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#4edea3',
+        lightColor: '#4F7A65',
       });
     }
 

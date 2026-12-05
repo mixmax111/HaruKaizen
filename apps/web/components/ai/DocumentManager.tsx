@@ -4,7 +4,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '../../lib/api';
 import {
   FileText,
-  Upload,
   Trash2,
   ToggleLeft,
   ToggleRight,
@@ -14,7 +13,6 @@ import {
   Loader2,
   FileUp,
   X,
-  Shield,
 } from 'lucide-react';
 
 interface DocumentItem {
@@ -30,11 +28,11 @@ interface DocumentItem {
 }
 
 const CATEGORY_LABELS: Record<string, { label: string; color: string }> = {
-  BLOODWORK: { label: 'Esami Ematici', color: 'bg-rose-500/10 text-rose-300 border-rose-500/20' },
-  MEDICAL_REPORT: { label: 'Referto Medico', color: 'bg-amber-500/10 text-amber-300 border-amber-500/20' },
-  COACH_PLAN: { label: 'Scheda Coach', color: 'bg-blue-500/10 text-blue-300 border-blue-500/20' },
-  BIOMETRICS: { label: 'Biometria/DEXA', color: 'bg-purple-500/10 text-purple-300 border-purple-500/20' },
-  OTHER: { label: 'Altro Documento', color: 'bg-slate-500/10 text-slate-300 border-slate-500/20' },
+  BLOODWORK: { label: 'Esami Ematici', color: 'bg-error-container text-on-error-container border-error/25' },
+  MEDICAL_REPORT: { label: 'Referto Medico', color: 'bg-tertiary-container text-on-tertiary-container border-tertiary/25' },
+  COACH_PLAN: { label: 'Scheda Coach', color: 'bg-primary/10 text-primary border-primary/25' },
+  BIOMETRICS: { label: 'Biometria / Misure', color: 'bg-secondary-container text-on-secondary-container border-secondary/25' },
+  OTHER: { label: 'Altro Documento', color: 'bg-surface-container text-on-surface-variant border-outline-variant' },
 };
 
 export function DocumentManager() {
@@ -93,7 +91,7 @@ export function DocumentManager() {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
-      setFeedback({ type: 'success', message: 'Documento caricato, testo estratto e aggiunto al Semi-RAG!' });
+      setFeedback({ type: 'success', message: 'Documento caricato e aggiunto al contesto del Coach AI!' });
       setSelectedFile(null);
       setCustomTitle('');
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -101,7 +99,7 @@ export function DocumentManager() {
     } catch (err: any) {
       setFeedback({
         type: 'error',
-        message: err.response?.data?.message || 'Errore durante il caricamento o parsing del documento.',
+        message: err.response?.data?.message || 'Errore durante il caricamento o la lettura del documento.',
       });
     } finally {
       setUploading(false);
@@ -115,12 +113,12 @@ export function DocumentManager() {
         prev.map((d) => (d.id === id ? { ...d, isActiveInRag: !d.isActiveInRag } : d))
       );
     } catch (err: any) {
-      console.error('Errore toggle RAG:', err);
+      console.error('Errore toggle contesto:', err);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Sei sicuro di voler rimuovere questo documento dalla base di conoscenza AI?')) return;
+    if (!confirm('Sei sicuro di voler rimuovere questo documento dalla memoria del Coach AI?')) return;
     try {
       await apiClient.delete(`/documents/${id}`);
       setDocuments((prev) => prev.filter((d) => d.id !== id));
@@ -143,25 +141,25 @@ export function DocumentManager() {
     .reduce((sum, d) => sum + (d.tokenEstimate || 0), 0);
 
   return (
-    <div className="bg-[#131b26] border border-[#1f2b3d] p-6 rounded-2xl flex flex-col gap-6 shadow-xl">
+    <div className="bg-surface-container-low border border-outline-variant p-5 sm:p-6 rounded-2xl flex flex-col gap-6 shadow-sm">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-blue-500/10 border border-blue-500/20 text-blue-400 rounded-xl">
+          <div className="p-2.5 bg-secondary-container border border-secondary/25 text-on-secondary-container rounded-xl shrink-0">
             <FileText size={20} />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              Cartella Clinica & Schede (Semi-RAG Pipeline)
+            <h3 className="text-sm font-semibold text-on-surface">
+              Documenti Clinici e Schede
             </h3>
-            <p className="text-[11px] text-slate-400">
-              Carica analisi ematiche, referti o vecchie schede PDF/MD/TXT. Il testo estratto guiderà il Coach con parametri clinici.
+            <p className="text-xs text-on-surface-variant">
+              Carica analisi del sangue, referti o schede precedenti (PDF, Markdown, TXT) per personalizzare i consigli del Coach
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <span className="text-[11px] px-3 py-1 bg-slate-800/80 text-slate-300 border border-slate-700/60 rounded-full font-mono">
-            ~{totalTokens.toLocaleString()} token attivi in RAG
+        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+          <span className="text-[11px] px-3 py-1 bg-surface-container text-on-surface-variant border border-outline-variant rounded-full tabular-nums">
+            ~{totalTokens.toLocaleString()} token attivi
           </span>
         </div>
       </div>
@@ -170,8 +168,8 @@ export function DocumentManager() {
         <div
           className={`p-3 rounded-xl text-xs flex items-center gap-2 border ${
             feedback.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              ? 'bg-primary/10 border-primary/30 text-primary'
+              : 'bg-error-container border-error/30 text-on-error-container'
           }`}
         >
           {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
@@ -180,25 +178,25 @@ export function DocumentManager() {
       )}
 
       {/* Upload Box */}
-      <form onSubmit={handleUpload} className="bg-[#0b0f17] border border-[#1f2b3d] p-4 rounded-xl flex flex-col gap-3">
+      <form onSubmit={handleUpload} className="bg-surface-container border border-outline-variant p-4 rounded-xl flex flex-col gap-3">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label className="text-[11px] font-semibold text-slate-400 mb-1 block">Titolo Documento</label>
+            <label className="text-[11px] font-semibold text-on-surface-variant mb-1 block">Titolo Documento</label>
             <input
               type="text"
               placeholder="es. Esami del Sangue Ottobre 2026"
               value={customTitle}
               onChange={(e) => setCustomTitle(e.target.value)}
-              className="w-full bg-[#131b26] border border-[#1f2b3d] text-slate-200 text-xs rounded-lg p-2.5 focus:outline-none focus:border-pink-500"
+              className="w-full bg-surface-container-low border border-outline-variant text-on-surface placeholder:text-outline text-xs rounded-xl p-2.5 focus:outline-none focus:border-primary"
             />
           </div>
 
           <div>
-            <label className="text-[11px] font-semibold text-slate-400 mb-1 block">Categoria Documento</label>
+            <label className="text-[11px] font-semibold text-on-surface-variant mb-1 block">Categoria Documento</label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full bg-[#131b26] border border-[#1f2b3d] text-slate-200 text-xs rounded-lg p-2.5 focus:outline-none focus:border-pink-500"
+              className="w-full bg-surface-container-low border border-outline-variant text-on-surface text-xs rounded-xl p-2.5 focus:outline-none focus:border-primary"
             >
               <option value="BLOODWORK">Esami Ematici / Analisi del Sangue</option>
               <option value="MEDICAL_REPORT">Referto Medico / Visita Specialistica</option>
@@ -209,33 +207,33 @@ export function DocumentManager() {
           </div>
 
           <div>
-            <label className="text-[11px] font-semibold text-slate-400 mb-1 block">Seleziona File (.pdf, .md, .txt)</label>
+            <label className="text-[11px] font-semibold text-on-surface-variant mb-1 block">Seleziona File (.pdf, .md, .txt)</label>
             <input
               type="file"
               ref={fileInputRef}
               accept=".pdf,.md,.txt,text/plain,text/markdown,application/pdf"
               onChange={handleFileSelect}
-              className="w-full text-xs text-slate-400 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-blue-500/20 file:text-blue-300 hover:file:bg-blue-500/30 cursor-pointer"
+              className="w-full text-xs text-on-surface-variant file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-semibold file:bg-primary/15 file:text-primary hover:file:bg-primary/25 cursor-pointer"
             />
           </div>
         </div>
 
-        <div className="flex justify-between items-center pt-2">
-          <p className="text-[10px] text-slate-500">
-            * I file vengono elaborati localmente in RAM con estrazione testo automatica e sanificazione anti-overflow.
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 pt-2">
+          <p className="text-[11px] text-on-surface-variant">
+            Viene estratto solo il testo utile per guidare i suggerimenti clinici.
           </p>
           <button
             type="submit"
             disabled={!selectedFile || uploading}
-            className="flex items-center gap-2 px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-md shadow-blue-500/20 transition disabled:opacity-40"
+            className="flex items-center justify-center gap-2 px-5 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold shadow-sm transition-colors disabled:opacity-40 cursor-pointer shrink-0"
           >
             {uploading ? (
               <>
-                <Loader2 size={14} className="animate-spin" /> Elaborazione & Iniezione RAG...
+                <Loader2 size={14} className="animate-spin" /> Elaborazione in corso...
               </>
             ) : (
               <>
-                <FileUp size={14} /> Carica nel RAG
+                <FileUp size={14} /> Carica Documento
               </>
             )}
           </button>
@@ -243,18 +241,18 @@ export function DocumentManager() {
       </form>
 
       {/* Lista Documenti */}
-      <div className="flex flex-col gap-2">
-        <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-          Documenti Attivi nella Memoria Clinica ({documents.length})
+      <div className="flex flex-col gap-2.5">
+        <h4 className="text-xs font-semibold text-on-surface uppercase tracking-wider tabular-nums">
+          Documenti Salvati ({documents.length})
         </h4>
 
         {loading ? (
-          <div className="py-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-            <Loader2 size={16} className="animate-spin" /> Caricamento documenti in corso...
+          <div className="py-8 text-center text-xs text-on-surface-variant flex items-center justify-center gap-2">
+            <Loader2 size={16} className="animate-spin text-primary" /> Caricamento documenti in corso...
           </div>
         ) : documents.length === 0 ? (
-          <div className="py-8 text-center text-xs text-slate-500 bg-[#0b0f17] border border-dashed border-[#1f2b3d] rounded-xl">
-            Nessun documento caricato finora. Carica il tuo primo PDF per attivare i guardrail clinici personalizzati.
+          <div className="py-8 text-center text-xs text-on-surface-variant bg-surface-container border border-dashed border-outline-variant rounded-xl px-4">
+            Nessun documento caricato finora. Aggiungi un referto o una scheda per arricchire i consigli del Coach.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5">
@@ -263,53 +261,53 @@ export function DocumentManager() {
               return (
                 <div
                   key={doc.id}
-                  className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
+                  className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
                     doc.isActiveInRag
-                      ? 'bg-[#0b0f17] border-[#1f2b3d]'
-                      : 'bg-[#0b0f17]/40 border-slate-900 opacity-60'
+                      ? 'bg-surface-container border-outline-variant'
+                      : 'bg-surface-container/50 border-outline-variant/60 opacity-65'
                   }`}
                 >
-                  <div className="flex items-start gap-3">
-                    <div className="p-2 bg-slate-800 text-slate-300 rounded-lg shrink-0 mt-0.5">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="p-2 bg-surface-container-low border border-outline-variant text-on-surface-variant rounded-lg shrink-0 mt-0.5">
                       <FileText size={16} />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-semibold text-slate-200">{doc.title}</span>
+                        <span className="text-xs font-semibold text-on-surface">{doc.title}</span>
                         <span
                           className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${catConfig.color}`}
                         >
                           {catConfig.label}
                         </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-surface-container-low border border-outline-variant text-on-surface-variant tabular-nums">
                           ~{doc.tokenEstimate} token
                         </span>
                       </div>
-                      <p className="text-[10px] text-slate-500 mt-0.5">
-                        File: {doc.originalFilename} • Caricato il {new Date(doc.createdAt).toLocaleDateString('it-IT')}
+                      <p className="text-[11px] text-on-surface-variant mt-0.5 truncate tabular-nums">
+                        File: {doc.originalFilename} • {new Date(doc.createdAt).toLocaleDateString('it-IT')}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-auto">
+                  <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
                     <button
                       type="button"
                       onClick={() => handleToggleRag(doc.id)}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer ${
                         doc.isActiveInRag
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20 hover:bg-emerald-500/20'
-                          : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200'
+                          ? 'bg-primary/10 text-primary border-primary/25 hover:bg-primary/15'
+                          : 'bg-surface-container-low text-on-surface-variant border-outline-variant hover:text-on-surface'
                       }`}
-                      title="Attiva/Disattiva inclusione nel contesto dei prompt AI"
+                      title="Attiva o disattiva l'uso di questo documento nei consigli AI"
                     >
                       {doc.isActiveInRag ? (
                         <>
-                          <ToggleRight size={16} className="text-emerald-400" />
-                          <span>Incluso nel RAG</span>
+                          <ToggleRight size={16} className="text-primary" />
+                          <span>Attivo</span>
                         </>
                       ) : (
                         <>
-                          <ToggleLeft size={16} className="text-slate-500" />
+                          <ToggleLeft size={16} className="text-outline" />
                           <span>Escluso</span>
                         </>
                       )}
@@ -318,8 +316,9 @@ export function DocumentManager() {
                     <button
                       type="button"
                       onClick={() => handleViewDetails(doc.id)}
-                      className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition"
+                      className="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high rounded-lg transition-colors cursor-pointer"
                       title="Visualizza testo estratto"
+                      aria-label="Visualizza testo estratto"
                     >
                       <Eye size={16} />
                     </button>
@@ -327,8 +326,9 @@ export function DocumentManager() {
                     <button
                       type="button"
                       onClick={() => handleDelete(doc.id)}
-                      className="p-1.5 text-rose-400 hover:text-rose-200 hover:bg-rose-500/10 rounded-lg transition"
+                      className="p-1.5 text-outline hover:text-error hover:bg-error-container/60 rounded-lg transition-colors cursor-pointer"
                       title="Elimina documento"
+                      aria-label="Elimina documento"
                     >
                       <Trash2 size={16} />
                     </button>
@@ -342,31 +342,38 @@ export function DocumentManager() {
 
       {/* Modal Visualizzazione Testo Estratto */}
       {activeModalDoc && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#131b26] border border-[#1f2b3d] rounded-2xl max-w-2xl w-full max-h-[80vh] flex flex-col shadow-2xl">
-            <div className="p-4 border-b border-[#1f2b3d] flex items-center justify-between">
-              <div>
-                <h4 className="text-sm font-bold text-slate-100">{activeModalDoc.title}</h4>
-                <p className="text-[11px] text-slate-400 font-mono">
+        <div
+          className="fixed inset-0 z-50 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setActiveModalDoc(null)}
+        >
+          <div
+            className="bg-surface-container border border-outline-variant text-on-surface rounded-2xl max-w-2xl w-full max-h-[80vh] flex flex-col shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-5 border-b border-outline-variant flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-on-surface truncate">{activeModalDoc.title}</h4>
+                <p className="text-xs text-on-surface-variant tabular-nums truncate">
                   {activeModalDoc.originalFilename} • ~{activeModalDoc.tokenEstimate} token stimati
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveModalDoc(null)}
-                className="p-1 text-slate-400 hover:text-slate-200 rounded-lg"
+                aria-label="Chiudi"
+                className="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high rounded-xl transition-colors cursor-pointer shrink-0"
               >
                 <X size={18} />
               </button>
             </div>
-            <div className="p-4 overflow-y-auto font-mono text-xs text-slate-300 whitespace-pre-wrap leading-relaxed bg-[#0b0f17]">
+            <div className="p-4 sm:p-5 overflow-y-auto font-sans text-xs text-on-surface whitespace-pre-wrap leading-relaxed bg-surface-container-low">
               {activeModalDoc.extractedMarkdown || 'Nessun contenuto testuale disponibile.'}
             </div>
-            <div className="p-3 border-t border-[#1f2b3d] flex justify-end">
+            <div className="p-3.5 border-t border-outline-variant flex justify-end">
               <button
                 type="button"
                 onClick={() => setActiveModalDoc(null)}
-                className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg"
+                className="px-4 py-2 bg-surface-container-low hover:bg-surface-container-high border border-outline-variant text-on-surface text-xs font-medium rounded-xl transition-colors cursor-pointer"
               >
                 Chiudi
               </button>

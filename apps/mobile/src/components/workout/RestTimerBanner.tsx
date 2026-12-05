@@ -1,14 +1,12 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  Platform,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
-import { COLORS } from '../../config';
 import { hapticFeedback } from '../../utils/haptics';
+import { ThemeColors, useThemeColors } from '../../stores/themeStore';
 
 interface RestTimerBannerProps {
   isRunning: boolean;
@@ -31,6 +29,9 @@ export function RestTimerBanner({
   onSubtractSeconds,
   onSkip,
 }: RestTimerBannerProps) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   if (!isRunning && secondsRemaining <= 0) return null;
 
   const handleAdd = async () => {
@@ -52,38 +53,38 @@ export function RestTimerBanner({
 
   return (
     <View style={styles.bannerContainer}>
-      {/* Top Thin Progress Bar */}
+      {/* Barra di progresso sottile */}
       <View style={styles.progressBarBackground}>
         <View style={[styles.progressBarFill, { width: `${progressPercent}%` }]} />
       </View>
 
       <View style={styles.hudRow}>
-        {/* Left Timer Info */}
+        {/* Info Timer */}
         <View style={styles.timerInfo}>
           <View style={styles.statusIndicator}>
             <View style={styles.pulseDot} />
-            <Text style={styles.hudLabel}>REST_INTERVAL</Text>
+            <Text style={styles.hudLabel}>Recupero</Text>
           </View>
           <Text style={styles.timerText}>{formattedTime}</Text>
           {exerciseName ? (
             <Text style={styles.exerciseText} numberOfLines={1}>
-              Next: {exerciseName}
+              Prossimo: {exerciseName}
             </Text>
           ) : null}
         </View>
 
-        {/* Right Action Controls: -15s, +15s, [SKIP] */}
+        {/* Controlli rapidi */}
         <View style={styles.controlsRow}>
-          <TouchableOpacity style={styles.btnAdjust} onPress={handleSub}>
+          <TouchableOpacity style={styles.btnAdjust} onPress={handleSub} activeOpacity={0.8}>
             <Text style={styles.btnAdjustText}>-15s</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.btnAdjust} onPress={handleAdd}>
+          <TouchableOpacity style={styles.btnAdjust} onPress={handleAdd} activeOpacity={0.8}>
             <Text style={styles.btnAdjustText}>+15s</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.btnSkip} onPress={handleSkip}>
-            <Text style={styles.btnSkipText}>[SKIP]</Text>
+          <TouchableOpacity style={styles.btnSkip} onPress={handleSkip} activeOpacity={0.8}>
+            <Text style={styles.btnSkipText}>Salta</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -91,106 +92,105 @@ export function RestTimerBanner({
   );
 }
 
-const styles = StyleSheet.create({
-  bannerContainer: {
-    position: 'absolute',
-    bottom: 12,
-    left: 12,
-    right: 12,
-    backgroundColor: '#12131a',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#27272a',
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 10,
-    elevation: 8,
-    zIndex: 999,
-  },
-  progressBarBackground: {
-    height: 3,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    width: '100%',
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: COLORS.primary,
-  },
-  hudRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  timerInfo: {
-    flex: 1,
-    marginRight: 10,
-  },
-  statusIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 2,
-  },
-  pulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.primary,
-    marginRight: 6,
-  },
-  hudLabel: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  timerText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#ffffff',
-    fontSize: 20,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-  },
-  exerciseText: {
-    color: '#9ca3af',
-    fontSize: 11,
-    marginTop: 1,
-  },
-  controlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  btnAdjust: {
-    backgroundColor: '#1e1f26',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  btnAdjustText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#e4e4e7',
-    fontSize: 11,
-    fontWeight: 'bold',
-  },
-  btnSkip: {
-    backgroundColor: 'rgba(239,68,68,0.15)',
-    borderWidth: 1,
-    borderColor: '#ef4444',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  btnSkipText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#f87171',
-    fontSize: 11,
-    fontWeight: 'bold',
-  },
-});
-
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    bannerContainer: {
+      position: 'absolute',
+      bottom: 14,
+      left: 14,
+      right: 14,
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.cardBorderGlow,
+      overflow: 'hidden',
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: colors.isDark ? 0.35 : 0.9,
+      shadowRadius: 14,
+      elevation: 6,
+      zIndex: 999,
+    },
+    progressBarBackground: {
+      height: 4,
+      backgroundColor: colors.cardContainer,
+      width: '100%',
+    },
+    progressBarFill: {
+      height: '100%',
+      backgroundColor: colors.primary,
+      borderRadius: 999,
+    },
+    hudRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+    },
+    timerInfo: {
+      flex: 1,
+      marginRight: 10,
+    },
+    statusIndicator: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 2,
+    },
+    pulseDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      backgroundColor: colors.primary,
+      marginRight: 6,
+    },
+    hudLabel: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    timerText: {
+      color: colors.text,
+      fontSize: 22,
+      fontWeight: '700',
+      letterSpacing: -0.3,
+      fontVariant: ['tabular-nums'],
+    },
+    exerciseText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    controlsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    btnAdjust: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+      borderRadius: 999,
+    },
+    btnAdjustText: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    btnSkip: {
+      backgroundColor: colors.dangerSoft,
+      borderWidth: 1,
+      borderColor: colors.danger,
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: 999,
+    },
+    btnSkipText: {
+      color: colors.danger,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+  });

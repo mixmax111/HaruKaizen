@@ -6,12 +6,9 @@ import {
   Layers,
   Dumbbell,
   Apple,
-  AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   Loader2,
-  Calendar,
-  Sparkles,
   ShieldAlert,
 } from 'lucide-react';
 
@@ -98,39 +95,39 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
       setWorkoutDrafts(data.workoutDrafts || []);
       setDietDrafts(data.dietDrafts || []);
     } catch (err: any) {
-      console.warn('Errore caricamento bozze sandbox:', err);
+      console.warn('Errore caricamento bozze:', err);
     } finally {
       setLoading(false);
     }
   };
 
   const handlePromoteWorkout = async (id: string) => {
-    if (!confirm('Vuoi promuovere questa bozza a Scheda di Allenamento attiva?')) return;
+    if (!confirm('Vuoi attivare questa bozza come scheda di allenamento?')) return;
     setPromotingId(id);
     setStatusMessage(null);
     try {
       await apiClient.patch(`/ai/workout-plans/${id}/promote`);
-      setStatusMessage('Scheda di allenamento promossa con successo a piano operativo (AI_APPLIED)!');
+      setStatusMessage('Scheda di allenamento attivata con successo!');
       await fetchDrafts();
       if (onRefreshNeeded) onRefreshNeeded();
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Errore durante la promozione del piano.');
+      alert(err.response?.data?.message || 'Errore durante l\'attivazione del piano.');
     } finally {
       setPromotingId(null);
     }
   };
 
   const handlePromoteDiet = async (id: string) => {
-    if (!confirm('Vuoi promuovere questa bozza a Piano Nutrizionale attivo?')) return;
+    if (!confirm('Vuoi attivare questa bozza come piano alimentare?')) return;
     setPromotingId(id);
     setStatusMessage(null);
     try {
       await apiClient.patch(`/ai/diet-plans/${id}/promote`);
-      setStatusMessage('Piano alimentare promosso con successo a piano operativo (AI_APPLIED)!');
+      setStatusMessage('Piano alimentare attivato con successo!');
       await fetchDrafts();
       if (onRefreshNeeded) onRefreshNeeded();
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Errore durante la promozione del piano.');
+      alert(err.response?.data?.message || 'Errore durante l\'attivazione del piano.');
     } finally {
       setPromotingId(null);
     }
@@ -139,63 +136,65 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
   const currentCount = activeTab === 'workout' ? workoutDrafts.length : dietDrafts.length;
 
   return (
-    <div className="bg-[#131b26] border border-[#1f2b3d] p-6 rounded-2xl flex flex-col gap-6 shadow-xl">
+    <div className="bg-surface-container-low border border-outline-variant p-5 sm:p-6 rounded-2xl flex flex-col gap-6 shadow-sm">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-xl">
+          <div className="p-2.5 bg-tertiary-container border border-tertiary/25 text-on-tertiary-container rounded-xl shrink-0">
             <Layers size={20} />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              Sandbox Drafts Isolati (AI_DRAFT)
+            <h3 className="text-sm font-semibold text-on-surface">
+              Bozze Piani AI
             </h3>
-            <p className="text-[11px] text-slate-400">
-              I piani generati dall'AI rimangono isolati in sandbox protetta finché non decidi esplicitamente di promuoverli.
+            <p className="text-xs text-on-surface-variant">
+              I piani proposti dal Coach restano in bozza finché non scegli esplicitamente di attivarli
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-[#0b0f17] p-1 rounded-xl border border-[#1f2b3d]">
+        <div className="flex items-center gap-1 bg-surface-container p-1 rounded-xl border border-outline-variant self-start sm:self-auto shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('workout')}
-            className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+            className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               activeTab === 'workout'
-                ? 'bg-amber-500 text-slate-950 font-bold shadow'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-primary text-on-primary shadow-sm'
+                : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            <Dumbbell size={14} /> Allenamento ({workoutDrafts.length})
+            <Dumbbell size={14} />
+            <span className="tabular-nums">Allenamento ({workoutDrafts.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('diet')}
-            className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+            className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               activeTab === 'diet'
-                ? 'bg-amber-500 text-slate-950 font-bold shadow'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-primary text-on-primary shadow-sm'
+                : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            <Apple size={14} /> Dieta ({dietDrafts.length})
+            <Apple size={14} />
+            <span className="tabular-nums">Dieta ({dietDrafts.length})</span>
           </button>
         </div>
       </div>
 
       {statusMessage && (
-        <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 rounded-xl text-xs flex items-center gap-2">
-          <CheckCircle2 size={16} />
+        <div className="p-3 bg-primary/10 border border-primary/30 text-primary rounded-xl text-xs flex items-center gap-2">
+          <CheckCircle2 size={16} className="shrink-0" />
           <span>{statusMessage}</span>
         </div>
       )}
 
       {loading ? (
-        <div className="py-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-          <Loader2 size={16} className="animate-spin" /> Caricamento bozze sandbox...
+        <div className="py-8 text-center text-xs text-on-surface-variant flex items-center justify-center gap-2">
+          <Loader2 size={16} className="animate-spin text-primary" /> Caricamento bozze in corso...
         </div>
       ) : currentCount === 0 ? (
-        <div className="py-8 text-center text-xs text-slate-500 bg-[#0b0f17] border border-dashed border-[#1f2b3d] rounded-xl">
-          Nessuna bozza isolata di {activeTab === 'workout' ? 'allenamento' : 'nutrizione'} presente.
-          Usa i pulsanti in alto per generare la tua prima proposta con l'AI.
+        <div className="py-8 text-center text-xs text-on-surface-variant bg-surface-container border border-dashed border-outline-variant rounded-xl px-4">
+          Nessuna bozza di {activeTab === 'workout' ? 'allenamento' : 'nutrizione'} presente.
+          Usa il pulsante &quot;Genera Bozza Piano&quot; in alto per creare la tua prima proposta.
         </div>
       ) : activeTab === 'workout' ? (
         /* Workout Drafts */
@@ -203,18 +202,18 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
           {workoutDrafts.map((draft) => (
             <div
               key={draft.id}
-              className="bg-[#0b0f17] border border-[#1f2b3d] rounded-2xl p-5 flex flex-col gap-4 shadow-md"
+              className="bg-surface-container border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-4"
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1f2b3d] pb-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-outline-variant pb-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-sm font-bold text-slate-100">{draft.name}</h4>
-                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30">
-                      Sandbox Draft
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="text-sm font-semibold text-on-surface">{draft.name}</h4>
+                    <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-tertiary-container text-on-tertiary-container border border-tertiary/30">
+                      In bozza
                     </span>
                   </div>
-                  <p className="text-[10px] text-slate-500 mt-0.5">
-                    Generato il {new Date(draft.createdAt).toLocaleString('it-IT')}
+                  <p className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums">
+                    Creato il {new Date(draft.createdAt).toLocaleString('it-IT')}
                   </p>
                 </div>
 
@@ -222,45 +221,38 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
                   type="button"
                   onClick={() => handlePromoteWorkout(draft.id)}
                   disabled={promotingId === draft.id}
-                  className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-emerald-500/20 transition disabled:opacity-50"
+                  className="flex items-center justify-center gap-2 px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer shrink-0"
                 >
                   {promotingId === draft.id ? (
                     <>
-                      <Loader2 size={14} className="animate-spin" /> Promozione in corso...
+                      <Loader2 size={14} className="animate-spin" /> Attivazione in corso...
                     </>
                   ) : (
                     <>
-                      <ArrowUpRight size={14} /> Promuovi a Piano Attivo
+                      <ArrowUpRight size={14} /> Attiva Scheda
                     </>
                   )}
                 </button>
               </div>
 
-              {/* High-Visibility Clinical Warning Banner (Coral #ffb2b7) */}
+              {/* Clinical Warning Banner */}
               {draft.clinicalWarning && (
-                <div
-                  className="p-4 rounded-xl border flex items-start gap-3"
-                  style={{
-                    backgroundColor: 'rgba(80, 15, 20, 0.45)',
-                    borderColor: '#ffb2b7',
-                    color: '#ffb2b7',
-                  }}
-                >
-                  <ShieldAlert size={20} className="shrink-0 mt-0.5" style={{ color: '#ffb2b7' }} />
+                <div className="p-4 rounded-xl bg-error-container border border-error/40 text-on-error-container flex items-start gap-3">
+                  <ShieldAlert size={20} className="shrink-0 mt-0.5 text-error" />
                   <div className="text-xs">
-                    <p className="font-bold uppercase tracking-wider text-[11px] mb-1">
-                      Avviso Clinico di Sicurezza (Clinical Guardrail)
+                    <p className="font-semibold uppercase tracking-wider text-[11px] mb-1">
+                      Avviso Clinico di Sicurezza
                     </p>
-                    <p className="leading-relaxed opacity-95">{draft.clinicalWarning}</p>
+                    <p className="leading-relaxed">{draft.clinicalWarning}</p>
                   </div>
                 </div>
               )}
 
               {/* AI Reasoning */}
               {draft.aiReasoning && (
-                <div className="p-3.5 bg-[#131b26] border border-[#1f2b3d] rounded-xl text-xs text-slate-300">
-                  <span className="font-bold text-pink-400 block mb-1">Motivazione Scientifica del Coach:</span>
-                  <p className="leading-relaxed whitespace-pre-line text-[11px] text-slate-300">{draft.aiReasoning}</p>
+                <div className="p-3.5 bg-surface-container-low border border-outline-variant rounded-xl text-xs text-on-surface-variant">
+                  <span className="font-semibold text-primary block mb-1">Motivazione del Coach:</span>
+                  <p className="leading-relaxed whitespace-pre-line text-xs text-on-surface-variant">{draft.aiReasoning}</p>
                 </div>
               )}
 
@@ -269,13 +261,13 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
                 {draft.workoutDays.map((day) => (
                   <div
                     key={day.id}
-                    className="bg-[#131b26]/70 border border-[#1f2b3d] p-3.5 rounded-xl flex flex-col gap-2.5"
+                    className="bg-surface-container-low border border-outline-variant p-3.5 rounded-xl flex flex-col gap-2.5"
                   >
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                      <span className="text-xs font-bold text-slate-200">
+                    <div className="flex items-center justify-between border-b border-outline-variant/70 pb-2">
+                      <span className="text-xs font-semibold text-on-surface tabular-nums">
                         Giorno {day.orderIndex}: {day.name}
                       </span>
-                      <span className="text-[10px] text-slate-500 font-mono">
+                      <span className="text-[11px] text-on-surface-variant tabular-nums">
                         {day.exercises.length} esercizi
                       </span>
                     </div>
@@ -284,15 +276,15 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
                       {day.exercises.map((ex) => (
                         <div
                           key={ex.id}
-                          className="p-2.5 bg-[#0b0f17] border border-slate-800/80 rounded-lg text-xs flex flex-col gap-1"
+                          className="p-2.5 bg-surface-container border border-outline-variant/80 rounded-xl text-xs flex flex-col gap-1"
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-slate-200">{ex.exercise.name}</span>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 uppercase">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-on-surface">{ex.exercise.name}</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant uppercase shrink-0">
                               {ex.exercise.category}
                             </span>
                           </div>
-                          <div className="flex items-center gap-3 text-[11px] text-slate-400 font-mono">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant tabular-nums">
                             <span>{ex.sets} serie × {ex.repsTarget}</span>
                             {ex.weightTarget && <span>• {ex.weightTarget}</span>}
                             <span>• Riposo: {ex.restSeconds}s</span>
@@ -312,18 +304,18 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
           {dietDrafts.map((draft) => (
             <div
               key={draft.id}
-              className="bg-[#0b0f17] border border-[#1f2b3d] rounded-2xl p-5 flex flex-col gap-4 shadow-md"
+              className="bg-surface-container border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-4"
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1f2b3d] pb-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-outline-variant pb-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-sm font-bold text-slate-100">{draft.name}</h4>
-                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                      Sandbox Draft
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="text-sm font-semibold text-on-surface">{draft.name}</h4>
+                    <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-tertiary-container text-on-tertiary-container border border-tertiary/30">
+                      In bozza
                     </span>
                   </div>
-                  <p className="text-[10px] text-slate-500 mt-0.5">
-                    Generato il {new Date(draft.createdAt).toLocaleString('it-IT')}
+                  <p className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums">
+                    Creato il {new Date(draft.createdAt).toLocaleString('it-IT')}
                   </p>
                 </div>
 
@@ -331,53 +323,46 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
                   type="button"
                   onClick={() => handlePromoteDiet(draft.id)}
                   disabled={promotingId === draft.id}
-                  className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-emerald-500/20 transition disabled:opacity-50"
+                  className="flex items-center justify-center gap-2 px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer shrink-0"
                 >
                   {promotingId === draft.id ? (
                     <>
-                      <Loader2 size={14} className="animate-spin" /> Promozione in corso...
+                      <Loader2 size={14} className="animate-spin" /> Attivazione in corso...
                     </>
                   ) : (
                     <>
-                      <ArrowUpRight size={14} /> Promuovi a Piano Attivo
+                      <ArrowUpRight size={14} /> Attiva Piano
                     </>
                   )}
                 </button>
               </div>
 
-              {/* High-Visibility Clinical Warning Banner (Coral #ffb2b7) */}
+              {/* Clinical Warning Banner */}
               {draft.clinicalWarning && (
-                <div
-                  className="p-4 rounded-xl border flex items-start gap-3"
-                  style={{
-                    backgroundColor: 'rgba(80, 15, 20, 0.45)',
-                    borderColor: '#ffb2b7',
-                    color: '#ffb2b7',
-                  }}
-                >
-                  <ShieldAlert size={20} className="shrink-0 mt-0.5" style={{ color: '#ffb2b7' }} />
+                <div className="p-4 rounded-xl bg-error-container border border-error/40 text-on-error-container flex items-start gap-3">
+                  <ShieldAlert size={20} className="shrink-0 mt-0.5 text-error" />
                   <div className="text-xs">
-                    <p className="font-bold uppercase tracking-wider text-[11px] mb-1">
-                      Avviso Clinico di Sicurezza (Clinical Guardrail)
+                    <p className="font-semibold uppercase tracking-wider text-[11px] mb-1">
+                      Avviso Clinico di Sicurezza
                     </p>
-                    <p className="leading-relaxed opacity-95">{draft.clinicalWarning}</p>
+                    <p className="leading-relaxed">{draft.clinicalWarning}</p>
                   </div>
                 </div>
               )}
 
               {/* AI Reasoning */}
               {draft.aiReasoning && (
-                <div className="p-3.5 bg-[#131b26] border border-[#1f2b3d] rounded-xl text-xs text-slate-300">
-                  <span className="font-bold text-pink-400 block mb-1">Strategia Nutrizionale del Coach:</span>
-                  <p className="leading-relaxed whitespace-pre-line text-[11px] text-slate-300">{draft.aiReasoning}</p>
+                <div className="p-3.5 bg-surface-container-low border border-outline-variant rounded-xl text-xs text-on-surface-variant">
+                  <span className="font-semibold text-primary block mb-1">Strategia Nutrizionale del Coach:</span>
+                  <p className="leading-relaxed whitespace-pre-line text-xs text-on-surface-variant">{draft.aiReasoning}</p>
                 </div>
               )}
 
               {/* Pasti ed Alimenti */}
               <div className="flex flex-col gap-4">
                 {draft.dietDays.map((day) => (
-                  <div key={day.id} className="bg-[#131b26]/70 border border-[#1f2b3d] p-4 rounded-xl flex flex-col gap-3">
-                    <h5 className="text-xs font-bold text-slate-200 border-b border-slate-800 pb-2">
+                  <div key={day.id} className="bg-surface-container-low border border-outline-variant p-4 rounded-xl flex flex-col gap-3">
+                    <h5 className="text-xs font-semibold text-on-surface border-b border-outline-variant/70 pb-2">
                       {day.name}
                     </h5>
 
@@ -391,28 +376,28 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
                         return (
                           <div
                             key={item.id}
-                            className="p-3 bg-[#0b0f17] border border-slate-800 rounded-xl text-xs flex flex-col justify-between gap-2"
+                            className="p-3 bg-surface-container border border-outline-variant/80 rounded-xl text-xs flex flex-col justify-between gap-2"
                           >
                             <div>
-                              <div className="flex items-center justify-between mb-1">
-                                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-pink-500/10 text-pink-300">
+                              <div className="flex items-center justify-between gap-2 mb-1.5">
+                                <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container">
                                   {item.mealType}
                                 </span>
                                 {item.scheduledTime && (
-                                  <span className="text-[10px] text-slate-500 font-mono">
+                                  <span className="text-[11px] text-on-surface-variant tabular-nums">
                                     {item.scheduledTime}
                                   </span>
                                 )}
                               </div>
-                              <p className="font-semibold text-slate-200 leading-snug">{item.foodItem.name}</p>
-                              <p className="text-[11px] text-slate-400 mt-0.5">{item.quantityG}g</p>
+                              <p className="font-semibold text-on-surface leading-snug">{item.foodItem.name}</p>
+                              <p className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums">{item.quantityG}g</p>
                             </div>
 
-                            <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                              <span className="text-amber-300 font-bold">{kcal} kcal</span>
+                            <div className="pt-2 border-t border-outline-variant/60 flex items-center justify-between text-[11px] text-on-surface-variant tabular-nums">
+                              <span className="text-primary font-semibold">{kcal} kcal</span>
                               <span>P: {prot}g</span>
                               <span>C: {carb}g</span>
-                              <span>F: {fat}g</span>
+                              <span>G: {fat}g</span>
                             </div>
                           </div>
                         );

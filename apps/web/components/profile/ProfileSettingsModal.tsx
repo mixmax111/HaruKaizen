@@ -1,7 +1,17 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, User, Scale, Ruler, Calendar, Activity, Check, Loader2, AlertCircle } from 'lucide-react';
+import {
+  X,
+  User,
+  Scale,
+  Ruler,
+  Calendar,
+  Activity,
+  Check,
+  Loader2,
+  AlertCircle,
+} from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { apiClient } from '../../lib/api';
 import { useQueryClient } from '@tanstack/react-query';
@@ -12,65 +22,90 @@ interface ProfileSettingsModalProps {
   initialWeight?: number;
 }
 
-export function ProfileSettingsModal({
-  isOpen,
+interface ProfileUpdatePayload {
+  weightKg?: number;
+  heightCm?: number;
+  birthDate?: string;
+  sex?: string;
+  lifestyleMultiplier?: number;
+}
+
+function sanitizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/[^0-9.,]/g, '');
+  let seenSep = false;
+  let out = '';
+  for (const ch of cleaned) {
+    if (ch === '.' || ch === ',') {
+      if (!seenSep) {
+        seenSep = true;
+        out += ch;
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function extractApiError(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybeErr = err as {
+      response?: { data?: { message?: string | string[] } };
+      message?: string;
+    };
+    const apiMessage = maybeErr.response?.data?.message;
+    if (Array.isArray(apiMessage) && apiMessage.length > 0) {
+      return apiMessage.join(', ');
+    }
+    if (typeof apiMessage === 'string' && apiMessage.trim()) {
+      return apiMessage;
+    }
+    if (typeof maybeErr.message === 'string' && maybeErr.message.trim()) {
+      return maybeErr.message;
+    }
+  }
+  return fallback;
+}
+
+function ProfileSettingsDialog({
   onClose,
   initialWeight,
-}: ProfileSettingsModalProps) {
+}: {
+  onClose: () => void;
+  initialWeight?: number;
+}) {
   const { user, refreshProfile } = useAuth();
   const queryClient = useQueryClient();
 
-  const [weightKg, setWeightKg] = useState<string>('');
-  const [heightCm, setHeightCm] = useState<string>('');
-  const [birthDate, setBirthDate] = useState<string>('');
-  const [sex, setSex] = useState<string>('M');
-  const [lifestyleMultiplier, setLifestyleMultiplier] = useState<number>(1.55);
+  const [weightKg, setWeightKg] = useState<string>(
+    initialWeight !== undefined && initialWeight !== null
+      ? String(initialWeight)
+      : ''
+  );
+  const [heightCm, setHeightCm] = useState<string>(
+    user?.heightCm ? String(user.heightCm) : ''
+  );
+  const [birthDate, setBirthDate] = useState<string>(
+    user?.birthDate ? user.birthDate.split('T')[0] : ''
+  );
+  const [sex, setSex] = useState<string>(user?.sex || 'M');
+  const [lifestyleMultiplier, setLifestyleMultiplier] = useState<number>(
+    user?.lifestyleMultiplier || 1.55
+  );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const sanitizeDecimalInput = (raw: string) => {
-    const cleaned = raw.replace(/[^0-9.,]/g, '');
-    let seenSep = false;
-    let out = '';
-    for (const ch of cleaned) {
-      if (ch === '.' || ch === ',') {
-        if (!seenSep) {
-          seenSep = true;
-          out += ch;
-        }
-      } else {
-        out += ch;
-      }
-    }
-    return out;
-  };
-
   useEffect(() => {
-    if (!isOpen) return;
-    setErrorMessage(null);
-    setSuccessMessage(null);
-    if (initialWeight !== undefined && initialWeight !== null) {
-      setWeightKg(String(initialWeight));
-    } else {
-      setWeightKg('');
-    }
-    if (user) {
-      if (user.heightCm) {
-        setHeightCm(String(user.heightCm));
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isSubmitting) {
+        onClose();
       }
-      if (user.birthDate) {
-        setBirthDate(user.birthDate.split('T')[0]);
-      }
-      if (user.sex) {
-        setSex(user.sex);
-      }
-      if (user.lifestyleMultiplier) {
-        setLifestyleMultiplier(user.lifestyleMultiplier);
-      }
-    }
-  }, [isOpen, initialWeight, user]);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isSubmitting, onClose]);
 
   // Calcolo dinamico dell'età
   const calculatedAge = useMemo(() => {
@@ -86,8 +121,6 @@ export function ProfileSettingsModal({
     return age >= 0 && age < 130 ? age : null;
   }, [birthDate]);
 
-  if (!isOpen) return null;
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -95,13 +128,15 @@ export function ProfileSettingsModal({
     setSuccessMessage(null);
 
     try {
-      const payload: Record<string, any> = {};
+      const payload: ProfileUpdatePayload = {};
 
       const normalizedWeight = weightKg.trim().replace(',', '.');
       if (normalizedWeight) {
         const parsedWeight = parseFloat(normalizedWeight);
         if (isNaN(parsedWeight) || parsedWeight < 30 || parsedWeight > 300) {
-          setErrorMessage('Inserisci un peso valido compreso tra 30 e 300 kg (es. 80.5).');
+          setErrorMessage(
+            'Inserisci un peso valido compreso tra 30 e 300 kg (es. 80.5).'
+          );
           setIsSubmitting(false);
           return;
         }
@@ -135,10 +170,12 @@ export function ProfileSettingsModal({
         setSuccessMessage(null);
         onClose();
       }, 1200);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setErrorMessage(
-        err.response?.data?.message ||
+        extractApiError(
+          err,
           'Errore durante l’aggiornamento del profilo utente.'
+        )
       );
     } finally {
       setIsSubmitting(false);
@@ -146,30 +183,43 @@ export function ProfileSettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 dark:bg-black/70 backdrop-blur-sm"
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
+    >
       <div
-        className="relative w-full max-w-lg bg-surface-container-low border border-surface-container-high/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-settings-title"
+        className="relative w-full max-w-lg bg-surface-container-low border border-outline-variant rounded-2xl shadow-xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-surface-container-high/60 bg-surface-container-lowest/60">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-primary/10 text-primary border border-primary/20">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-outline-variant bg-surface-container/60">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-primary/10 text-primary border border-primary/20">
               <User className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-on-surface">
-                Profilo & Parametri Biometrici
+              <h2
+                id="profile-settings-title"
+                className="font-display text-lg font-semibold text-on-surface"
+              >
+                Profilo &amp; Biometria
               </h2>
-              <p className="text-xs text-outline font-label-data-sm">
-                {user?.email || 'Account HaruKaizen'} • {user?.role || 'USER'}
+              <p className="font-sans text-xs text-on-surface-variant">
+                {user?.email || 'Account HaruKaizen'} •{' '}
+                {user?.role === 'ADMIN' ? 'Amministratore' : 'Account Personale'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container transition-colors"
+            aria-label="Chiudi finestra profilo"
+            className="p-2 rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -178,14 +228,14 @@ export function ProfileSettingsModal({
         {/* Content Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {errorMessage && (
-            <div className="p-3 rounded-lg bg-error-container/20 border border-error-container/40 text-error flex items-center gap-2 text-xs">
+            <div className="p-3 rounded-xl bg-error-container border border-error/30 text-on-error-container flex items-center gap-2 text-xs font-medium">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMessage}</span>
             </div>
           )}
 
           {successMessage && (
-            <div className="p-3 rounded-lg bg-primary-container/20 border border-primary-container/40 text-primary flex items-center gap-2 text-xs">
+            <div className="p-3 rounded-xl bg-primary/10 border border-primary/25 text-primary flex items-center gap-2 text-xs font-medium">
               <Check className="w-4 h-4 shrink-0" />
               <span>{successMessage}</span>
             </div>
@@ -194,9 +244,9 @@ export function ProfileSettingsModal({
           {/* Grid Peso e Altezza */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-on-surface-variant mb-1 flex items-center gap-1.5">
+              <label className="font-sans text-xs font-medium text-on-surface-variant mb-1.5 flex items-center gap-1.5">
                 <Scale className="w-3.5 h-3.5 text-primary" />
-                <span>Peso Corporeo Attuale (kg)</span>
+                <span>Peso corporeo attuale (kg)</span>
               </label>
               <input
                 type="text"
@@ -204,15 +254,15 @@ export function ProfileSettingsModal({
                 placeholder="es. 76.5 o 80,5"
                 value={weightKg}
                 onChange={(e) => setWeightKg(sanitizeDecimalInput(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-surface-container border border-surface-container-high focus:outline-none focus:border-primary text-on-surface text-sm font-label-data-sm transition-colors"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container border border-outline-variant focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-on-surface text-sm font-label-data-sm transition-colors"
               />
-              <p className="text-[10px] text-outline mt-1">
-                Genera automaticamente una nuova misurazione nella traiettoria.
+              <p className="font-sans text-[11px] text-outline mt-1">
+                Aggiunge automaticamente una nuova pesata nel grafico.
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-on-surface-variant mb-1 flex items-center gap-1.5">
+              <label className="font-sans text-xs font-medium text-on-surface-variant mb-1.5 flex items-center gap-1.5">
                 <Ruler className="w-3.5 h-3.5 text-secondary" />
                 <span>Altezza (cm)</span>
               </label>
@@ -224,10 +274,10 @@ export function ProfileSettingsModal({
                 placeholder="es. 178"
                 value={heightCm}
                 onChange={(e) => setHeightCm(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-surface-container border border-surface-container-high focus:outline-none focus:border-primary text-on-surface text-sm font-label-data-sm transition-colors"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container border border-outline-variant focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-on-surface text-sm font-label-data-sm transition-colors"
               />
-              <p className="text-[10px] text-outline mt-1">
-                Usata per il calcolo del metabolismo basale (BMR).
+              <p className="font-sans text-[11px] text-outline mt-1">
+                Usata per stimare il tuo fabbisogno energetico.
               </p>
             </div>
           </div>
@@ -235,10 +285,10 @@ export function ProfileSettingsModal({
           {/* Grid Data di Nascita e Sesso */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-on-surface-variant mb-1 flex items-center justify-between">
+              <label className="font-sans text-xs font-medium text-on-surface-variant mb-1.5 flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-tertiary" />
-                  <span>Data di Nascita</span>
+                  <span>Data di nascita</span>
                 </span>
                 {calculatedAge !== null && (
                   <span className="text-[11px] font-semibold text-primary font-label-data-sm">
@@ -250,22 +300,22 @@ export function ProfileSettingsModal({
                 type="date"
                 value={birthDate}
                 onChange={(e) => setBirthDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-surface-container border border-surface-container-high focus:outline-none focus:border-primary text-on-surface text-sm font-label-data-sm transition-colors"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container border border-outline-variant focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-on-surface text-sm font-label-data-sm transition-colors"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-on-surface-variant mb-1">
-                Sesso Biologico
+              <label className="font-sans block text-xs font-medium text-on-surface-variant mb-1.5">
+                Sesso biologico
               </label>
-              <div className="grid grid-cols-2 gap-2 mt-1">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setSex('M')}
-                  className={`py-2 px-3 rounded-xl text-xs font-medium border text-center transition-all ${
+                  className={`py-2.5 px-3 rounded-xl font-sans text-xs font-medium border text-center transition-colors cursor-pointer ${
                     sex === 'M'
-                      ? 'bg-primary/20 border-primary text-primary font-semibold'
-                      : 'bg-surface-container border-surface-container-high text-on-surface-variant hover:text-on-surface'
+                      ? 'bg-primary/15 border-primary text-primary font-semibold'
+                      : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
                   }`}
                 >
                   Maschio (M)
@@ -273,10 +323,10 @@ export function ProfileSettingsModal({
                 <button
                   type="button"
                   onClick={() => setSex('F')}
-                  className={`py-2 px-3 rounded-xl text-xs font-medium border text-center transition-all ${
+                  className={`py-2.5 px-3 rounded-xl font-sans text-xs font-medium border text-center transition-colors cursor-pointer ${
                     sex === 'F'
-                      ? 'bg-primary/20 border-primary text-primary font-semibold'
-                      : 'bg-surface-container border-surface-container-high text-on-surface-variant hover:text-on-surface'
+                      ? 'bg-primary/15 border-primary text-primary font-semibold'
+                      : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
                   }`}
                 >
                   Femmina (F)
@@ -287,17 +337,17 @@ export function ProfileSettingsModal({
 
           {/* Moltiplicatore Stile di Vita */}
           <div>
-            <label className="block text-xs font-medium text-on-surface-variant mb-1 flex items-center gap-1.5">
+            <label className="font-sans text-xs font-medium text-on-surface-variant mb-1.5 flex items-center gap-1.5">
               <Activity className="w-3.5 h-3.5 text-primary" />
-              <span>Livello di Attività (TDEE Factor)</span>
+              <span>Livello di attività quotidiana</span>
             </label>
             <select
               value={lifestyleMultiplier}
               onChange={(e) => setLifestyleMultiplier(parseFloat(e.target.value))}
-              className="w-full px-3 py-2 rounded-xl bg-surface-container border border-surface-container-high focus:outline-none focus:border-primary text-on-surface text-xs font-body-md transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container border border-outline-variant focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-on-surface text-xs font-sans transition-colors"
             >
               <option value={1.2}>
-                1.20 - Sedentario (Lavoro d'ufficio, nessun esercizio sistematico)
+                1.20 - Sedentario (Lavoro d&apos;ufficio, nessun esercizio sistematico)
               </option>
               <option value={1.375}>
                 1.375 - Leggermente attivo (1-3 allenamenti/settimana o camminate)
@@ -315,19 +365,19 @@ export function ProfileSettingsModal({
           </div>
 
           {/* Footer Actions */}
-          <div className="pt-3 border-t border-surface-container-high/60 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-outline-variant flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2 rounded-xl text-xs font-medium text-outline hover:text-on-surface hover:bg-surface-container transition-colors"
+              className="px-4 py-2 rounded-xl font-sans text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors cursor-pointer"
             >
               Annulla
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-5 py-2 rounded-xl text-xs font-semibold bg-primary text-on-primary hover:bg-primary/90 transition-all flex items-center gap-2 shadow-lg shadow-primary/20 disabled:opacity-50"
+              className="px-5 py-2.5 rounded-xl font-sans text-xs font-semibold bg-primary hover:bg-primary-container text-on-primary transition-colors flex items-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting ? (
                 <>
@@ -337,7 +387,7 @@ export function ProfileSettingsModal({
               ) : (
                 <>
                   <Check className="w-3.5 h-3.5" />
-                  <span>Salva Modifiche</span>
+                  <span>Salva modifiche</span>
                 </>
               )}
             </button>
@@ -348,3 +398,14 @@ export function ProfileSettingsModal({
   );
 }
 
+export function ProfileSettingsModal({
+  isOpen,
+  onClose,
+  initialWeight,
+}: ProfileSettingsModalProps) {
+  if (!isOpen) return null;
+
+  return (
+    <ProfileSettingsDialog onClose={onClose} initialWeight={initialWeight} />
+  );
+}

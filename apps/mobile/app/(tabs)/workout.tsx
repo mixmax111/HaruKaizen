@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,11 +9,9 @@ import {
   Alert,
   Modal,
   ScrollView,
-  Platform,
 } from 'react-native';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
-import { COLORS } from '../../src/config';
 import { apiClient } from '../../src/services/api';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { useOfflineSyncStore, generateClientSideId } from '../../src/services/offlineSyncQueue';
@@ -21,6 +19,8 @@ import { LocalWorkoutExercise, LocalWorkoutSet } from '../../src/types/sync';
 import { useRestTimer } from '../../src/hooks/useRestTimer';
 import { CollapsibleExerciseCard } from '../../src/components/CollapsibleExerciseCard';
 import { RestTimerBanner } from '../../src/components/workout/RestTimerBanner';
+import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
+import { DumbbellIcon, FlameIcon } from '../../src/components/ZenIcons';
 import {
   calculateWorkoutExpenditure,
   getCalorieEstimateEligibility,
@@ -62,6 +62,9 @@ function cloneDefaultFreeExercises(): LocalWorkoutExercise[] {
 }
 
 export default function WorkoutScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   // 1. Schermo sempre attivo per tutta la sessione di palestra
   useKeepAwake();
 
@@ -92,7 +95,7 @@ export default function WorkoutScreen() {
   const [userMeasurements, setUserMeasurements] = useState<any[]>([]);
 
   // Stato Sessione Attiva
-  const [workoutTitle, setWorkoutTitle] = useState('Sessione Palestra - Spinta / Push');
+  const [workoutTitle, setWorkoutTitle] = useState('Sessione Spinta · Push');
   const [notes, setNotes] = useState('');
   const [exercises, setExercises] = useState<LocalWorkoutExercise[]>(() =>
     cloneDefaultFreeExercises()
@@ -185,7 +188,7 @@ export default function WorkoutScreen() {
     setExercises(mapped);
   };
 
-  // Azioni sulle Serie: Toggle [✓] con Haptics Medium & Rest Timer automatico
+  // Azioni sulle Serie: Toggle completamento con Haptics Medium & Rest Timer automatico
   const handleToggleSet = async (exIdx: number, sIdx: number) => {
     const targetEx = exercises[exIdx];
     const targetSet = targetEx?.sets[sIdx];
@@ -413,21 +416,23 @@ export default function WorkoutScreen() {
     const startedAtIso = new Date(sessionStartTime).toISOString();
 
     const durationMinutes = Math.max(1, Math.round((Date.now() - sessionStartTime) / 60000));
-    const completedSetsOnly = exercises.map((ex) => ({
-      exerciseId: ex.exerciseId,
-      exerciseName: ex.exerciseName,
-      notes: ex.notes || undefined,
-      isExtraExercise: Boolean(ex.isExtraExercise),
-      sets: ex.sets
-        .filter((s) => s.completed)
-        .map((s) => ({
-          setNumber: s.setNumber,
-          setType: s.setType || 'WORKING',
-          weightKg: s.weightKg,
-          repsCompleted: s.repsCompleted,
-          rpe: s.rpe,
-        })),
-    })).filter((ex) => ex.sets.length > 0);
+    const completedSetsOnly = exercises
+      .map((ex) => ({
+        exerciseId: ex.exerciseId,
+        exerciseName: ex.exerciseName,
+        notes: ex.notes || undefined,
+        isExtraExercise: Boolean(ex.isExtraExercise),
+        sets: ex.sets
+          .filter((s) => s.completed)
+          .map((s) => ({
+            setNumber: s.setNumber,
+            setType: s.setType || 'WORKING',
+            weightKg: s.weightKg,
+            repsCompleted: s.repsCompleted,
+            rpe: s.rpe,
+          })),
+      }))
+      .filter((ex) => ex.sets.length > 0);
 
     const payload = {
       clientSideId: clientSyncId,
@@ -449,24 +454,23 @@ export default function WorkoutScreen() {
     await enqueueOfflineMutation('CREATE_WORKOUT_LOG', payload, clientSyncId);
 
     Alert.alert(
-      'Sessione Registrata!',
-      'Workout salvato nella outbox idempotente (@harukaizen:offline_outbox_v1). I dati verranno sincronizzati automaticamente con il backend.',
+      'Allenamento registrato',
+      'La sessione è stata salvata sul dispositivo ed è pronta per la sincronizzazione con il tuo server.',
       [
         {
-          text: 'Sincronizza Ora',
+          text: 'Sincronizza ora',
           onPress: async () => {
             const res = await flushOfflineQueue();
-            Alert.alert('Sync Terminato', `${res.synced} sincronizzati. ${res.failed} in attesa.`);
+            Alert.alert('Sincronizzazione completata', `${res.synced} inviati, ${res.failed} in attesa.`);
           },
         },
         { text: 'OK', style: 'cancel' },
-      ],
+      ]
     );
   };
 
   return (
     <View style={styles.container}>
-      {/* Lista Verticale con FlatList */}
       <FlatList
         data={exercises}
         keyExtractor={(item) => item.id}
@@ -475,40 +479,42 @@ export default function WorkoutScreen() {
           <View style={styles.headerArea}>
             <View style={styles.liveBadge}>
               <View style={styles.liveDot} />
-              <Text style={styles.liveBadgeText}>LIVE GYM LOGGER • KEEP-AWAKE ATTIVO</Text>
+              <Text style={styles.liveBadgeText}>Sessione attiva · Schermo sempre acceso</Text>
             </View>
 
-            {/* Live Telemetry Banner */}
+            {/* Riepilogo Sessione */}
             <View style={styles.statsRow}>
               <View style={styles.statBox}>
-                <Text style={styles.statLabel}>VOLUME</Text>
+                <View style={styles.statLabelRow}>
+                  <DumbbellIcon size={13} color={colors.primary} />
+                  <Text style={styles.statLabel}>Volume</Text>
+                </View>
                 <Text style={styles.statValue}>{totalVolumeKg} kg</Text>
               </View>
+
               <View style={styles.statBox}>
-                <Text style={styles.statLabel}>SERIE</Text>
+                <Text style={styles.statLabel}>Serie</Text>
                 <Text style={styles.statValue}>{completedSetsCount}</Text>
               </View>
+
               <View style={styles.statBox}>
-                <Text style={styles.statLabel}>CALORIE ATTIVE (STIMA)</Text>
-                <Text style={[styles.statValue, { color: COLORS.secondary }]}>
+                <View style={styles.statLabelRow}>
+                  <FlameIcon size={13} color={colors.secondary} />
+                  <Text style={styles.statLabel}>Calorie stimate</Text>
+                </View>
+                <Text style={styles.statValueSecondary}>
                   {estimatedCalories !== null ? `~${estimatedCalories} kcal` : '— kcal'}
                 </Text>
-                <Text style={{ fontSize: 8, color: COLORS.onSurfaceVariant, marginTop: 1, textAlign: 'center' }}>
-                  Al netto del metabolismo basale
-                </Text>
+                <Text style={styles.statSubHint}>Al netto del basale</Text>
                 {estimatedCalories === null && eligibilityMessage ? (
-                  <Text style={{ fontSize: 9, color: COLORS.tertiary, marginTop: 2, textAlign: 'center' }}>
-                    {eligibilityMessage}
-                  </Text>
+                  <Text style={styles.statWarningHint}>{eligibilityMessage}</Text>
                 ) : weightWarning ? (
-                  <Text style={{ fontSize: 9, color: COLORS.tertiary, marginTop: 2, textAlign: 'center' }}>
-                    {weightWarning}
-                  </Text>
+                  <Text style={styles.statWarningHint}>{weightWarning}</Text>
                 ) : null}
               </View>
             </View>
 
-            {/* Selector Pills per Piano Assegnato / Quick Session */}
+            {/* Selettore Schede / Sessione Libera */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -520,6 +526,7 @@ export default function WorkoutScreen() {
                   selectedPlanDayId === 'FREE' && styles.planPillActive,
                 ]}
                 onPress={() => handleSelectDay('FREE', 'Sessione Libera')}
+                activeOpacity={0.8}
               >
                 <Text
                   style={[
@@ -527,7 +534,7 @@ export default function WorkoutScreen() {
                     selectedPlanDayId === 'FREE' && styles.planPillTextActive,
                   ]}
                 >
-                  ⚡ Quick Free Session
+                  Sessione libera
                 </Text>
               </TouchableOpacity>
 
@@ -539,7 +546,15 @@ export default function WorkoutScreen() {
                       styles.planPill,
                       selectedPlanDayId === d.id && styles.planPillActive,
                     ]}
-                    onPress={() => handleSelectDay(d.id, `${p.name} - ${d.name}`, d.workoutDayExercises || d.exercises, p.id)}
+                    onPress={() =>
+                      handleSelectDay(
+                        d.id,
+                        `${p.name} - ${d.name}`,
+                        d.workoutDayExercises || d.exercises,
+                        p.id
+                      )
+                    }
+                    activeOpacity={0.8}
                   >
                     <Text
                       style={[
@@ -547,7 +562,7 @@ export default function WorkoutScreen() {
                         selectedPlanDayId === d.id && styles.planPillTextActive,
                       ]}
                     >
-                      📋 {d.name}
+                      {d.name}
                     </Text>
                   </TouchableOpacity>
                 ))
@@ -558,8 +573,8 @@ export default function WorkoutScreen() {
               style={styles.titleInput}
               value={workoutTitle}
               onChangeText={setWorkoutTitle}
-              placeholder="Nome Sessione"
-              placeholderTextColor="#71717a"
+              placeholder="Nome della sessione"
+              placeholderTextColor={colors.textDim}
             />
           </View>
         }
@@ -583,31 +598,36 @@ export default function WorkoutScreen() {
                 hapticFeedback.light();
                 setIsAddModalVisible(true);
               }}
+              activeOpacity={0.8}
             >
-              <Text style={styles.btnAddExText}>+ AGGIUNGI ESERCIZIO ALLA SESSIONE</Text>
+              <Text style={styles.btnAddExText}>+ Aggiungi esercizio</Text>
             </TouchableOpacity>
 
             <View style={styles.notesCard}>
-              <Text style={styles.notesLabel}>NOTE SESSIONE (RPE, SENSAZIONI, FATICA):</Text>
+              <Text style={styles.notesLabel}>Note della sessione</Text>
               <TextInput
                 style={styles.notesInput}
                 value={notes}
                 onChangeText={setNotes}
-                placeholder="Es. Ottimo pompaggio, deltoidi carichi, recuperi regolari a 90s..."
-                placeholderTextColor="#71717a"
+                placeholder="Es. Ottimo feeling, carichi controllati, recuperi regolari a 90s..."
+                placeholderTextColor={colors.textDim}
                 multiline
                 numberOfLines={3}
               />
             </View>
 
-            <TouchableOpacity style={styles.btnFinish} onPress={handleFinishWorkout}>
-              <Text style={styles.btnFinishText}>&gt; COMPLETA E SALVA WORKOUT</Text>
+            <TouchableOpacity
+              style={styles.btnFinish}
+              onPress={handleFinishWorkout}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.btnFinishText}>Completa e salva allenamento</Text>
             </TouchableOpacity>
           </View>
         }
       />
 
-      {/* Floating Persistent Rest Timer HUD Banner */}
+      {/* Banner Persistente Timer di Recupero */}
       <RestTimerBanner
         isRunning={isRunning}
         formattedTime={formattedTime}
@@ -622,25 +642,27 @@ export default function WorkoutScreen() {
       <Modal visible={isAddModalVisible} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Aggiungi Esercizio</Text>
+            <Text style={styles.modalTitle}>Aggiungi esercizio</Text>
             <TextInput
               style={styles.modalInput}
               value={newExName}
               onChangeText={setNewExName}
-              placeholder="Es. Trazioni alla Sbarra"
-              placeholderTextColor="#71717a"
+              placeholder="Es. Trazioni alla sbarra"
+              placeholderTextColor={colors.textDim}
               autoFocus
             />
             <View style={styles.modalButtons}>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnCancel]}
                 onPress={() => setIsAddModalVisible(false)}
+                activeOpacity={0.8}
               >
                 <Text style={styles.modalBtnCancelText}>Annulla</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnConfirm]}
                 onPress={handleAddExerciseSubmit}
+                activeOpacity={0.85}
               >
                 <Text style={styles.modalBtnConfirmText}>Aggiungi</Text>
               </TouchableOpacity>
@@ -652,219 +674,258 @@ export default function WorkoutScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  listContent: {
-    padding: 16,
-    paddingBottom: 110,
-  },
-  headerArea: {
-    marginBottom: 16,
-  },
-  liveBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#181920',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    alignSelf: 'flex-start',
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.primary,
-    marginRight: 8,
-  },
-  liveBadgeText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
-  statBox: {
-    flex: 1,
-    backgroundColor: '#181920',
-    borderRadius: 8,
-    padding: 8,
-    borderWidth: 1,
-    borderColor: '#27272a',
-    alignItems: 'center',
-  },
-  statLabel: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#71717a',
-    fontSize: 9,
-    fontWeight: 'bold',
-    marginBottom: 2,
-  },
-  statValue: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
-  planPillRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
-  planPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: '#181920',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  planPillActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: 'rgba(78,222,163,0.12)',
-  },
-  planPillText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#a1a1aa',
-    fontSize: 11,
-  },
-  planPillTextActive: {
-    color: COLORS.primary,
-    fontWeight: 'bold',
-  },
-  titleInput: {
-    backgroundColor: COLORS.card,
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: 'bold',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  footerArea: {
-    marginTop: 10,
-    gap: 14,
-  },
-  btnAddEx: {
-    backgroundColor: '#181920',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-    borderStyle: 'dashed',
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  btnAddExText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#a1a1aa',
-    fontSize: 11,
-    fontWeight: 'bold',
-  },
-  notesCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  notesLabel: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#71717a',
-    fontSize: 10,
-    fontWeight: 'bold',
-    marginBottom: 8,
-  },
-  notesInput: {
-    color: '#ffffff',
-    fontSize: 13,
-    minHeight: 60,
-    textAlignVertical: 'top',
-  },
-  btnFinish: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 10,
-    paddingVertical: 16,
-    alignItems: 'center',
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-  btnFinishText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.background,
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  modalBox: {
-    backgroundColor: COLORS.card,
-    borderRadius: 16,
-    padding: 20,
-    width: '100%',
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  modalTitle: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 16,
-  },
-  modalInput: {
-    backgroundColor: '#181920',
-    color: '#ffffff',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 8,
-    fontSize: 14,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  modalButtons: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-  },
-  modalBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 6,
-  },
-  modalBtnCancel: {
-    backgroundColor: '#27272a',
-  },
-  modalBtnCancelText: {
-    color: '#a1a1aa',
-    fontWeight: '600',
-    fontSize: 12,
-  },
-  modalBtnConfirm: {
-    backgroundColor: COLORS.primary,
-  },
-  modalBtnConfirmText: {
-    color: COLORS.background,
-    fontWeight: 'bold',
-    fontSize: 12,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    listContent: {
+      padding: 18,
+      paddingBottom: 120,
+    },
+    headerArea: {
+      marginBottom: 16,
+    },
+    liveBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      alignSelf: 'flex-start',
+      marginBottom: 14,
+    },
+    liveDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      backgroundColor: colors.primary,
+      marginRight: 8,
+    },
+    liveBadgeText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    statsRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginBottom: 14,
+    },
+    statBox: {
+      flex: 1,
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: colors.isDark ? 0.22 : 0.75,
+      shadowRadius: 6,
+      elevation: 1,
+    },
+    statLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      marginBottom: 3,
+    },
+    statLabel: {
+      color: colors.textMuted,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    statValue: {
+      color: colors.primary,
+      fontSize: 16,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    statValueSecondary: {
+      color: colors.secondary,
+      fontSize: 15,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    statSubHint: {
+      fontSize: 10,
+      color: colors.textDim,
+      marginTop: 2,
+      textAlign: 'center',
+    },
+    statWarningHint: {
+      fontSize: 10,
+      color: colors.tertiary,
+      marginTop: 2,
+      textAlign: 'center',
+      fontWeight: '600',
+    },
+    planPillRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 14,
+      paddingVertical: 2,
+    },
+    planPill: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      backgroundColor: colors.card,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    planPillActive: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primarySoft,
+    },
+    planPillText: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    planPillTextActive: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    titleInput: {
+      backgroundColor: colors.card,
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+      borderRadius: 16,
+      paddingHorizontal: 16,
+      paddingVertical: 13,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    footerArea: {
+      marginTop: 8,
+      gap: 14,
+    },
+    btnAddEx: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      borderStyle: 'dashed',
+      borderRadius: 16,
+      paddingVertical: 14,
+      alignItems: 'center',
+    },
+    btnAddExText: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    notesCard: {
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: colors.isDark ? 0.22 : 0.75,
+      shadowRadius: 6,
+      elevation: 1,
+    },
+    notesLabel: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+      marginBottom: 8,
+    },
+    notesInput: {
+      color: colors.text,
+      fontSize: 14,
+      minHeight: 68,
+      textAlignVertical: 'top',
+      lineHeight: 20,
+    },
+    btnFinish: {
+      backgroundColor: colors.primary,
+      borderRadius: 16,
+      paddingVertical: 16,
+      alignItems: 'center',
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: colors.isDark ? 0.28 : 0.22,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    btnFinishText: {
+      color: colors.onPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(15, 20, 18, 0.55)',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 24,
+    },
+    modalBox: {
+      backgroundColor: colors.card,
+      borderRadius: 24,
+      padding: 22,
+      width: '100%',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: colors.isDark ? 0.35 : 0.9,
+      shadowRadius: 16,
+      elevation: 6,
+    },
+    modalTitle: {
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: '700',
+      marginBottom: 14,
+    },
+    modalInput: {
+      backgroundColor: colors.surface,
+      color: colors.text,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 14,
+      fontSize: 15,
+      marginBottom: 18,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    modalButtons: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      gap: 10,
+    },
+    modalBtn: {
+      paddingHorizontal: 18,
+      paddingVertical: 11,
+      borderRadius: 14,
+    },
+    modalBtnCancel: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    modalBtnCancelText: {
+      color: colors.textMuted,
+      fontWeight: '600',
+      fontSize: 13,
+    },
+    modalBtnConfirm: {
+      backgroundColor: colors.primary,
+    },
+    modalBtnConfirmText: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+      fontSize: 13,
+    },
+  });
+

@@ -5,9 +5,12 @@ import { ThemeProvider } from "../lib/theme-context";
 import { QueryProvider } from "./providers";
 
 export const metadata: Metadata = {
-  title: "HaruKaizen — Continuous Telemetry",
-  description: "Self-Hosted Continuous Biometric & Nutritional Telemetry Command Center",
+  title: "HaruKaizen — Allenamento, Nutrizione & Benessere Consapevole",
+  description:
+    "Il tuo diario personale per allenamenti, nutrizione e progressi fisici. Semplice, privato e guidato dal miglioramento continuo.",
 };
+
+const themeInitScript = `(function(){try{var t=localStorage.getItem('harukaizen-theme');var r=document.documentElement;r.classList.remove('light','dark','light-sage');r.classList.add(t==='dark'?'dark':'light');}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -15,25 +18,24 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="it" className="dark">
+    <html lang="it" className="light" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
         <link
-          href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&family=JetBrains+Mono:wght@100..900&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..700&family=JetBrains+Mono:wght@400..700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="antialiased bg-surface-container-lowest text-on-surface font-body-md selection:bg-primary selection:text-on-primary">
+      <body className="min-h-screen antialiased bg-background text-on-surface font-sans selection:bg-primary/20 selection:text-on-surface overflow-x-hidden">
         <QueryProvider>
           <ThemeProvider>
-            <AuthProvider>
-              {children}
-            </AuthProvider>
+            <AuthProvider>{children}</AuthProvider>
           </ThemeProvider>
         </QueryProvider>
       </body>
     </html>
   );
 }
-

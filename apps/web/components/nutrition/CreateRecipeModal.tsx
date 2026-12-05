@@ -110,105 +110,120 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={onClose}
+    >
       <div
-        className="relative w-full max-w-xl max-h-[90vh] bg-[#131b26] border border-[#1f2b3d] rounded-2xl p-6 shadow-2xl flex flex-col gap-4 text-slate-200 overflow-y-auto"
+        className="relative w-full max-w-xl max-h-[90vh] bg-surface-container border border-outline-variant rounded-2xl p-5 sm:p-6 shadow-xl flex flex-col gap-4 text-on-surface overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-pink-500/10 text-pink-400 rounded-lg">
+        <div className="flex items-center justify-between border-b border-outline-variant pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-secondary-container text-on-secondary-container rounded-xl">
               <ChefHat size={18} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-100">Nuova Ricetta Personalizzata</h3>
-              <p className="text-[11px] text-slate-500">Crea una ricetta e calcola i macro per porzione o per 100g</p>
+              <h3 className="text-sm font-semibold text-on-surface">Nuova Ricetta Personalizzata</h3>
+              <p className="text-xs text-on-surface-variant">Calcola i macro per porzione o per 100g</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Chiudi"
+            className="p-1.5 rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
+          >
             <X size={18} />
           </button>
         </div>
 
         {error && (
-          <div className="p-2.5 rounded-lg bg-red-950/40 border border-red-500/40 text-red-300 text-xs">
+          <div className="p-3 rounded-xl bg-error-container border border-error/30 text-on-error-container text-xs">
             {error}
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div>
-            <label className="block text-slate-400 mb-1 font-medium">Nome della Ricetta *</label>
+            <label className="block text-on-surface-variant mb-1.5 font-medium">Nome della Ricetta *</label>
             <input
               type="text"
               required
               placeholder="es. Torta Proteica Avena e Cioccolato"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-pink-500"
+              className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-400 mb-1 font-medium">Porzioni Totali (default: 1)</label>
+              <label className="block text-on-surface-variant mb-1.5 font-medium">Porzioni Totali</label>
               <input
                 type="number"
                 min="1"
                 value={defaultServings}
                 onChange={(e) => setDefaultServings(Number(e.target.value))}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-pink-500"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums focus:outline-none focus:border-primary"
               />
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1 font-medium">Peso Cotto / Finale (g opzionale)</label>
+              <label className="block text-on-surface-variant mb-1.5 font-medium">Peso Finale Cotto (g opzionale)</label>
               <input
                 type="number"
                 min="1"
                 placeholder="es. 450"
                 value={finishedWeightG}
                 onChange={(e) => setFinishedWeightG(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-pink-500"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
               />
             </div>
           </div>
 
           {/* Avviso peso cotto vs crudo */}
-          <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
-            <AlertCircle size={14} className="text-slate-500 shrink-0 mt-0.5" />
-            <span>
+          <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant text-[11px] text-on-surface-variant flex items-start gap-2">
+            <AlertCircle size={14} className="text-primary shrink-0 mt-0.5" />
+            <span className="leading-relaxed">
               {finishedWeightG
-                ? `I macro per 100g saranno calcolati sulla base del peso cotto/finito specificato (${finishedWeightG}g).`
-                : 'Senza peso cotto, i macro per 100g saranno stimati sulla somma degli ingredienti a crudo.'}
+                ? `I valori per 100g saranno calcolati sul peso finale specificato (${finishedWeightG}g).`
+                : 'Senza peso finale, i valori per 100g saranno stimati sulla somma degli ingredienti a crudo.'}
             </span>
           </div>
 
           {/* Sezione Ingredienti */}
           <div className="space-y-2">
-            <label className="block text-slate-300 font-semibold text-xs">Ingredienti ({ingredients.length})</label>
+            <label className="block text-on-surface font-semibold text-xs tabular-nums">
+              Ingredienti ({ingredients.length})
+            </label>
 
             {/* Ricerca per aggiungere ingredienti */}
             <div className="relative">
-              <Search size={14} className="absolute left-3 top-2.5 text-slate-500" />
+              <Search size={14} className="absolute left-3 top-2.5 text-outline" />
               <input
                 type="text"
                 placeholder="Cerca ingrediente da aggiungere..."
                 value={searchQuery}
                 onChange={(e) => handleSearch(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl pl-9 pr-3 py-2 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-pink-500"
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl pl-9 pr-9 py-2 text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
+              {isSearching && (
+                <Loader2 size={14} className="absolute right-3 top-2.5 animate-spin text-primary" />
+              )}
 
               {searchResults.length > 0 && (
-                <div className="absolute left-0 right-0 top-full mt-1 bg-[#131b26] border border-[#1f2b3d] rounded-xl max-h-40 overflow-y-auto z-10 shadow-xl divide-y divide-slate-800">
+                <div className="absolute left-0 right-0 top-full mt-1 bg-surface-container-low border border-outline-variant rounded-xl max-h-40 overflow-y-auto z-10 shadow-lg divide-y divide-outline-variant/60">
                   {searchResults.map((food) => (
                     <div
                       key={food.id}
                       onClick={() => addIngredientFromFood(food)}
-                      className="p-2.5 hover:bg-slate-800 cursor-pointer flex justify-between items-center text-xs"
+                      className="p-2.5 hover:bg-surface-container-high/60 cursor-pointer flex justify-between items-center gap-2 text-xs transition-colors"
                     >
-                      <span className="font-medium text-slate-200">{food.name}</span>
-                      <span className="text-[11px] text-slate-500">{food.calories100g ?? food.kcalPer100g} kcal/100g</span>
+                      <span className="font-medium text-on-surface truncate">{food.name}</span>
+                      <span className="text-[11px] text-on-surface-variant tabular-nums shrink-0">
+                        {food.calories100g ?? food.kcalPer100g} kcal/100g
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -220,64 +235,69 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
               {ingredients.map((ing, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center gap-2 p-2.5 rounded-xl bg-[#0b0f17] border border-[#1f2b3d]"
+                  className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant"
                 >
-                  <span className="flex-1 font-medium text-slate-200 truncate">{ing.name}</span>
-                  <input
-                    type="number"
-                    min="0.1"
-                    step="any"
-                    value={ing.quantity}
-                    onChange={(e) => updateIngredient(idx, 'quantity', Number(e.target.value))}
-                    className="w-20 bg-[#131b26] border border-[#1f2b3d] rounded-lg px-2 py-1 text-center text-slate-200 focus:outline-none"
-                  />
-                  <select
-                    value={ing.unit}
-                    onChange={(e) => updateIngredient(idx, 'unit', e.target.value)}
-                    className="w-24 bg-[#131b26] border border-[#1f2b3d] rounded-lg px-2 py-1 text-slate-200 focus:outline-none"
-                  >
-                    <option value="g">grammi (g)</option>
-                    <option value="ml">millilitri (ml)</option>
-                    <option value="piece">pezzi (piece)</option>
-                    <option value="serving">porzione (serving)</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => removeIngredient(idx)}
-                    className="p-1 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  <span className="w-full sm:w-auto sm:flex-1 font-medium text-on-surface truncate">
+                    {ing.name}
+                  </span>
+                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="any"
+                      value={ing.quantity}
+                      onChange={(e) => updateIngredient(idx, 'quantity', Number(e.target.value))}
+                      className="w-20 bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    />
+                    <select
+                      value={ing.unit}
+                      onChange={(e) => updateIngredient(idx, 'unit', e.target.value)}
+                      className="w-28 bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-on-surface focus:outline-none focus:border-primary"
+                    >
+                      <option value="g">grammi (g)</option>
+                      <option value="ml">millilitri (ml)</option>
+                      <option value="piece">pezzi</option>
+                      <option value="serving">porzione</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => removeIngredient(idx)}
+                      aria-label="Rimuovi ingrediente"
+                      className="p-1.5 rounded-lg text-outline hover:text-error hover:bg-error-container/60 transition-colors cursor-pointer"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
           <div>
-            <label className="block text-slate-400 mb-1 font-medium">Note / Procedimento (opzionale)</label>
+            <label className="block text-on-surface-variant mb-1.5 font-medium">Note o procedimento (opzionale)</label>
             <textarea
               rows={2}
               placeholder="es. Cuocere in forno a 180° per 25 minuti..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full bg-[#0b0f17] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-pink-500"
+              className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
           </div>
 
-          <div className="pt-3 border-t border-slate-800 flex justify-end gap-2">
+          <div className="pt-3 border-t border-outline-variant flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl transition"
+              className="px-4 py-2 bg-surface-container-low hover:bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface rounded-xl font-medium transition-colors cursor-pointer"
             >
               Annulla
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-4 py-2 bg-pink-500 hover:bg-pink-600 text-white font-bold rounded-xl transition flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary font-semibold rounded-xl transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-sm cursor-pointer"
             >
-              {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : <ChefHat size={15} />}
+              {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
               Salva Ricetta
             </button>
           </div>

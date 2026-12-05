@@ -1,14 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  Platform,
 } from 'react-native';
-import { COLORS } from '../config';
+import Svg, { Path } from 'react-native-svg';
 import { hapticFeedback } from '../utils/haptics';
-import { LocalWorkoutExercise, LocalWorkoutSet } from '../types/sync';
+import { LocalWorkoutExercise } from '../types/sync';
+import { ThemeColors, useThemeColors } from '../stores/themeStore';
 
 interface ExerciseCardProps {
   exercise: LocalWorkoutExercise;
@@ -28,6 +28,34 @@ const SET_TYPE_LABELS: Record<string, string> = {
   FAILURE: 'F',
 };
 
+function CheckMarkIcon({ color, size = 14 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M5.5 12.5L10 17L18.5 7.5"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function ChevronDownIcon({ color, size = 16 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6.5 9.5L12 15L17.5 9.5"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
   exercise,
   exerciseIndex,
@@ -38,6 +66,9 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
   onUpdateRpe,
   onAddSet,
 }) => {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const allCompleted = exercise.sets.length > 0 && exercise.sets.every((s) => s.completed);
   const [isManuallyExpanded, setIsManuallyExpanded] = useState<boolean>(false);
   const isCollapsed = allCompleted && !isManuallyExpanded;
@@ -46,7 +77,7 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
     return (
       <TouchableOpacity
         style={styles.cardCollapsed}
-        activeOpacity={0.7}
+        activeOpacity={0.75}
         onPress={() => {
           hapticFeedback.light();
           setIsManuallyExpanded(true);
@@ -54,15 +85,15 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
       >
         <View style={styles.collapsedHeader}>
           <View style={styles.checkBadge}>
-            <Text style={styles.checkBadgeText}>✓</Text>
+            <CheckMarkIcon color={colors.primary} size={14} />
           </View>
-          <View style={{ flex: 1, marginLeft: 10 }}>
+          <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={styles.exerciseNameCollapsed}>{exercise.exerciseName}</Text>
             <Text style={styles.exerciseSummaryText}>
-              {exercise.sets.length} serie completate • Tocca per espandere
+              {exercise.sets.length} serie completate · Tocca per espandere
             </Text>
           </View>
-          <Text style={styles.expandChevron}>▼</Text>
+          <ChevronDownIcon color={colors.textDim} size={18} />
         </View>
       </TouchableOpacity>
     );
@@ -80,25 +111,25 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
           }
         }}
       >
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, paddingRight: 8 }}>
           <Text style={styles.exerciseName}>{exercise.exerciseName}</Text>
           {exercise.notes ? <Text style={styles.exerciseNotes}>{exercise.notes}</Text> : null}
         </View>
         {allCompleted && (
           <View style={styles.allDoneTag}>
-            <Text style={styles.allDoneTagText}>COMPLETATO</Text>
+            <Text style={styles.allDoneTagText}>Completato</Text>
           </View>
         )}
       </TouchableOpacity>
 
-      {/* Tabella Intestazione Serie: SET, TYPE, KG, REPS, RPE, [✓] */}
+      {/* Intestazione Serie */}
       <View style={styles.setsHeaderRow}>
-        <Text style={[styles.setColHeader, { flex: 0.6 }]}>SET</Text>
-        <Text style={[styles.setColHeader, { flex: 0.8, textAlign: 'center' }]}>TYPE</Text>
-        <Text style={[styles.setColHeader, { flex: 1.6 }]}>KG</Text>
-        <Text style={[styles.setColHeader, { flex: 1.4 }]}>REPS</Text>
-        <Text style={[styles.setColHeader, { flex: 1.1, textAlign: 'center' }]}>RPE</Text>
-        <Text style={[styles.setColHeader, { flex: 0.9, textAlign: 'center' }]}>[✓]</Text>
+        <Text style={[styles.setColHeader, { flex: 0.55 }]}>Serie</Text>
+        <Text style={[styles.setColHeader, { flex: 0.8, textAlign: 'center' }]}>Tipo</Text>
+        <Text style={[styles.setColHeader, { flex: 1.65, textAlign: 'center' }]}>Kg</Text>
+        <Text style={[styles.setColHeader, { flex: 1.45, textAlign: 'center' }]}>Rip.</Text>
+        <Text style={[styles.setColHeader, { flex: 1.05, textAlign: 'center' }]}>RPE</Text>
+        <Text style={[styles.setColHeader, { flex: 0.85, textAlign: 'center' }]}>Esito</Text>
       </View>
 
       {exercise.sets.map((set, sIdx) => {
@@ -112,7 +143,7 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
             style={[styles.setRow, set.completed && styles.setRowCompleted]}
           >
             {/* Col 1: Set Number */}
-            <Text style={[styles.setNumber, { flex: 0.6 }]}>{set.setNumber}</Text>
+            <Text style={[styles.setNumber, { flex: 0.55 }]}>{set.setNumber}</Text>
 
             {/* Col 2: Set Type Button (W / WU / D / F) */}
             <View style={{ flex: 0.8, alignItems: 'center' }}>
@@ -124,18 +155,28 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
                   typeLabel === 'D' && styles.typeBtnDropset,
                 ]}
                 onPress={() => onUpdateSetType && onUpdateSetType(exerciseIndex, sIdx)}
+                activeOpacity={0.8}
               >
-                <Text style={styles.typeBtnText}>{typeLabel}</Text>
+                <Text
+                  style={[
+                    styles.typeBtnText,
+                    typeLabel === 'WU' && styles.typeBtnTextWarmup,
+                    typeLabel === 'F' && styles.typeBtnTextFailure,
+                    typeLabel === 'D' && styles.typeBtnTextDropset,
+                  ]}
+                >
+                  {typeLabel}
+                </Text>
               </TouchableOpacity>
             </View>
 
             {/* Col 3: Stepper Peso (KG) */}
-            <View style={[styles.stepperContainer, { flex: 1.6 }]}>
+            <View style={[styles.stepperContainer, { flex: 1.65 }]}>
               <TouchableOpacity
                 style={styles.stepBtn}
                 onPress={() => onUpdateWeight(exerciseIndex, sIdx, -2.5)}
               >
-                <Text style={styles.stepBtnText}>-</Text>
+                <Text style={styles.stepBtnText}>−</Text>
               </TouchableOpacity>
               <Text style={styles.stepperValue}>{set.weightKg}</Text>
               <TouchableOpacity
@@ -147,12 +188,12 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
             </View>
 
             {/* Col 4: Stepper Ripetizioni */}
-            <View style={[styles.stepperContainer, { flex: 1.4 }]}>
+            <View style={[styles.stepperContainer, { flex: 1.45 }]}>
               <TouchableOpacity
                 style={styles.stepBtn}
                 onPress={() => onUpdateReps(exerciseIndex, sIdx, -1)}
               >
-                <Text style={styles.stepBtnText}>-</Text>
+                <Text style={styles.stepBtnText}>−</Text>
               </TouchableOpacity>
               <Text style={styles.stepperValue}>{set.repsCompleted}</Text>
               <TouchableOpacity
@@ -164,24 +205,28 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
             </View>
 
             {/* Col 5: Stepper RPE [5-10] */}
-            <View style={{ flex: 1.1, alignItems: 'center' }}>
+            <View style={{ flex: 1.05, alignItems: 'center' }}>
               <TouchableOpacity
                 style={styles.rpeBtn}
                 onPress={() => onUpdateRpe && onUpdateRpe(exerciseIndex, sIdx, 0.5)}
+                activeOpacity={0.8}
               >
-                <Text style={styles.rpeBtnText}>@{rpeVal}</Text>
+                <Text style={styles.rpeBtnText}>{rpeVal}</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Col 6: Checkbox Serie Completata [✓] */}
-            <View style={{ flex: 0.9, alignItems: 'center' }}>
+            {/* Col 6: Checkbox Serie Completata */}
+            <View style={{ flex: 0.85, alignItems: 'center' }}>
               <TouchableOpacity
                 style={[styles.checkBtn, set.completed && styles.checkBtnActive]}
                 onPress={() => onToggleSet(exerciseIndex, sIdx)}
+                activeOpacity={0.8}
               >
-                <Text style={[styles.checkText, set.completed && styles.checkTextActive]}>
-                  {set.completed ? '✓' : '○'}
-                </Text>
+                {set.completed ? (
+                  <CheckMarkIcon color={colors.onPrimary} size={15} />
+                ) : (
+                  <View style={styles.checkEmptyDot} />
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -194,231 +239,244 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
           hapticFeedback.light();
           onAddSet(exerciseIndex);
         }}
+        activeOpacity={0.8}
       >
-        <Text style={styles.btnAddSetText}>+ AGGIUNGI SERIE</Text>
+        <Text style={styles.btnAddSetText}>+ Aggiungi serie</Text>
       </TouchableOpacity>
     </View>
   );
 };
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#27272a',
-    padding: 14,
-    marginBottom: 12,
-  },
-  cardAllDone: {
-    borderColor: 'rgba(78,222,163,0.3)',
-    backgroundColor: '#12171f',
-  },
-  cardCollapsed: {
-    backgroundColor: COLORS.card,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(78,222,163,0.3)',
-    padding: 12,
-    marginBottom: 10,
-  },
-  collapsedHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  checkBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(78,222,163,0.15)',
-    borderWidth: 1,
-    borderColor: COLORS.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  checkBadgeText: {
-    color: COLORS.primary,
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
-  exerciseNameCollapsed: {
-    color: '#e4e4e7',
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  exerciseSummaryText: {
-    color: '#71717a',
-    fontSize: 11,
-    marginTop: 2,
-  },
-  expandChevron: {
-    color: '#71717a',
-    fontSize: 11,
-  },
-  cardHeaderTouch: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  exerciseName: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: 'bold',
-  },
-  exerciseNotes: {
-    color: '#9ca3af',
-    fontSize: 11,
-    marginTop: 2,
-    fontStyle: 'italic',
-  },
-  allDoneTag: {
-    backgroundColor: 'rgba(78,222,163,0.15)',
-    borderWidth: 1,
-    borderColor: COLORS.primary,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  allDoneTagText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 9,
-    fontWeight: 'bold',
-  },
-  setsHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272a',
-    marginBottom: 4,
-  },
-  setColHeader: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    fontSize: 9,
-    color: '#71717a',
-    fontWeight: 'bold',
-  },
-  setRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e1f26',
-  },
-  setRowCompleted: {
-    opacity: 0.75,
-  },
-  setNumber: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#a1a1aa',
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  typeBtn: {
-    backgroundColor: '#1e1f26',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-    borderRadius: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    minWidth: 26,
-    alignItems: 'center',
-  },
-  typeBtnWarmup: {
-    borderColor: '#eab308',
-  },
-  typeBtnFailure: {
-    borderColor: '#ef4444',
-  },
-  typeBtnDropset: {
-    borderColor: '#8b5cf6',
-  },
-  typeBtnText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#e4e4e7',
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  stepperContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#181920',
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#27272a',
-    paddingHorizontal: 2,
-    paddingVertical: 2,
-    marginHorizontal: 3,
-  },
-  stepBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  stepBtnText: {
-    color: COLORS.primary,
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  stepperValue: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: 'bold',
-    minWidth: 26,
-    textAlign: 'center',
-  },
-  rpeBtn: {
-    backgroundColor: '#181920',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-    borderRadius: 4,
-    paddingHorizontal: 5,
-    paddingVertical: 3,
-  },
-  rpeBtnText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#38bdf8',
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  checkBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#1e1f26',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  checkBtnActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  checkText: {
-    color: '#71717a',
-    fontSize: 14,
-  },
-  checkTextActive: {
-    color: COLORS.background,
-    fontWeight: 'bold',
-  },
-  btnAddSet: {
-    marginTop: 8,
-    paddingVertical: 8,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: '#3f3f46',
-    alignItems: 'center',
-  },
-  btnAddSetText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#a1a1aa',
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      padding: 16,
+      marginBottom: 14,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.8,
+      shadowRadius: 8,
+      elevation: 1,
+    },
+    cardAllDone: {
+      borderColor: colors.cardBorderGlow,
+      backgroundColor: colors.card,
+    },
+    cardCollapsed: {
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: colors.cardBorderGlow,
+      padding: 14,
+      marginBottom: 12,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: colors.isDark ? 0.2 : 0.7,
+      shadowRadius: 6,
+      elevation: 1,
+    },
+    collapsedHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    checkBadge: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.cardBorderGlow,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    exerciseNameCollapsed: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    exerciseSummaryText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    cardHeaderTouch: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      marginBottom: 12,
+    },
+    exerciseName: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    exerciseNotes: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 3,
+      lineHeight: 17,
+    },
+    allDoneTag: {
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.cardBorderGlow,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+    },
+    allDoneTagText: {
+      color: colors.primary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    setsHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 7,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.cardBorder,
+      marginBottom: 4,
+    },
+    setColHeader: {
+      fontSize: 11,
+      color: colors.textDim,
+      fontWeight: '600',
+    },
+    setRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.surface,
+    },
+    setRowCompleted: {
+      opacity: 0.72,
+    },
+    setNumber: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    typeBtn: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 10,
+      paddingHorizontal: 7,
+      paddingVertical: 5,
+      minWidth: 30,
+      alignItems: 'center',
+    },
+    typeBtnWarmup: {
+      backgroundColor: colors.secondaryContainer,
+      borderColor: colors.warning,
+    },
+    typeBtnFailure: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.danger,
+    },
+    typeBtnDropset: {
+      backgroundColor: colors.sakuraSoft,
+      borderColor: colors.tertiary,
+    },
+    typeBtnText: {
+      color: colors.text,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    typeBtnTextWarmup: {
+      color: colors.warning,
+    },
+    typeBtnTextFailure: {
+      color: colors.danger,
+    },
+    typeBtnTextDropset: {
+      color: colors.tertiary,
+    },
+    stepperContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 3,
+      paddingVertical: 3,
+      marginHorizontal: 3,
+    },
+    stepBtn: {
+      paddingHorizontal: 6,
+      paddingVertical: 3,
+    },
+    stepBtnText: {
+      color: colors.primary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    stepperValue: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '700',
+      minWidth: 26,
+      textAlign: 'center',
+      fontVariant: ['tabular-nums'],
+    },
+    rpeBtn: {
+      backgroundColor: colors.secondaryContainer,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 10,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+      minWidth: 34,
+      alignItems: 'center',
+    },
+    rpeBtnText: {
+      color: colors.secondary,
+      fontSize: 12,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    checkBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: colors.surface,
+      borderWidth: 1.5,
+      borderColor: colors.outlineVariant,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    checkBtnActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    checkEmptyDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.outlineVariant,
+    },
+    btnAddSet: {
+      marginTop: 10,
+      paddingVertical: 10,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: colors.outlineVariant,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+    },
+    btnAddSetText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+  });
+

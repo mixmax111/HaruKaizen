@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -12,9 +12,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  COLORS,
   API_BASE_URL,
   initApiBaseUrl,
   setDynamicApiBaseUrl,
@@ -24,9 +22,20 @@ import { apiClient, setAuthTokens } from '../../src/services/api';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { AltchaChallenge } from '../../src/components/auth/AltchaChallenge';
 import { solveAltcha, AltchaChallenge as IAltchaChallenge } from '../../src/utils/altchaSolver';
+import { ThemeColors, useThemeColors, useThemeStore } from '../../src/stores/themeStore';
+import {
+  MoonIcon,
+  SakuraIcon,
+  SettingsIcon,
+  ShieldCheckIcon,
+  SunIcon,
+} from '../../src/components/ZenIcons';
 
 export default function MobileLoginScreen() {
   const router = useRouter();
+  const colors = useThemeColors();
+  const toggleTheme = useThemeStore((state) => state.toggleTheme);
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -34,13 +43,12 @@ export default function MobileLoginScreen() {
   const [isFocusedEmail, setIsFocusedEmail] = useState(false);
   const [isFocusedPassword, setIsFocusedPassword] = useState(false);
 
-  // Dynamic Node Endpoint Drawer State
+  // Impostazioni server locale
   const [isConfigDrawerOpen, setIsConfigDrawerOpen] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState(API_BASE_URL);
   const [pingResult, setPingResult] = useState<string | null>(null);
   const [isTestingPing, setIsTestingPing] = useState(false);
 
-  // Inizializza URL custom all'avvio
   React.useEffect(() => {
     initApiBaseUrl().then((url) => setServerUrlInput(url));
   }, []);
@@ -60,14 +68,14 @@ export default function MobileLoginScreen() {
       if (res.ok) {
         const json = await res.json();
         const data = json?.data || json;
-        setPingResult(`ONLINE: ${data?.dbEngine || 'Node OK'} (Ping: ${data?.dbLatencyMs ?? '<1'}ms)`);
+        setPingResult(`Raggiungibile: ${data?.dbEngine || 'Server attivo'} (${data?.dbLatencyMs ?? '<1'} ms)`);
         await hapticFeedback.success();
       } else {
-        setPingResult(`HTTP ${res.status}`);
+        setPingResult(`Errore HTTP ${res.status}`);
         await hapticFeedback.warning();
       }
     } catch (e: any) {
-      setPingResult(`OFFLINE: ${e.message || 'Host irraggiungibile'}`);
+      setPingResult(`Non raggiungibile: ${e.message || 'Verifica indirizzo o rete'}`);
       await hapticFeedback.warning();
     } finally {
       setIsTestingPing(false);
@@ -78,7 +86,7 @@ export default function MobileLoginScreen() {
     const saved = await setDynamicApiBaseUrl(serverUrlInput);
     setServerUrlInput(saved);
     await hapticFeedback.success();
-    Alert.alert('Endpoint Aggiornato', `Il nodo ora punta a: ${saved}`);
+    Alert.alert('Indirizzo aggiornato', `L'app ora si connette a: ${saved}`);
     setIsConfigDrawerOpen(false);
   };
 
@@ -86,16 +94,16 @@ export default function MobileLoginScreen() {
     const def = await resetDynamicApiBaseUrl();
     setServerUrlInput(def);
     await hapticFeedback.light();
-    Alert.alert('Endpoint Ripristinato', `Ripristinato valore standard: ${def}`);
+    Alert.alert('Indirizzo ripristinato', `Ripristinato valore predefinito: ${def}`);
   };
 
-  // Altcha PoW Verified Payload
+  // Payload ALTCHA verificato
   const [altchaPayload, setAltchaPayload] = useState<string>('');
   const [altchaResetKey, setAltchaResetKey] = useState<number>(0);
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert('Errore', 'Inserisci sia email che password.');
+      Alert.alert('Campi mancanti', 'Inserisci sia email che password.');
       return;
     }
 
@@ -105,19 +113,19 @@ export default function MobileLoginScreen() {
     try {
       let payloadToSubmit = altchaPayload;
 
-      // Se il PoW non è ancora completato, calcolalo automaticamente on-the-fly in ~40ms
+      // Se la verifica non è ancora pronta, calcolala al volo in background
       if (!payloadToSubmit) {
         try {
           const challengeRes = await apiClient.get('/auth/altcha-challenge', { timeout: 10000 });
           const challengeData: IAltchaChallenge = challengeRes.data?.data || challengeRes.data;
           if (!challengeData?.challenge) {
-            throw new Error('Sfida crittografica non ricevuta dal gateway.');
+            throw new Error('Sfida di sicurezza non ricevuta dal server.');
           }
           const { base64Payload } = await solveAltcha(challengeData);
           payloadToSubmit = base64Payload;
           setAltchaPayload(base64Payload);
-        } catch (powErr: any) {
-          throw new Error('Impossibile completare la verifica crittografica anti-bot. Verifica la connessione al server.');
+        } catch {
+          throw new Error('Impossibile completare la verifica anti-bot. Controlla la connessione al server.');
         }
       }
 
@@ -134,26 +142,29 @@ export default function MobileLoginScreen() {
         throw new Error('Nessun token di accesso ricevuto dal server.');
       }
 
-      // Salva token in locale e notifica reattivamente lo store
       await setAuthTokens(token, refreshToken || null);
       await hapticFeedback.success();
 
-      // Transizione alla dashboard principale (supportata da AuthGuard in RootLayout)
       router.replace('/(tabs)');
     } catch (err: any) {
       const msg =
         err.response?.data?.message ||
         err.response?.data?.error?.message ||
         err.message ||
-        'Errore di connessione al nodo backend o credenziali non valide.';
+        'Credenziali non valide o errore di connessione al server.';
       // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
       setAltchaPayload('');
       setAltchaResetKey((k) => k + 1);
-      Alert.alert('Autenticazione Fallita', msg);
+      Alert.alert('Accesso non riuscito', msg);
       await hapticFeedback.warning();
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleToggleTheme = async () => {
+    await hapticFeedback.light();
+    await toggleTheme();
   };
 
   return (
@@ -162,36 +173,49 @@ export default function MobileLoginScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        {/* Terminal Header Ribbon */}
-        <View style={styles.terminalHeader}>
-          <View style={styles.headerDots}>
-            <View style={[styles.dot, { backgroundColor: '#ef4444' }]} />
-            <View style={[styles.dot, { backgroundColor: '#eab308' }]} />
-            <View style={[styles.dot, { backgroundColor: '#10b981' }]} />
-            <Text style={styles.terminalNodeText}>NODE: HK-MOBILE-AUTH</Text>
+        {/* Top Bar */}
+        <View style={styles.topBar}>
+          <View style={styles.privacyPill}>
+            <ShieldCheckIcon size={14} color={colors.primary} />
+            <Text style={styles.privacyPillText}>Spazio privato locale</Text>
           </View>
-          <View style={styles.tlsBadge}>
-            <View style={styles.pulseDot} />
-            <Text style={styles.tlsText}>TLS_v1.3</Text>
-          </View>
+          <TouchableOpacity
+            style={styles.themeToggleBtn}
+            onPress={handleToggleTheme}
+            activeOpacity={0.8}
+          >
+            {colors.isDark ? (
+              <SunIcon size={16} color={colors.secondary} />
+            ) : (
+              <MoonIcon size={16} color={colors.primary} />
+            )}
+            <Text style={styles.themeToggleText}>
+              {colors.isDark ? 'Chiaro' : 'Scuro'}
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Brand & Subtitle */}
         <View style={styles.brandContainer}>
-          <Text style={styles.brandIcon}>🌸</Text>
+          <View style={styles.brandEmblem}>
+            <SakuraIcon size={30} color={colors.tertiary} strokeWidth={1.75} />
+          </View>
           <Text style={styles.brandTitle}>HaruKaizen</Text>
           <Text style={styles.brandSubtitle}>
-            Sovereign Mobile Telemetry Gateway
+            Allenamento, nutrizione ed equilibrio quotidiano
           </Text>
         </View>
 
-        {/* Terminal Card */}
-        <View style={styles.terminalCard}>
-          <Text style={styles.cardHeader}>&gt; AUTHENTICATION</Text>
+        {/* Main Auth Card */}
+        <View style={styles.card}>
+          <Text style={styles.cardHeader}>Bentornato</Text>
+          <Text style={styles.cardSubheader}>
+            Accedi con il tuo account per riprendere il percorso.
+          </Text>
 
           {/* Email Input */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>&gt; EMAIL</Text>
+            <Text style={styles.fieldLabel}>Email</Text>
             <TextInput
               style={[
                 styles.textInput,
@@ -199,8 +223,8 @@ export default function MobileLoginScreen() {
               ]}
               value={email}
               onChangeText={setEmail}
-              placeholder="operator@harukaizen.local"
-              placeholderTextColor={COLORS.textDim}
+              placeholder="nome@esempio.it"
+              placeholderTextColor={colors.textDim}
               autoCapitalize="none"
               keyboardType="email-address"
               onFocus={() => setIsFocusedEmail(true)}
@@ -210,7 +234,7 @@ export default function MobileLoginScreen() {
 
           {/* Password Input */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>&gt; PASSWORD</Text>
+            <Text style={styles.fieldLabel}>Password</Text>
             <TextInput
               style={[
                 styles.textInput,
@@ -218,15 +242,15 @@ export default function MobileLoginScreen() {
               ]}
               value={password}
               onChangeText={setPassword}
-              placeholder="••••••••••••"
-              placeholderTextColor={COLORS.textDim}
+              placeholder="Inserisci la tua password"
+              placeholderTextColor={colors.textDim}
               secureTextEntry
               onFocus={() => setIsFocusedPassword(true)}
               onBlur={() => setIsFocusedPassword(false)}
             />
           </View>
 
-          {/* Proof-of-Work Challenge */}
+          {/* Verifica Anti-Bot */}
           <AltchaChallenge
             isVerified={Boolean(altchaPayload)}
             resetKey={altchaResetKey}
@@ -238,22 +262,16 @@ export default function MobileLoginScreen() {
           <TouchableOpacity
             style={[
               styles.btnSignIn,
-              isLoading ? styles.btnSignInDisabled : styles.btnSignInActive,
+              isLoading && styles.btnSignInDisabled,
             ]}
             disabled={isLoading}
             onPress={handleLogin}
+            activeOpacity={0.85}
           >
             {isLoading ? (
-              <ActivityIndicator color="#0d0e15" />
+              <ActivityIndicator color={colors.onPrimary} />
             ) : (
-              <Text
-                style={[
-                  styles.btnSignInText,
-                  styles.btnSignInTextActive,
-                ]}
-              >
-                [SIGN IN MOBILE NODE]
-              </Text>
+              <Text style={styles.btnSignInText}>Accedi</Text>
             )}
           </TouchableOpacity>
 
@@ -264,26 +282,31 @@ export default function MobileLoginScreen() {
           >
             <Text style={styles.switchAuthText}>
               Non hai ancora un profilo?{' '}
-              <Text style={styles.switchAuthLink}>Inizializza Profilo &gt;</Text>
+              <Text style={styles.switchAuthLink}>Crea account</Text>
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* Collapsible Node Endpoint Switcher Drawer */}
+        {/* Collapsible Server Config Drawer */}
         <View style={styles.endpointDrawerContainer}>
           <TouchableOpacity
             style={styles.endpointToggleBtn}
             onPress={() => setIsConfigDrawerOpen((prev) => !prev)}
+            activeOpacity={0.8}
           >
-            <Text style={styles.endpointToggleText}>
-              ⚙️ [NODE ENDPOINT CONFIG] {isConfigDrawerOpen ? '▲' : '▼'}
+            <View style={styles.endpointToggleLeft}>
+              <SettingsIcon size={15} color={colors.primary} />
+              <Text style={styles.endpointToggleText}>Impostazioni server</Text>
+            </View>
+            <Text style={styles.endpointChevron}>
+              {isConfigDrawerOpen ? 'Chiudi' : 'Configura'}
             </Text>
           </TouchableOpacity>
 
           {isConfigDrawerOpen && (
             <View style={styles.endpointCard}>
               <Text style={styles.endpointDesc}>
-                Configura l&apos;indirizzo IP LAN del server o dominio Cloudflare per APK standalone.
+                Imposta l&apos;indirizzo IP della tua rete locale o il dominio personale del tuo server.
               </Text>
 
               <TextInput
@@ -291,7 +314,7 @@ export default function MobileLoginScreen() {
                 value={serverUrlInput}
                 onChangeText={setServerUrlInput}
                 placeholder="http://192.168.1.100:8002/api/v1"
-                placeholderTextColor="#71717a"
+                placeholderTextColor={colors.textDim}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -300,7 +323,7 @@ export default function MobileLoginScreen() {
                 <View
                   style={[
                     styles.pingResultBox,
-                    pingResult.startsWith('ONLINE')
+                    pingResult.startsWith('Raggiungibile')
                       ? styles.pingResultSuccess
                       : styles.pingResultError,
                   ]}
@@ -308,7 +331,7 @@ export default function MobileLoginScreen() {
                   <Text
                     style={[
                       styles.pingResultText,
-                      pingResult.startsWith('ONLINE')
+                      pingResult.startsWith('Raggiungibile')
                         ? styles.pingResultTextSuccess
                         : styles.pingResultTextError,
                     ]}
@@ -325,9 +348,9 @@ export default function MobileLoginScreen() {
                   onPress={handleTestPing}
                 >
                   {isTestingPing ? (
-                    <ActivityIndicator size="small" color={COLORS.primary} />
+                    <ActivityIndicator size="small" color={colors.primary} />
                   ) : (
-                    <Text style={styles.endpointBtnTextPing}>TEST PING</Text>
+                    <Text style={styles.endpointBtnTextPing}>Verifica</Text>
                   )}
                 </TouchableOpacity>
 
@@ -335,14 +358,14 @@ export default function MobileLoginScreen() {
                   style={[styles.endpointBtn, styles.endpointBtnSave]}
                   onPress={handleSaveEndpoint}
                 >
-                  <Text style={styles.endpointBtnTextSave}>SALVA ENDPOINT</Text>
+                  <Text style={styles.endpointBtnTextSave}>Salva</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   style={[styles.endpointBtn, styles.endpointBtnReset]}
                   onPress={handleResetEndpoint}
                 >
-                  <Text style={styles.endpointBtnTextReset}>RESET</Text>
+                  <Text style={styles.endpointBtnTextReset}>Ripristina</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -352,10 +375,10 @@ export default function MobileLoginScreen() {
         {/* Footer info */}
         <View style={styles.footer}>
           <Text style={styles.footerText}>
-            Egress: 0.00 B • Zero External Telemetry
+            I tuoi dati restano privati sul tuo server personale
           </Text>
           <Text style={styles.footerSubtext}>
-            Node Target: {API_BASE_URL}
+            Server: {API_BASE_URL}
           </Text>
         </View>
       </ScrollView>
@@ -363,383 +386,287 @@ export default function MobileLoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    padding: 20,
-    paddingTop: 50,
-    paddingBottom: 40,
-    justifyContent: 'center',
-  },
-  terminalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272a',
-  },
-  headerDots: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-  },
-  terminalNodeText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-    marginLeft: 6,
-  },
-  tlsBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(78, 222, 163, 0.1)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(78, 222, 163, 0.2)',
-  },
-  pulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.primary,
-  },
-  tlsText: {
-    color: COLORS.primary,
-    fontSize: 10,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-  },
-  brandContainer: {
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-  brandIcon: {
-    fontSize: 32,
-    marginBottom: 4,
-  },
-  brandTitle: {
-    color: COLORS.text,
-    fontSize: 22,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-    fontFamily: 'monospace',
-  },
-  brandSubtitle: {
-    color: COLORS.textDim,
-    fontSize: 11,
-    marginTop: 4,
-    fontFamily: 'monospace',
-  },
-  terminalCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-  },
-  cardHeader: {
-    color: COLORS.primary,
-    fontSize: 12,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-    marginBottom: 16,
-  },
-  fieldGroup: {
-    marginBottom: 16,
-  },
-  fieldLabel: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  textInput: {
-    backgroundColor: COLORS.background,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: COLORS.text,
-    fontFamily: 'monospace',
-    fontSize: 13,
-  },
-  textInputFocused: {
-    borderColor: COLORS.primary,
-    borderWidth: 1.5,
-  },
-  altchaContainer: {
-    backgroundColor: COLORS.background,
-    borderRadius: 8,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    marginBottom: 20,
-  },
-  altchaHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  altchaTitle: {
-    color: COLORS.textMuted,
-    fontSize: 10,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-  },
-  altchaStatusText: {
-    color: COLORS.textDim,
-    fontSize: 9,
-    fontFamily: 'monospace',
-  },
-  altchaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  altchaAwaitText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  altchaBtn: {
-    backgroundColor: '#27272a',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  altchaBtnText: {
-    color: COLORS.primary,
-    fontSize: 11,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-  },
-  altchaComputingBox: {
-    gap: 6,
-  },
-  altchaComputeStats: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  altchaComputeText: {
-    color: COLORS.primary,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  altchaNonceText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  progressBarTrack: {
-    height: 5,
-    backgroundColor: '#27272a',
-    borderRadius: 2.5,
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: COLORS.primary,
-  },
-  altchaVerifiedBox: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: 'rgba(78, 222, 163, 0.1)',
-    padding: 8,
-    borderRadius: 6,
-  },
-  altchaVerifiedText: {
-    color: COLORS.primary,
-    fontSize: 11,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-  },
-  altchaHashText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  btnSignIn: {
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  btnSignInDisabled: {
-    backgroundColor: '#27272a',
-    opacity: 0.6,
-  },
-  btnSignInActive: {
-    backgroundColor: COLORS.primary,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  btnSignInText: {
-    color: COLORS.textDim,
-    fontSize: 12,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  btnSignInTextActive: {
-    color: '#0d0e15',
-  },
-  switchAuthBtn: {
-    marginTop: 16,
-    alignItems: 'center',
-  },
-  switchAuthText: {
-    color: COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 11,
-  },
-  switchAuthLink: {
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  footer: {
-    marginTop: 24,
-    alignItems: 'center',
-    gap: 4,
-  },
-  footerText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  footerSubtext: {
-    color: '#52525b',
-    fontSize: 9,
-    fontFamily: 'monospace',
-  },
-  endpointDrawerContainer: {
-    marginTop: 18,
-    marginBottom: 6,
-  },
-  endpointToggleBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    backgroundColor: '#181920',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#27272a',
-    alignItems: 'center',
-  },
-  endpointToggleText: {
-    fontFamily: 'monospace',
-    color: COLORS.primary,
-    fontSize: 11,
-    fontWeight: 'bold',
-  },
-  endpointCard: {
-    marginTop: 8,
-    backgroundColor: '#12131a',
-    borderRadius: 8,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#27272a',
-    gap: 10,
-  },
-  endpointDesc: {
-    color: '#a1a1aa',
-    fontSize: 10,
-    fontFamily: 'monospace',
-  },
-  endpointInput: {
-    backgroundColor: '#181920',
-    color: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 12,
-    fontFamily: 'monospace',
-  },
-  pingResultBox: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 4,
-    borderWidth: 1,
-  },
-  pingResultSuccess: {
-    backgroundColor: 'rgba(78,222,163,0.1)',
-    borderColor: COLORS.primary,
-  },
-  pingResultError: {
-    backgroundColor: 'rgba(239,68,68,0.1)',
-    borderColor: '#ef4444',
-  },
-  pingResultText: {
-    fontFamily: 'monospace',
-    fontSize: 10,
-  },
-  pingResultTextSuccess: {
-    color: COLORS.primary,
-  },
-  pingResultTextError: {
-    color: '#f87171',
-  },
-  endpointActionsRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  endpointBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  endpointBtnPing: {
-    backgroundColor: '#1e1f26',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  endpointBtnTextPing: {
-    fontFamily: 'monospace',
-    color: '#e4e4e7',
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  endpointBtnSave: {
-    backgroundColor: COLORS.primary,
-  },
-  endpointBtnTextSave: {
-    fontFamily: 'monospace',
-    color: COLORS.background,
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  endpointBtnReset: {
-    backgroundColor: '#27272a',
-    maxWidth: 60,
-  },
-  endpointBtnTextReset: {
-    fontFamily: 'monospace',
-    color: '#a1a1aa',
-    fontSize: 10,
-  },
-});
-
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      padding: 20,
+      paddingTop: 52,
+      paddingBottom: 40,
+      flexGrow: 1,
+      justifyContent: 'center',
+    },
+    topBar: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 24,
+    },
+    privacyPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    privacyPillText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    themeToggleBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    themeToggleText: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    brandContainer: {
+      alignItems: 'center',
+      marginBottom: 26,
+    },
+    brandEmblem: {
+      width: 60,
+      height: 60,
+      borderRadius: 20,
+      backgroundColor: colors.sakuraSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 12,
+    },
+    brandTitle: {
+      color: colors.text,
+      fontSize: 28,
+      fontWeight: '700',
+      letterSpacing: -0.4,
+    },
+    brandSubtitle: {
+      color: colors.textMuted,
+      fontSize: 14,
+      marginTop: 6,
+      textAlign: 'center',
+    },
+    card: {
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      padding: 22,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: colors.isDark ? 0.3 : 1,
+      shadowRadius: 14,
+      elevation: 2,
+    },
+    cardHeader: {
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: '700',
+      marginBottom: 4,
+    },
+    cardSubheader: {
+      color: colors.textMuted,
+      fontSize: 13,
+      marginBottom: 18,
+      lineHeight: 19,
+    },
+    fieldGroup: {
+      marginBottom: 16,
+    },
+    fieldLabel: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+      marginBottom: 7,
+    },
+    textInput: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      color: colors.text,
+      fontSize: 15,
+    },
+    textInputFocused: {
+      borderColor: colors.primary,
+      borderWidth: 1.5,
+      backgroundColor: colors.card,
+    },
+    btnSignIn: {
+      backgroundColor: colors.primary,
+      borderRadius: 16,
+      paddingVertical: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 8,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.2,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    btnSignInDisabled: {
+      opacity: 0.6,
+    },
+    btnSignInText: {
+      color: colors.onPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    switchAuthBtn: {
+      marginTop: 18,
+      alignItems: 'center',
+    },
+    switchAuthText: {
+      color: colors.textMuted,
+      fontSize: 13,
+    },
+    switchAuthLink: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    endpointDrawerContainer: {
+      marginTop: 18,
+      marginBottom: 6,
+    },
+    endpointToggleBtn: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingVertical: 12,
+      paddingHorizontal: 16,
+      backgroundColor: colors.card,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    endpointToggleLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    endpointToggleText: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    endpointChevron: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    endpointCard: {
+      marginTop: 10,
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      gap: 12,
+    },
+    endpointDesc: {
+      color: colors.textMuted,
+      fontSize: 12,
+      lineHeight: 18,
+    },
+    endpointInput: {
+      backgroundColor: colors.surface,
+      color: colors.text,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 13,
+    },
+    pingResultBox: {
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    pingResultSuccess: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.cardBorderGlow,
+    },
+    pingResultError: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.danger,
+    },
+    pingResultText: {
+      fontSize: 12,
+      fontWeight: '500',
+    },
+    pingResultTextSuccess: {
+      color: colors.primary,
+    },
+    pingResultTextError: {
+      color: colors.danger,
+    },
+    endpointActionsRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    endpointBtn: {
+      flex: 1,
+      paddingVertical: 10,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    endpointBtnPing: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    endpointBtnTextPing: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    endpointBtnSave: {
+      backgroundColor: colors.primary,
+    },
+    endpointBtnTextSave: {
+      color: colors.onPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    endpointBtnReset: {
+      backgroundColor: colors.cardContainer,
+    },
+    endpointBtnTextReset: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    footer: {
+      marginTop: 24,
+      alignItems: 'center',
+      gap: 4,
+    },
+    footerText: {
+      color: colors.textMuted,
+      fontSize: 12,
+    },
+    footerSubtext: {
+      color: colors.textDim,
+      fontSize: 11,
+    },
+  });

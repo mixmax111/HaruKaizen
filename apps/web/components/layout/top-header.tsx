@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Calendar,
   ChevronDown,
   Plus,
   Bell,
@@ -12,15 +11,18 @@ import {
   Scale,
   Trash2,
   CheckCircle,
+  Menu,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { ProfileSettingsModal } from '../profile/ProfileSettingsModal';
 import { AdvancedFastCaptureModal } from '../nutrition/AdvancedFastCaptureModal';
+import { ThemeToggle } from './theme-toggle';
 
 interface TopHeaderProps {
   breadcrumbs?: string[];
   onQuickLog?: () => void;
   onOpenProfile?: () => void;
+  onMenuClick?: () => void;
 }
 
 interface NotificationItem {
@@ -31,10 +33,21 @@ interface NotificationItem {
   unread: boolean;
 }
 
+const BREADCRUMB_LABELS: Record<string, string | null> = {
+  Telemetry: null,
+  Dashboard: 'Panoramica',
+  Workouts: 'Allenamenti',
+  'Live Gym Logger': 'Sessione Live',
+  Nutrition: 'Nutrizione',
+  Progress: 'Progressi',
+  Insights: 'Coach AI',
+};
+
 export function TopHeader({
-  breadcrumbs = ['HaruKaizen', 'Telemetry', 'Dashboard'],
+  breadcrumbs = ['HaruKaizen', 'Panoramica'],
   onQuickLog,
   onOpenProfile,
+  onMenuClick,
 }: TopHeaderProps) {
   const { user } = useAuth();
   const router = useRouter();
@@ -47,24 +60,34 @@ export function TopHeader({
   const [notifications, setNotifications] = useState<NotificationItem[]>([
     {
       id: 'notif-1',
-      title: 'PostgreSQL 17 Sincronizzato',
-      description: 'Telemetria e WAL acidi sincronizzati con successo.',
-      timestamp: '10 min fa',
+      title: 'Diario aggiornato',
+      description: 'Tutti i tuoi dati di allenamento e nutrizione sono pronti.',
+      timestamp: 'Oggi',
       unread: true,
     },
     {
       id: 'notif-2',
-      title: 'Microciclo Aggiornato',
-      description: 'Progressive overload calcolato per la sessione live.',
+      title: 'Promemoria Kaizen',
+      description: 'Piccoli passi quotidiani costruiscono risultati duraturi.',
       timestamp: '1 ora fa',
-      unread: true,
+      unread: false,
     },
   ]);
 
   const quickLogRef = useRef<HTMLDivElement>(null);
   const notificationsRef = useRef<HTMLDivElement>(null);
 
-  // Close popovers on outside click
+  const cleanBreadcrumbs = useMemo(() => {
+    const mapped = breadcrumbs
+      .map((crumb) =>
+        Object.prototype.hasOwnProperty.call(BREADCRUMB_LABELS, crumb)
+          ? BREADCRUMB_LABELS[crumb]
+          : crumb
+      )
+      .filter((crumb): crumb is string => Boolean(crumb));
+    return mapped.length > 0 ? mapped : ['HaruKaizen', 'Panoramica'];
+  }, [breadcrumbs]);
+
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (
@@ -115,38 +138,53 @@ export function TopHeader({
 
   return (
     <>
-      <header className="fixed top-0 left-72 right-0 h-16 bg-surface-container-lowest/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-40 flex items-center justify-between px-margin-desktop border-b border-surface-container-high/40">
-        {/* Breadcrumb Path */}
-        <div className="flex items-center gap-space-sm font-label-data-sm text-label-data-sm text-outline">
-          {breadcrumbs.map((crumb, idx) => {
-            const isLast = idx === breadcrumbs.length - 1;
-            return (
-              <React.Fragment key={crumb}>
-                {idx > 0 && <span>/</span>}
-                <span
-                  className={
-                    isLast
-                      ? 'text-primary font-medium'
-                      : idx === 0
-                      ? 'text-on-surface font-semibold'
-                      : ''
-                  }
-                >
-                  {crumb}
-                </span>
-              </React.Fragment>
-            );
-          })}
+      <header className="fixed top-0 left-0 lg:left-72 right-0 h-16 bg-background/85 backdrop-blur-md z-30 flex items-center justify-between gap-2 px-4 sm:px-6 lg:px-8 border-b border-outline-variant/80">
+        {/* Left: Mobile Menu Trigger + Breadcrumbs */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          {onMenuClick && (
+            <button
+              type="button"
+              onClick={onMenuClick}
+              aria-label="Apri menu di navigazione"
+              className="lg:hidden p-2 -ml-1 rounded-xl text-on-surface hover:bg-surface-container border border-transparent hover:border-outline-variant transition-colors cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+
+          <nav
+            aria-label="Percorso pagina"
+            className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-on-surface-variant min-w-0 truncate"
+          >
+            {cleanBreadcrumbs.map((crumb, idx) => {
+              const isLast = idx === cleanBreadcrumbs.length - 1;
+              return (
+                <React.Fragment key={`${crumb}-${idx}`}>
+                  {idx > 0 && (
+                    <span className="text-outline shrink-0" aria-hidden="true">
+                      /
+                    </span>
+                  )}
+                  <span
+                    className={`truncate ${
+                      isLast
+                        ? 'text-primary font-semibold'
+                        : idx === 0
+                        ? 'text-on-surface font-medium hidden sm:inline'
+                        : 'text-on-surface-variant'
+                    }`}
+                  >
+                    {crumb}
+                  </span>
+                </React.Fragment>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Control Actions & Diagnostics */}
-        <div className="flex items-center gap-space-md">
-          {/* Date Range Selector */}
-          <div className="flex items-center gap-space-xs px-space-sm py-space-xs rounded bg-surface-container font-label-data-sm text-label-data-sm text-on-surface-variant hover:text-on-surface cursor-pointer transition-colors">
-            <Calendar className="text-body-md text-outline w-4 h-4" />
-            <span>Last 30 Days</span>
-            <ChevronDown className="text-body-sm text-outline w-3.5 h-3.5" />
-          </div>
+        {/* Right: Theme Toggle, Quick Log, Notifications & Profile */}
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <ThemeToggle variant="compact" />
 
           {/* Quick Log Action Dropdown */}
           <div className="relative" ref={quickLogRef}>
@@ -156,61 +194,66 @@ export function TopHeader({
                 if (onQuickLog) {
                   onQuickLog();
                 } else {
-                  setIsQuickLogMenuOpen(!isQuickLogMenuOpen);
+                  setIsQuickLogMenuOpen((open) => !open);
                 }
               }}
-              className="flex items-center gap-1.5 px-space-md py-space-xs rounded-lg bg-primary-container text-on-primary-container font-body-md text-body-md font-medium shadow-[0_0_16px_-2px_rgba(16,185,129,0.25)] hover:bg-primary transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             >
-              <Plus className="text-body-md w-4 h-4" />
-              <span>Quick Log</span>
-              <ChevronDown className="w-3.5 h-3.5 ml-0.5 opacity-80" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>Registra</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-80 hidden sm:inline shrink-0" />
             </button>
 
-            {/* Quick Log Menu Popover */}
             {isQuickLogMenuOpen && (
-              <div className="absolute right-0 mt-2 w-56 bg-surface-container-low border border-surface-container-high rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-                <div className="px-3 py-1.5 text-[10px] uppercase font-bold tracking-wider text-outline border-b border-surface-container-high/50">
+              <div className="absolute right-0 mt-2 w-60 bg-surface-container-low border border-outline-variant rounded-xl shadow-lg py-1.5 z-50">
+                <div className="px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-outline border-b border-outline-variant/60">
                   Registrazione Rapida
                 </div>
                 <button
                   type="button"
                   onClick={handleStartWorkout}
-                  className="w-full px-3 py-2 text-left text-xs text-on-surface hover:bg-surface-container flex items-center gap-2.5 transition-colors cursor-pointer"
+                  className="w-full px-3.5 py-2.5 text-left text-xs text-on-surface hover:bg-surface-container flex items-center gap-3 transition-colors cursor-pointer"
                 >
-                  <div className="p-1.5 rounded-lg bg-secondary/10 text-secondary">
-                    <Dumbbell className="w-3.5 h-3.5" />
+                  <div className="p-1.5 rounded-lg bg-primary/10 text-primary">
+                    <Dumbbell className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="font-semibold text-on-surface">Log Workout</div>
-                    <div className="text-[10px] text-outline">Apri Live Gym Logger</div>
+                    <div className="font-semibold text-on-surface">Allenamento</div>
+                    <div className="text-[11px] text-on-surface-variant">
+                      Avvia una nuova sessione
+                    </div>
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleLogMeal}
-                  className="w-full px-3 py-2 text-left text-xs text-on-surface hover:bg-surface-container flex items-center gap-2.5 transition-colors cursor-pointer"
+                  className="w-full px-3.5 py-2.5 text-left text-xs text-on-surface hover:bg-surface-container flex items-center gap-3 transition-colors cursor-pointer"
                 >
-                  <div className="p-1.5 rounded-lg bg-primary/10 text-primary">
-                    <Utensils className="w-3.5 h-3.5" />
+                  <div className="p-1.5 rounded-lg bg-tertiary-container text-on-tertiary-container">
+                    <Utensils className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="font-semibold text-on-surface">Log Meal</div>
-                    <div className="text-[10px] text-outline">Fast Capture & Ricette</div>
+                    <div className="font-semibold text-on-surface">Pasto o Snack</div>
+                    <div className="text-[11px] text-on-surface-variant">
+                      Aggiungi alimento o ricetta
+                    </div>
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleLogWeight}
-                  className="w-full px-3 py-2 text-left text-xs text-on-surface hover:bg-surface-container flex items-center gap-2.5 transition-colors cursor-pointer"
+                  className="w-full px-3.5 py-2.5 text-left text-xs text-on-surface hover:bg-surface-container flex items-center gap-3 transition-colors cursor-pointer"
                 >
-                  <div className="p-1.5 rounded-lg bg-tertiary/10 text-tertiary">
-                    <Scale className="w-3.5 h-3.5" />
+                  <div className="p-1.5 rounded-lg bg-secondary-container text-on-secondary-container">
+                    <Scale className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="font-semibold text-on-surface">Log Weight</div>
-                    <div className="text-[10px] text-outline">Aggiorna peso & profilo</div>
+                    <div className="font-semibold text-on-surface">Peso e Profilo</div>
+                    <div className="text-[11px] text-on-surface-variant">
+                      Aggiorna peso corporeo
+                    </div>
                   </div>
                 </button>
               </div>
@@ -222,30 +265,29 @@ export function TopHeader({
             <button
               type="button"
               aria-label="Notifiche"
-              onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-              className="relative p-space-xs rounded-lg text-outline hover:text-on-surface hover:bg-surface-container transition-colors cursor-pointer"
+              onClick={() => setIsNotificationsOpen((open) => !open)}
+              className="relative p-2 rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container border border-transparent hover:border-outline-variant transition-colors cursor-pointer"
             >
-              <Bell className="text-body-lg w-5 h-5" />
+              <Bell className="w-[18px] h-[18px]" />
               {hasUnread && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary" />
               )}
             </button>
 
-            {/* Notifications Menu Popover */}
             {isNotificationsOpen && (
-              <div className="absolute right-0 mt-2 w-80 bg-surface-container-low border border-surface-container-high rounded-xl shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-                <div className="flex items-center justify-between px-4 py-2 border-b border-surface-container-high/50">
+              <div className="absolute right-0 mt-2 w-72 sm:w-80 bg-surface-container-low border border-outline-variant rounded-xl shadow-lg py-2 z-50">
+                <div className="flex items-center justify-between px-4 py-2 border-b border-outline-variant/60">
                   <span className="text-xs font-semibold text-on-surface">
-                    Notifiche di Sistema
+                    Aggiornamenti
                   </span>
                   {notifications.length > 0 && (
                     <button
                       type="button"
                       onClick={handleClearNotifications}
-                      className="text-[11px] text-outline hover:text-error flex items-center gap-1 transition-colors cursor-pointer"
+                      className="text-[11px] text-on-surface-variant hover:text-error flex items-center gap-1 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3" />
-                      <span>Pulisci notifiche</span>
+                      <span>Pulisci</span>
                     </button>
                   )}
                 </div>
@@ -253,25 +295,25 @@ export function TopHeader({
                 <div className="max-h-64 overflow-y-auto">
                   {notifications.length === 0 ? (
                     <div className="py-8 px-4 text-center">
-                      <CheckCircle className="w-6 h-6 text-outline mx-auto mb-2 opacity-50" />
-                      <p className="text-xs text-on-surface-variant font-medium">
+                      <CheckCircle className="w-6 h-6 text-primary/60 mx-auto mb-2" />
+                      <p className="text-xs text-on-surface font-medium">
                         Nessuna notifica
                       </p>
-                      <p className="text-[10px] text-outline mt-0.5">
-                        Tutti i sistemi sono operativi e sincronizzati.
+                      <p className="text-[11px] text-on-surface-variant mt-0.5">
+                        Tutto è aggiornato e in ordine.
                       </p>
                     </div>
                   ) : (
                     notifications.map((item) => (
                       <div
                         key={item.id}
-                        className="px-4 py-3 hover:bg-surface-container/60 transition-colors border-b border-surface-container-high/30 last:border-b-0"
+                        className="px-4 py-3 hover:bg-surface-container/60 transition-colors border-b border-outline-variant/40 last:border-b-0"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <h4 className="text-xs font-semibold text-on-surface">
                             {item.title}
                           </h4>
-                          <span className="text-[10px] text-outline shrink-0">
+                          <span className="text-[11px] text-outline shrink-0">
                             {item.timestamp}
                           </span>
                         </div>
@@ -286,12 +328,13 @@ export function TopHeader({
             )}
           </div>
 
-          {/* User Mini Avatar (Clickable to Profile Modal) */}
+          {/* User Mini Avatar */}
           <button
             type="button"
             onClick={handleOpenProfile}
+            aria-label="Impostazioni profilo"
             title={user?.email ? `Profilo: ${user.email}` : 'Profilo Utente'}
-            className="w-8 h-8 rounded-full bg-surface-container-high border border-outline-variant/50 hover:border-primary flex items-center justify-center font-label-data-sm font-bold text-primary transition-all cursor-pointer hover:shadow-[0_0_12px_rgba(16,185,129,0.3)]"
+            className="w-9 h-9 rounded-full bg-primary/15 border border-primary/25 hover:border-primary flex items-center justify-center font-label-data-sm text-xs font-bold text-primary transition-colors cursor-pointer shrink-0"
           >
             {user?.email ? user.email.slice(0, 2).toUpperCase() : 'HK'}
           </button>

@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { LIGHT_COLORS } from './stores/themeStore';
 
 export const CUSTOM_API_URL_KEY = '@harukaizen:custom_api_url';
 
@@ -127,26 +128,4 @@ export async function resetDynamicApiBaseUrl(): Promise<string> {
   return API_BASE_URL;
 }
 
-export const COLORS = {
-  background: '#0d0e15',       // Deepest Dark Surface
-  surface: '#12131a',          // Surface Main
-  card: '#1a1b22',             // Card Container Low
-  cardContainer: '#1e1f26',    // Card Container High
-  cardBorder: '#27272a',       // Subtle Border
-  cardBorderGlow: '#3c4a42',   // Terminal Emerald Tint Border
-  primary: '#4edea3',          // Phosphor Emerald Telemetry
-  primaryContainer: '#10b981', // Solid Emerald
-  primaryDark: '#005236',
-  secondary: '#c0c1ff',        // Indigo Telemetry
-  secondaryContainer: '#3131c0',
-  accent: '#c0c1ff',           // Telemetry Accent
-  tertiary: '#ffb2b7',         // Coral Accent
-  tertiaryContainer: '#ff7886',
-  danger: '#ef4444',
-  text: '#e3e1ec',             // On-Surface High Contrast
-  textMuted: '#bbcabf',        // Monospace Muted
-  textDim: '#86948a',          // Outline Dim
-  outline: '#86948a',
-  outlineVariant: '#3c4a42',
-  onSurfaceVariant: '#86948a',
-};
+export const COLORS = LIGHT_COLORS;

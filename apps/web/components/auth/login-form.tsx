@@ -8,11 +8,24 @@ import { apiClient } from '../../lib/api';
 import { AuthCard } from './auth-card';
 import { AltchaChallenge } from './altcha-challenge';
 import { AuthSplashScreen } from './auth-splash-screen';
-import { AlertCircle, Lock, Mail, ArrowRight, Loader2 } from 'lucide-react';
+import { AlertCircle, Lock, Mail, ArrowRight, Loader2, Eye, EyeOff } from 'lucide-react';
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  const errObj = err as {
+    response?: { data?: { error?: { message?: string }; message?: string } };
+    message?: string;
+  };
+  return (
+    errObj?.response?.data?.error?.message ||
+    errObj?.response?.data?.message ||
+    fallback
+  );
+}
 
 export function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [isAltchaVerified, setIsAltchaVerified] = useState(false);
   const [altchaPayload, setAltchaPayload] = useState('');
   const [altchaResetKey, setAltchaResetKey] = useState(0);
@@ -31,7 +44,7 @@ export function LoginForm() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAltchaVerified || !altchaPayload) {
-      setError('Proof-of-Work crittografico richiesto prima del login.');
+      setError('Completa la verifica di sicurezza prima di accedere.');
       return;
     }
 
@@ -46,16 +59,15 @@ export function LoginForm() {
       });
       const token = res.data.data?.accessToken || res.data.accessToken;
       if (!token) {
-        throw new Error('Nessun token restituito dal gateway di autenticazione.');
+        throw new Error('Nessun token restituito dal servizio di accesso.');
       }
       await login(token, false);
-      // Sblocca lo splash screen per la transizione terminale
       setShowSplash(true);
-    } catch (err: any) {
-      const msg =
-        err.response?.data?.error?.message ||
-        err.response?.data?.message ||
-        'Autenticazione fallita: credenziali non riconosciute.';
+    } catch (err: unknown) {
+      const msg = extractErrorMessage(
+        err,
+        'Accesso non riuscito: controlla email e password.'
+      );
       setError(msg);
       // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
       setAltchaPayload('');
@@ -71,24 +83,26 @@ export function LoginForm() {
 
   return (
     <AuthCard
-      title="Secure Gateway Login"
-      subtitle="Terminal Access & Node Telemetry"
-      terminalNodeId="TTY: /dev/pts/auth"
+      title="Bentornato"
+      subtitle="Accedi al tuo diario di allenamento e nutrizione"
       footer={
-        <div className="flex items-center justify-between">
-          <span>Non registrato su questo nodo?</span>
+        <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+          <span>Non hai ancora un account?</span>
           <Link
             href="/register"
-            className="text-emerald-400 hover:text-emerald-300 font-bold hover:underline"
+            className="text-primary hover:text-primary-container font-semibold hover:underline"
           >
-            Inizializza Profilo &gt;
+            Crea un account
           </Link>
         </div>
       }
     >
       {error && (
-        <div className="mb-4 flex items-start gap-2.5 p-3 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-xs font-mono">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+        <div
+          role="alert"
+          className="mb-4 flex items-start gap-2.5 p-3 bg-error-container border border-error/30 rounded-xl text-on-error-container text-xs"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-error" />
           <span>{error}</span>
         </div>
       )}
@@ -96,47 +110,65 @@ export function LoginForm() {
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Email Field */}
         <div>
-          <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-            &gt; TARGET_EMAIL
+          <label
+            htmlFor="login-email"
+            className="text-xs font-semibold text-on-surface block mb-1.5"
+          >
+            Email
           </label>
           <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-600">
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
               <Mail className="w-4 h-4" />
             </div>
             <input
+              id="login-email"
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="operator@harukaizen.local"
+              placeholder="nome@esempio.it"
               disabled={submitting}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded pl-9 pr-3 py-2 text-xs font-mono text-slate-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50 transition disabled:opacity-50"
+              className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
             />
           </div>
         </div>
 
         {/* Password Field */}
         <div>
-          <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-            &gt; SECURE_PASSPHRASE
+          <label
+            htmlFor="login-password"
+            className="text-xs font-semibold text-on-surface block mb-1.5"
+          >
+            Password
           </label>
           <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-600">
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
               <Lock className="w-4 h-4" />
             </div>
             <input
-              type="password"
+              id="login-password"
+              type={showPassword ? 'text' : 'password'}
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••••••"
+              placeholder="Inserisci la tua password"
               disabled={submitting}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded pl-9 pr-3 py-2 text-xs font-mono text-slate-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50 transition disabled:opacity-50"
+              className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-10 py-2.5 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Nascondi password' : 'Mostra password'}
+              className="absolute inset-y-0 right-0 pr-3 flex items-center text-outline hover:text-on-surface transition-colors cursor-pointer"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
           </div>
         </div>
 
-        {/* 2. Altcha Widget Placeholder */}
+        {/* Altcha Verification */}
         <div className="pt-1">
           <AltchaChallenge
             isVerified={isAltchaVerified}
@@ -152,24 +184,24 @@ export function LoginForm() {
           />
         </div>
 
-        {/* Sign In Button: Visually disabled until Altcha reaches success state */}
+        {/* Submit Button */}
         <button
           type="submit"
           disabled={!isAltchaVerified || submitting}
-          className={`w-full mt-2 py-2.5 px-4 rounded font-mono font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${
+          className={`w-full mt-2 py-3 px-4 rounded-xl font-semibold text-sm transition-all flex items-center justify-center gap-2 ${
             isAltchaVerified && !submitting
-              ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-[0_0_16px_-2px_rgba(16,185,129,0.4)] cursor-pointer active:scale-95'
-              : 'bg-zinc-800 text-zinc-500 border border-zinc-700/60 cursor-not-allowed opacity-60'
+              ? 'bg-primary hover:bg-primary-container text-on-primary shadow-sm cursor-pointer active:scale-[0.99]'
+              : 'bg-surface-container-high text-outline border border-outline-variant cursor-not-allowed opacity-70'
           }`}
         >
           {submitting ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>[AUTHENTICATING...]</span>
+              <span>Accesso in corso...</span>
             </>
           ) : (
             <>
-              <span>[SIGN IN NODE]</span>
+              <span>Accedi</span>
               <ArrowRight className="w-4 h-4" />
             </>
           )}
@@ -178,4 +210,3 @@ export function LoginForm() {
     </AuthCard>
   );
 }
-

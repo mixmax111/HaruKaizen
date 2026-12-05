@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Cpu, CheckCircle2, RefreshCw, AlertTriangle } from 'lucide-react';
+import { ShieldCheck, CheckCircle2, RefreshCw, AlertTriangle, Loader2 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
 import { solveAltcha, AltchaChallenge as IAltchaChallenge } from '../../lib/altcha-solver';
 
@@ -24,8 +24,6 @@ export function AltchaChallenge({
     isVerified ? 'verified' : 'idle'
   );
   const [progress, setProgress] = useState(0);
-  const [nonce, setNonce] = useState('0x00000000');
-  const [cpuLoad, setCpuLoad] = useState(14);
   const [errorMessage, setErrorMessage] = useState('');
   const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isComputingRef = useRef(false);
@@ -92,7 +90,6 @@ export function AltchaChallenge({
 
     setStatus('computing');
     setProgress(5);
-    setNonce('0x00000000');
     setErrorMessage('');
 
     try {
@@ -103,19 +100,17 @@ export function AltchaChallenge({
       const challengeData: IAltchaChallenge = res.data?.data || res.data;
 
       if (!challengeData || !challengeData.challenge) {
-        throw new Error('Sfida crittografica non ricevuta dal gateway.');
+        throw new Error('Verifica di sicurezza non ricevuta dal server.');
       }
 
       // 2. Solve PoW in browser
-      const { solution, base64Payload } = await solveAltcha(
+      const { base64Payload } = await solveAltcha(
         challengeData,
-        (pct, curNum) => {
+        (pct) => {
           if (isStale()) {
             throw new Error('ALTCHA_ABORTED');
           }
           setProgress(Math.max(5, pct));
-          setNonce('0x' + curNum.toString(16).padStart(8, '0'));
-          setCpuLoad(Math.floor(18 + Math.random() * 14));
         }
       );
 
@@ -129,13 +124,11 @@ export function AltchaChallenge({
         expiryTimerRef.current = setTimeout(() => {
           if (!isMountedRef.current || runIdRef.current !== runId) return;
           setStatus('expired');
-          setNonce('0x00000000');
           if (onResetRef.current) onResetRef.current();
         }, msLeft);
       }
 
       // 4. Mark verified & transmit payload
-      setNonce('0x' + solution.number.toString(16).padStart(8, '0'));
       setStatus('verified');
       onVerifiedRef.current(base64Payload);
     } catch (err: unknown) {
@@ -146,7 +139,7 @@ export function AltchaChallenge({
       const errObj = err as { response?: { data?: { message?: string } }; message?: string };
       setStatus('error');
       setErrorMessage(
-        errObj?.response?.data?.message || errObj?.message || 'Errore risoluzione Proof-of-Work.'
+        errObj?.response?.data?.message || errObj?.message || 'Errore nella verifica di sicurezza.'
       );
       if (onResetRef.current) onResetRef.current();
     } finally {
@@ -179,62 +172,64 @@ export function AltchaChallenge({
   }, [resetKey, startComputation]);
 
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950/80 p-3.5 flex flex-col gap-2.5 font-mono text-xs">
-      <div className="flex items-center justify-between">
+    <div className="rounded-xl border border-outline-variant bg-surface-container p-3.5 flex flex-col gap-2.5 text-xs">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Cpu
-            className={`w-4 h-4 ${
+          <ShieldCheck
+            className={`w-4 h-4 shrink-0 ${
               status === 'verified'
-                ? 'text-emerald-400'
+                ? 'text-primary'
                 : status === 'error' || status === 'expired'
-                ? 'text-red-400'
-                : 'text-zinc-500'
+                ? 'text-error'
+                : 'text-on-surface-variant'
             }`}
           />
-          <span className="font-semibold text-zinc-300 tracking-wide text-[11px]">
-            ALTCHA PROOF-OF-WORK
+          <span className="font-semibold text-on-surface text-xs">
+            Verifica di sicurezza
           </span>
         </div>
-        <span className="text-[10px] text-zinc-400 uppercase tracking-widest">
+        <span className="text-[11px] font-medium text-on-surface-variant">
           {status === 'verified'
-            ? 'SHA-256 RESOLVED'
+            ? 'Completata'
+            : status === 'computing'
+            ? 'In corso'
             : status === 'expired'
-            ? 'CHALLENGE EXPIRED'
+            ? 'Scaduta'
             : status === 'error'
-            ? 'CHALLENGE ERROR'
-            : 'CRYPTO CHALLENGE'}
+            ? 'Non riuscita'
+            : 'Richiesta'}
         </span>
       </div>
 
       {status === 'idle' && (
-        <div className="flex items-center justify-between pt-1">
-          <span className="text-zinc-400 text-[11px]">
-            &gt; Awaiting calculation...
+        <div className="flex items-center justify-between gap-3 pt-0.5">
+          <span className="text-on-surface-variant text-xs">
+            Conferma di non essere un robot per continuare.
           </span>
           <button
             type="button"
             onClick={() => startComputation(true)}
-            className="px-3 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-emerald-400 border border-zinc-700 text-[11px] font-semibold transition active:scale-95 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-primary border border-outline-variant text-xs font-semibold transition-colors cursor-pointer shrink-0"
           >
-            Compute PoW
+            Verifica ora
           </button>
         </div>
       )}
 
       {status === 'computing' && (
-        <div className="space-y-1.5 pt-1">
-          <div className="flex items-center justify-between text-[11px] text-zinc-400">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <RefreshCw className="w-3 h-3 animate-spin" />
-              Solving PoW ({progress}%)...
+        <div className="space-y-2 pt-0.5">
+          <div className="flex items-center justify-between text-xs text-on-surface-variant">
+            <span className="flex items-center gap-1.5 text-primary font-medium">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Controllo automatico in corso...</span>
             </span>
-            <span>
-              CPU Load {cpuLoad}% • Nonce {nonce}
+            <span className="font-label-data-sm tabular-nums text-on-surface-variant">
+              {progress}%
             </span>
           </div>
-          <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden">
+          <div className="w-full bg-surface-container-highest h-1.5 rounded-full overflow-hidden">
             <div
-              className="bg-emerald-400 h-full rounded-full transition-all duration-100"
+              className="bg-primary h-full rounded-full transition-all duration-150"
               style={{ width: `${progress}%` }}
             />
           </div>
@@ -242,40 +237,35 @@ export function AltchaChallenge({
       )}
 
       {status === 'verified' && (
-        <div className="flex items-center justify-between gap-2 pt-1 bg-emerald-500/10 border border-emerald-500/20 rounded p-2 text-emerald-300">
-          <div className="flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="text-[11px] font-semibold">
-              Cryptographic Proof Verified
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-primary/10 border border-primary/25 px-3 py-2 text-primary">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
+            <span className="text-xs font-semibold truncate">
+              Verifica completata
             </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] text-emerald-400/80 font-mono hidden sm:inline">
-              {nonce}...OK
-            </span>
-            <button
-              type="button"
-              onClick={() => startComputation(true)}
-              title="Rigenera sfida ALTCHA"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold transition cursor-pointer"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>Ricarica</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {status === 'expired' && (
-        <div className="flex items-center justify-between pt-1 bg-amber-500/10 border border-amber-500/20 rounded p-2 text-amber-300">
-          <div className="flex items-center gap-1.5">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="text-[11px]">Sfida scaduta: genera un nuovo token.</span>
           </div>
           <button
             type="button"
             onClick={() => startComputation(true)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-900/40 text-amber-200 border border-amber-700/50 text-[10px] hover:bg-amber-900/60 transition cursor-pointer"
+            title="Rigenera verifica"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-low hover:bg-surface-container text-primary border border-primary/25 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Ricarica</span>
+          </button>
+        </div>
+      )}
+
+      {status === 'expired' && (
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-tertiary-container border border-tertiary/30 px-3 py-2 text-on-tertiary-container">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="text-xs truncate">Verifica scaduta: genera un nuovo controllo.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => startComputation(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-tertiary-container border border-tertiary/30 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
           >
             <RefreshCw className="w-3 h-3" />
             <span>Ricarica sfida</span>
@@ -284,15 +274,15 @@ export function AltchaChallenge({
       )}
 
       {status === 'error' && (
-        <div className="flex items-center justify-between pt-1 bg-red-500/10 border border-red-500/20 rounded p-2 text-red-300">
-          <div className="flex items-center gap-1.5">
-            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-            <span className="text-[11px] truncate">{errorMessage || 'Errore'}</span>
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-error-container border border-error/30 px-3 py-2 text-on-error-container">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="text-xs truncate">{errorMessage || 'Errore di verifica'}</span>
           </div>
           <button
             type="button"
             onClick={() => startComputation(true)}
-            className="px-2 py-0.5 rounded bg-red-900/40 text-red-200 border border-red-700/50 text-[10px] hover:bg-red-900/60 transition cursor-pointer"
+            className="px-2.5 py-1 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-error-container border border-error/30 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
           >
             Riprova
           </button>

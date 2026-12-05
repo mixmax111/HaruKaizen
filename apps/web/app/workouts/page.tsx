@@ -153,108 +153,136 @@ export default function WorkoutsPage() {
   };
 
   return (
-    <AppLayout>
-      <div className="flex flex-col gap-6">
+    <AppLayout breadcrumbs={['HaruKaizen', 'Allenamenti']}>
+      <div className="flex flex-col gap-6 max-w-6xl mx-auto pb-12">
         {errorMessage && (
-          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center gap-2">
-            <AlertCircle size={16} className="shrink-0" />
+          <div className="p-3.5 rounded-xl bg-error-container border border-error/30 text-on-error-container text-xs flex items-center gap-2">
+            <AlertCircle size={16} className="shrink-0 text-error" />
             <span>{errorMessage}</span>
           </div>
         )}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
-              Schede di Allenamento <Dumbbell size={22} className="text-pink-400" />
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface flex items-center gap-2.5">
+              <span>Schede di Allenamento</span>
+              <Dumbbell size={22} className="text-primary shrink-0" />
             </h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Organizza la tua routine settimanale e monitora il progressive overload
+            <p className="text-sm text-on-surface-variant mt-1">
+              Organizza la tua routine settimanale e segui la progressione dei carichi
             </p>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
+              type="button"
               onClick={() => (window.location.href = '/workouts/live')}
-              className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold shadow-lg shadow-emerald-500/20 transition cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             >
-              <Play size={15} className="fill-current" /> Live Gym Logger
+              <Play size={15} className="fill-current" /> Avvia Sessione Live
             </button>
             <button
+              type="button"
               onClick={() => setIsPortabilityModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold shadow transition cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2.5 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             >
-              <UploadCloud size={15} className="text-emerald-400" /> Importa CSV/XLSX & Template
+              <UploadCloud size={15} className="text-primary" /> Importa o Esporta
             </button>
             <button
+              type="button"
               onClick={() => setIsModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-pink-500 hover:bg-pink-600 text-white rounded-xl text-xs font-semibold shadow-lg shadow-pink-500/20 transition cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2.5 bg-secondary-container hover:bg-secondary/20 text-on-secondary-container border border-secondary/30 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
             >
-              <Plus size={16} /> Nuova Scheda / CSV
+              <Plus size={16} /> Nuova Scheda
             </button>
           </div>
         </div>
 
         {/* Schede Utente */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {plans.map((plan) => (
-            <div
-              key={plan.id}
-              className={`bg-[#131b26] border rounded-2xl p-5 flex flex-col justify-between transition ${
-                plan.isActive ? 'border-pink-500/40 shadow-lg shadow-pink-500/5' : 'border-[#1f2b3d]'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="font-bold text-slate-100 text-base">{plan.name}</h3>
-                  {plan.isActive && (
-                    <span className="text-[10px] uppercase font-bold text-pink-400 bg-pink-500/10 px-2.5 py-1 rounded-full border border-pink-500/20">
-                      Attiva
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-400 mb-4">
-                  {plan.workoutDays?.length || 0} Giorni di Allenamento
-                </p>
-
-                <div className="flex flex-col gap-2">
-                  {plan.workoutDays?.map((d: any) => (
-                    <div key={d.id} className="text-xs bg-[#0b0f17] p-2.5 rounded-xl border border-slate-800 text-slate-300">
-                      <span className="font-semibold text-slate-200">{d.name}</span>
-                      <span className="text-slate-500 ml-2">({d.exercises?.length || 0} esercizi)</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {!plan.isActive && (
-                <button
-                  onClick={() => handleActivatePlan(plan.id)}
-                  className="mt-5 w-full py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-medium transition"
-                >
-                  Imposta come Attiva
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {/* Storico Recente Sessioni */}
-        <div className="bg-[#131b26] border border-[#1f2b3d] p-6 rounded-2xl mt-4">
-          <h3 className="text-sm font-bold text-slate-200 mb-1">Storico Sessioni Concluse</h3>
-          <p className="text-xs text-slate-400 mb-4">Registro delle ultime esecuzioni con carichi e volume</p>
-
-          <div className="divide-y divide-slate-800">
-            {logs.map((log) => (
-              <div key={log.id} className="py-3.5 flex items-center justify-between text-xs">
+        {loading ? (
+          <div className="p-8 text-center bg-surface-container-low border border-outline-variant rounded-2xl text-on-surface-variant text-xs animate-pulse shadow-sm">
+            Caricamento schede di allenamento...
+          </div>
+        ) : plans.length === 0 ? (
+          <div className="p-8 text-center bg-surface-container-low border border-outline-variant rounded-2xl text-on-surface-variant text-xs shadow-sm">
+            Nessuna scheda presente. Crea una nuova scheda o importa un file CSV o Excel per iniziare.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {plans.map((plan) => (
+              <div
+                key={plan.id}
+                className={`bg-surface-container-low border rounded-2xl p-5 flex flex-col justify-between shadow-sm transition-colors ${
+                  plan.isActive ? 'border-primary/60' : 'border-outline-variant'
+                }`}
+              >
                 <div>
-                  <p className="font-semibold text-slate-200">{log.dayNameSnapshot}</p>
-                  <p className="text-slate-500 mt-0.5">{new Date(log.createdAt).toLocaleDateString('it-IT')}</p>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <h3 className="font-semibold text-on-surface text-base">{plan.name}</h3>
+                    {plan.isActive && (
+                      <span className="text-[11px] font-semibold text-primary bg-primary/10 px-2.5 py-0.5 rounded-full border border-primary/25 shrink-0">
+                        Attiva
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-on-surface-variant mb-4 tabular-nums">
+                    {plan.workoutDays?.length || 0} Giorni di Allenamento
+                  </p>
+
+                  <div className="flex flex-col gap-2">
+                    {plan.workoutDays?.map((d: any) => (
+                      <div
+                        key={d.id}
+                        className="text-xs bg-surface-container p-2.5 rounded-xl border border-outline-variant/70 text-on-surface flex items-center justify-between gap-2"
+                      >
+                        <span className="font-medium truncate">{d.name}</span>
+                        <span className="text-on-surface-variant shrink-0 tabular-nums">
+                          {d.exercises?.length || 0} esercizi
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className="font-semibold text-pink-400">{log.durationMinutes} min</p>
-                  <p className="text-slate-500">{log.caloriesBurned} kcal bruciate</p>
-                </div>
+
+                {!plan.isActive && (
+                  <button
+                    type="button"
+                    onClick={() => handleActivatePlan(plan.id)}
+                    className="mt-5 w-full py-2.5 bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface rounded-xl text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    Imposta come Attiva
+                  </button>
+                )}
               </div>
             ))}
           </div>
+        )}
+
+        {/* Storico Recente Sessioni */}
+        <div className="bg-surface-container-low border border-outline-variant p-5 sm:p-6 rounded-2xl mt-2 shadow-sm">
+          <h3 className="text-sm font-semibold text-on-surface mb-1">Storico Sessioni Concluse</h3>
+          <p className="text-xs text-on-surface-variant mb-4">Registro delle ultime sessioni con durata e calorie stimate</p>
+
+          {logs.length === 0 ? (
+            <p className="text-xs text-on-surface-variant py-4 text-center italic">
+              Nessuna sessione conclusa finora.
+            </p>
+          ) : (
+            <div className="divide-y divide-outline-variant/60">
+              {logs.map((log) => (
+                <div key={log.id} className="py-3.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-on-surface truncate">{log.dayNameSnapshot}</p>
+                    <p className="text-on-surface-variant mt-0.5 tabular-nums">
+                      {new Date(log.createdAt).toLocaleDateString('it-IT')}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 tabular-nums">
+                    <p className="font-semibold text-primary">{log.durationMinutes} min</p>
+                    <p className="text-on-surface-variant">{log.caloriesBurned ?? 0} kcal stimate</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <SmartImportModal

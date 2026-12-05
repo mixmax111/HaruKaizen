@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,13 +12,15 @@ import {
   Platform,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { COLORS } from '../../src/config';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { BarcodeScannerModal, ScannedFoodResult } from '../../src/components/BarcodeScannerModal';
 import { QuickAddModal } from '../../src/components/nutrition/QuickAddModal';
 import { useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
 import { apiClient } from '../../src/services/api';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { scheduleMealReminder } from '../../src/services/notificationService';
+import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
+import { CameraIcon, FlameIcon } from '../../src/components/ZenIcons';
 
 const RECENT_FOODS_KEY = '@harukaizen:recent_scanned_foods';
 const MAX_RECENT_FOODS = 15;
@@ -43,7 +45,51 @@ interface LoggedFoodItem {
   mealType: 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK';
 }
 
+const MEAL_TYPE_LABELS: Record<LoggedFoodItem['mealType'], string> = {
+  BREAKFAST: 'Colazione',
+  LUNCH: 'Pranzo',
+  DINNER: 'Cena',
+  SNACK: 'Spuntino',
+};
+
+function SearchIcon({ color, size = 18 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="11" cy="11" r="6.8" stroke={color} strokeWidth={1.85} />
+      <Path
+        d="M16.2 16.2L20.5 20.5"
+        stroke={color}
+        strokeWidth={1.85}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+function BellIcon({ color, size = 18 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M18 15.5V10.2C18 6.9 15.3 4.2 12 4.2C8.7 4.2 6 6.9 6 10.2V15.5L4.3 17.5H19.7L18 15.5Z"
+        stroke={color}
+        strokeWidth={1.85}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M9.8 19.5C10.3 20.4 11.1 21 12 21C12.9 21 13.7 20.4 14.2 19.5"
+        stroke={color}
+        strokeWidth={1.85}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
 export default function NutritionScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [isServingModalOpen, setIsServingModalOpen] = useState(false);
@@ -207,7 +253,7 @@ export default function NutritionScreen() {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
         Alert.alert(
-          'Errore Salvataggio',
+          'Errore salvataggio',
           err?.response?.data?.message || 'Impossibile registrare il pasto.'
         );
         return;
@@ -238,7 +284,7 @@ export default function NutritionScreen() {
     setPendingFood(null);
 
     await hapticFeedback.success();
-    Alert.alert('Alimento Registrato', `${newItem.name} (${grams}g) salvato nel diario.`);
+    Alert.alert('Alimento registrato', `${newItem.name} (${grams}g) salvato nel diario.`);
   };
 
   const handleSetReminder = async (hours: number, label: string) => {
@@ -246,7 +292,7 @@ export default function NutritionScreen() {
     setIsReminderModalOpen(false);
     const notifId = await scheduleMealReminder(label, hours * 60);
     if (notifId) {
-      Alert.alert('Promemoria Impostato! â°', `Riceverai una notifica per "${label}" tra ${hours} ore.`);
+      Alert.alert('Promemoria impostato', `Riceverai una notifica per "${label}" tra ${hours} ore.`);
     } else {
       Alert.alert('Promemoria', 'Abilita le notifiche nelle impostazioni del telefono per ricevere promemoria.');
     }
@@ -267,12 +313,13 @@ export default function NutritionScreen() {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Header con pulsante scanner e promemoria */}
+        {/* Header sereno con azioni rapide */}
         <View style={styles.topHeader}>
-          <View>
-            <Text style={styles.title}>Diario Nutrizionale</Text>
-            <Text style={styles.subtitle}>Tracker rapido & Barcode EAN-13</Text>
+          <View style={styles.titleBlock}>
+            <Text style={styles.title}>Diario nutrizionale</Text>
+            <Text style={styles.subtitle}>Pasti quotidiani, ricerca e scansione barcode</Text>
           </View>
+
           <View style={styles.headerActions}>
             <TouchableOpacity
               style={styles.btnQuickAdd}
@@ -280,37 +327,46 @@ export default function NutritionScreen() {
                 hapticFeedback.light();
                 setIsQuickAddOpen(true);
               }}
+              activeOpacity={0.8}
             >
-              <Text style={styles.btnQuickAddIcon}>⚡</Text>
-              <Text style={styles.btnQuickAddText}>Quick</Text>
+              <FlameIcon size={15} color={colors.secondary} />
+              <Text style={styles.btnQuickAddText}>Rapido</Text>
             </TouchableOpacity>
+
             <TouchableOpacity
-              style={styles.btnReminder}
+              style={styles.btnIconCircle}
               onPress={() => {
                 hapticFeedback.light();
                 setIsSearchModalOpen(true);
               }}
+              activeOpacity={0.8}
+              accessibilityLabel="Cerca alimento"
             >
-              <Text style={styles.btnReminderIcon}>🔍</Text>
+              <SearchIcon color={colors.text} size={18} />
             </TouchableOpacity>
+
             <TouchableOpacity
-              style={styles.btnReminder}
+              style={styles.btnIconCircle}
               onPress={() => {
                 hapticFeedback.light();
                 setIsReminderModalOpen(true);
               }}
+              activeOpacity={0.8}
+              accessibilityLabel="Imposta promemoria pasto"
             >
-              <Text style={styles.btnReminderIcon}>🔔</Text>
+              <BellIcon color={colors.text} size={18} />
             </TouchableOpacity>
+
             <TouchableOpacity
               style={styles.btnScan}
               onPress={() => {
                 hapticFeedback.light();
                 setIsScannerOpen(true);
               }}
+              activeOpacity={0.85}
             >
-              <Text style={styles.btnScanIcon}>📷</Text>
-              <Text style={styles.btnScanText}>Barcode</Text>
+              <CameraIcon size={16} color={colors.onPrimary} />
+              <Text style={styles.btnScanText}>Scansiona</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -319,14 +375,15 @@ export default function NutritionScreen() {
         <View style={styles.summaryCard}>
           <View style={styles.calRow}>
             <View>
-              <Text style={styles.calLabel}>CALORIE TOTALI</Text>
+              <Text style={styles.calLabel}>Calorie giornaliere</Text>
               <Text style={styles.calValue}>
-                {totalCalories} <Text style={styles.calUnit}>/ {NUTRITION_TARGETS.calories} kcal</Text>
+                {totalCalories}{' '}
+                <Text style={styles.calUnit}>/ {NUTRITION_TARGETS.calories} kcal</Text>
               </Text>
             </View>
             <View style={styles.remainingPill}>
               <Text style={styles.remainingText}>
-                {caloriesRemaining > 0 ? `-${caloriesRemaining} rimaste` : 'Target raggiunto!'}
+                {caloriesRemaining > 0 ? `${caloriesRemaining} rimaste` : 'Obiettivo raggiunto'}
               </Text>
             </View>
           </View>
@@ -339,32 +396,50 @@ export default function NutritionScreen() {
           {/* Macro Grid con barre dinamiche */}
           <View style={styles.macroGrid}>
             <View style={styles.macroBox}>
-              <Text style={styles.macroName}>PROTEINE</Text>
-              <Text style={[styles.macroVal, { color: COLORS.primary }]}>
-                {totalProteins.toFixed(0)} <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.proteins}g</Text>
+              <Text style={styles.macroName}>Proteine</Text>
+              <Text style={[styles.macroVal, { color: colors.primary }]}>
+                {totalProteins.toFixed(0)}{' '}
+                <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.proteins}g</Text>
               </Text>
               <View style={styles.macroBarBg}>
-                <View style={[styles.macroBarFill, { width: `${protPercent}%`, backgroundColor: COLORS.primary }]} />
+                <View
+                  style={[
+                    styles.macroBarFill,
+                    { width: `${protPercent}%`, backgroundColor: colors.primary },
+                  ]}
+                />
               </View>
             </View>
 
             <View style={styles.macroBox}>
-              <Text style={styles.macroName}>CARBOIDRATI</Text>
-              <Text style={[styles.macroVal, { color: COLORS.secondary }]}>
-                {totalCarbs.toFixed(0)} <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.carbs}g</Text>
+              <Text style={styles.macroName}>Carboidrati</Text>
+              <Text style={[styles.macroVal, { color: colors.secondary }]}>
+                {totalCarbs.toFixed(0)}{' '}
+                <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.carbs}g</Text>
               </Text>
               <View style={styles.macroBarBg}>
-                <View style={[styles.macroBarFill, { width: `${carbPercent}%`, backgroundColor: COLORS.secondary }]} />
+                <View
+                  style={[
+                    styles.macroBarFill,
+                    { width: `${carbPercent}%`, backgroundColor: colors.secondary },
+                  ]}
+                />
               </View>
             </View>
 
             <View style={styles.macroBox}>
-              <Text style={styles.macroName}>GRASSI</Text>
-              <Text style={[styles.macroVal, { color: COLORS.accent }]}>
-                {totalFats.toFixed(0)} <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.fats}g</Text>
+              <Text style={styles.macroName}>Grassi</Text>
+              <Text style={[styles.macroVal, { color: colors.tertiary }]}>
+                {totalFats.toFixed(0)}{' '}
+                <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.fats}g</Text>
               </Text>
               <View style={styles.macroBarBg}>
-                <View style={[styles.macroBarFill, { width: `${fatPercent}%`, backgroundColor: COLORS.accent }]} />
+                <View
+                  style={[
+                    styles.macroBarFill,
+                    { width: `${fatPercent}%`, backgroundColor: colors.tertiary },
+                  ]}
+                />
               </View>
             </View>
           </View>
@@ -373,13 +448,18 @@ export default function NutritionScreen() {
         {/* Sezione Alimenti Recenti / Preferiti Rapidi */}
         {recentFoods.length > 0 && (
           <View style={styles.recentSection}>
-            <Text style={styles.sectionHeader}>RECENTI & PREFERITI (+1 TAP)</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.recentScroll}>
+            <Text style={styles.sectionHeader}>Recenti e preferiti</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.recentScroll}
+            >
               {recentFoods.map((f, idx) => (
                 <TouchableOpacity
                   key={`${f.name}-${idx}`}
                   style={styles.recentCard}
                   onPress={() => handleSelectRecentFood(f)}
+                  activeOpacity={0.8}
                 >
                   <View style={styles.recentHeaderRow}>
                     <Text style={styles.recentFoodName} numberOfLines={1}>
@@ -393,7 +473,7 @@ export default function NutritionScreen() {
                     {f.brand || '100g standard'}
                   </Text>
                   <Text style={styles.recentFoodCals}>
-                    {f.calories} kcal <Text style={styles.recentMacrosText}>â€¢ P:{f.proteins}g</Text>
+                    {f.calories} kcal <Text style={styles.recentMacrosText}>· P {f.proteins}g</Text>
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -402,24 +482,32 @@ export default function NutritionScreen() {
         )}
 
         {/* Lista Alimenti Odierni */}
-        <Text style={styles.sectionHeader}>ALIMENTI DI OGGI</Text>
-        {loggedItems.map((item) => (
-          <View key={item.id} style={styles.foodCard}>
-            <View style={styles.foodMainInfo}>
-              <Text style={styles.foodName}>{item.name}</Text>
-              {item.brand ? <Text style={styles.foodBrand}>{item.brand}</Text> : null}
-              <Text style={styles.foodPortion}>
-                {item.grams}g â€¢ {item.mealType}
-              </Text>
-            </View>
-            <View style={styles.foodMacros}>
-              <Text style={styles.foodCal}>{item.calories} kcal</Text>
-              <Text style={styles.foodMacroBreakdown}>
-                P: {item.proteins}g | C: {item.carbs}g | G: {item.fats}g
-              </Text>
-            </View>
+        <Text style={styles.sectionHeader}>Pasti di oggi</Text>
+        {loggedItems.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyText}>
+              Nessun alimento registrato oggi. Usa Aggiunta rapida, Cerca o Scansiona per iniziare.
+            </Text>
           </View>
-        ))}
+        ) : (
+          loggedItems.map((item) => (
+            <View key={item.id} style={styles.foodCard}>
+              <View style={styles.foodMainInfo}>
+                <Text style={styles.foodName}>{item.name}</Text>
+                {item.brand ? <Text style={styles.foodBrand}>{item.brand}</Text> : null}
+                <Text style={styles.foodPortion}>
+                  {item.grams}g · {MEAL_TYPE_LABELS[item.mealType] || item.mealType}
+                </Text>
+              </View>
+              <View style={styles.foodMacros}>
+                <Text style={styles.foodCal}>{item.calories} kcal</Text>
+                <Text style={styles.foodMacroBreakdown}>
+                  P {item.proteins}g · C {item.carbs}g · G {item.fats}g
+                </Text>
+              </View>
+            </View>
+          ))
+        )}
       </ScrollView>
 
       {/* Modal Fotocamera Barcode Scanner */}
@@ -430,27 +518,27 @@ export default function NutritionScreen() {
         />
       </Modal>
 
-      {/* Modal QuantitÃ  e Porzione post-scansione o da recenti */}
+      {/* Modal Quantità e Porzione post-scansione o da recenti */}
       <Modal visible={isServingModalOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Aggiungi Alimento</Text>
+            <Text style={styles.modalTitle}>Aggiungi alimento</Text>
             <Text style={styles.scannedFoodTitle}>{pendingFood?.name}</Text>
             {pendingFood?.brand ? (
               <Text style={styles.scannedFoodBrand}>{pendingFood.brand}</Text>
             ) : null}
 
-            <Text style={styles.inputLabel}>Grammi consumati:</Text>
+            <Text style={styles.inputLabel}>Grammi consumati</Text>
             <TextInput
               style={styles.gramsInput}
               keyboardType="numeric"
               value={servingGrams}
               onChangeText={setServingGrams}
               placeholder="100"
-              placeholderTextColor={COLORS.textDim}
+              placeholderTextColor={colors.textDim}
             />
 
-            <Text style={styles.inputLabel}>Pasto:</Text>
+            <Text style={styles.inputLabel}>Momento della giornata</Text>
             <View style={styles.mealTypeButtons}>
               {(['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'] as const).map((type) => (
                 <TouchableOpacity
@@ -463,6 +551,7 @@ export default function NutritionScreen() {
                     hapticFeedback.light();
                     setSelectedMealType(type);
                   }}
+                  activeOpacity={0.8}
                 >
                   <Text
                     style={[
@@ -470,13 +559,7 @@ export default function NutritionScreen() {
                       selectedMealType === type && styles.mealTypeBtnTextActive,
                     ]}
                   >
-                    {type === 'BREAKFAST'
-                      ? 'Colazione'
-                      : type === 'LUNCH'
-                      ? 'Pranzo'
-                      : type === 'DINNER'
-                      ? 'Cena'
-                      : 'Snack'}
+                    {MEAL_TYPE_LABELS[type]}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -489,14 +572,16 @@ export default function NutritionScreen() {
                   setIsServingModalOpen(false);
                   setPendingFood(null);
                 }}
+                activeOpacity={0.8}
               >
                 <Text style={styles.modalBtnCancelText}>Annulla</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalActionBtn, styles.modalBtnConfirm]}
                 onPress={handleConfirmAddFood}
+                activeOpacity={0.85}
               >
-                <Text style={styles.modalBtnConfirmText}>Salva Pasto</Text>
+                <Text style={styles.modalBtnConfirmText}>Salva pasto</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -507,39 +592,43 @@ export default function NutritionScreen() {
       <Modal visible={isReminderModalOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>â° Imposta Promemoria Pasto</Text>
+            <Text style={styles.modalTitle}>Promemoria pasto</Text>
             <Text style={styles.reminderDesc}>
-              Ricevi una notifica push locale per ricordarti di registrare i macronutrienti:
+              Ricevi una notifica sul dispositivo per ricordarti di registrare il tuo prossimo pasto:
             </Text>
 
             <TouchableOpacity
               style={styles.reminderOptionBtn}
-              onPress={() => handleSetReminder(1, 'Spuntino Pom')}
+              onPress={() => handleSetReminder(1, 'Spuntino pomeridiano')}
+              activeOpacity={0.8}
             >
               <Text style={styles.reminderOptionTitle}>Tra 1 ora</Text>
-              <Text style={styles.reminderOptionSub}>Spuntino / Pre-Workout</Text>
+              <Text style={styles.reminderOptionSub}>Spuntino o pre-allenamento</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.reminderOptionBtn}
-              onPress={() => handleSetReminder(3, 'Pranzo / Cena')}
+              onPress={() => handleSetReminder(3, 'Pasto principale')}
+              activeOpacity={0.8}
             >
               <Text style={styles.reminderOptionTitle}>Tra 3 ore</Text>
-              <Text style={styles.reminderOptionSub}>Pasto Principale</Text>
+              <Text style={styles.reminderOptionSub}>Pranzo o cena</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.reminderOptionBtn}
-              onPress={() => handleSetReminder(5, 'Cena serale')}
+              onPress={() => handleSetReminder(5, 'Controllo serale')}
+              activeOpacity={0.8}
             >
               <Text style={styles.reminderOptionTitle}>Tra 5 ore</Text>
-              <Text style={styles.reminderOptionSub}>Controllo serale macro</Text>
+              <Text style={styles.reminderOptionSub}>Riepilogo serale macro</Text>
             </TouchableOpacity>
 
-            <View style={[styles.modalActions, { marginTop: 16 }]}>
+            <View style={[styles.modalActions, { marginTop: 14 }]}>
               <TouchableOpacity
                 style={[styles.modalActionBtn, styles.modalBtnCancel]}
                 onPress={() => setIsReminderModalOpen(false)}
+                activeOpacity={0.8}
               >
                 <Text style={styles.modalBtnCancelText}>Chiudi</Text>
               </TouchableOpacity>
@@ -548,36 +637,38 @@ export default function NutritionScreen() {
         </View>
       </Modal>
 
-      {/* Modal Ricerca Alimenti Open Food Facts v3 & USDA */}
+      {/* Modal Ricerca Alimenti */}
       <Modal visible={isSearchModalOpen} animationType="slide">
         <View style={styles.searchModalContainer}>
           <View style={styles.searchModalHeader}>
-            <Text style={styles.searchModalTitle}>RICERCA ALIMENTI (OFF v3 / USDA)</Text>
+            <Text style={styles.searchModalTitle}>Cerca alimento</Text>
             <TouchableOpacity
               style={styles.searchCloseBtn}
               onPress={() => {
                 hapticFeedback.light();
                 setIsSearchModalOpen(false);
               }}
+              activeOpacity={0.8}
             >
-              <Text style={styles.searchCloseBtnText}>✕ CHIUDI</Text>
+              <Text style={styles.searchCloseBtnText}>Chiudi</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.searchInputRow}>
+            <SearchIcon color={colors.textDim} size={18} />
             <TextInput
               style={styles.searchTextInput}
               value={searchQuery}
               onChangeText={handleSearchFoods}
-              placeholder="Cerca es. riso basmati, petto pollo, avena..."
-              placeholderTextColor={COLORS.textDim}
+              placeholder="Cerca es. riso basmati, petto di pollo, avena..."
+              placeholderTextColor={colors.textDim}
               autoCapitalize="none"
               autoFocus
             />
             {isSearching && (
               <ActivityIndicator
                 size="small"
-                color={COLORS.primary}
+                color={colors.primary}
                 style={{ marginLeft: 8 }}
               />
             )}
@@ -593,8 +684,9 @@ export default function NutritionScreen() {
                 key={`${item.name}-${idx}`}
                 style={styles.searchResultItem}
                 onPress={() => handleSelectSearchResult(item)}
+                activeOpacity={0.8}
               >
-                <View style={{ flex: 1, paddingRight: 8 }}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
                   <Text style={styles.searchResultName} numberOfLines={1}>
                     {item.name}
                   </Text>
@@ -604,11 +696,13 @@ export default function NutritionScreen() {
                     </Text>
                   ) : null}
                   <View style={styles.sourceBadgeRow}>
-                    <Text style={styles.sourceBadgeText}>
-                      [{item.source || 'OFF_V3'}]
-                    </Text>
+                    <View style={styles.sourceBadgePill}>
+                      <Text style={styles.sourceBadgeText}>
+                        {item.source || 'Catalogo'}
+                      </Text>
+                    </View>
                     {item.barcode ? (
-                      <Text style={styles.barcodeSubText}>EAN: {item.barcode}</Text>
+                      <Text style={styles.barcodeSubText}>EAN {item.barcode}</Text>
                     ) : null}
                   </View>
                 </View>
@@ -617,14 +711,16 @@ export default function NutritionScreen() {
                     {Math.round(item.kcalPer100g ?? item.calories ?? 0)} kcal
                   </Text>
                   <Text style={styles.searchResultMacroText}>
-                    P:{Math.round(item.proteinPer100g ?? item.proteins ?? 0)}g • C:{Math.round(item.carbsPer100g ?? item.carbs ?? 0)}g
+                    P {Math.round(item.proteinPer100g ?? item.proteins ?? 0)}g · C {Math.round(item.carbsPer100g ?? item.carbs ?? 0)}g
                   </Text>
                 </View>
               </TouchableOpacity>
             ))}
 
             {!isSearching && searchResults.length === 0 && searchQuery.trim().length > 1 && (
-              <Text style={styles.searchEmptyText}>Nessun alimento trovato per &quot;{searchQuery}&quot;</Text>
+              <Text style={styles.searchEmptyText}>
+                Nessun alimento trovato per &quot;{searchQuery}&quot;
+              </Text>
             )}
           </ScrollView>
         </View>
@@ -643,509 +739,569 @@ export default function NutritionScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  topHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  title: {
-    color: COLORS.text,
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    marginTop: 2,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  btnQuickAdd: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: COLORS.card,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: COLORS.primaryDark,
-  },
-  btnQuickAddIcon: {
-    fontSize: 14,
-  },
-  btnQuickAddText: {
-    color: COLORS.primary,
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  btnReminder: {
-    backgroundColor: '#27272a',
-    padding: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  btnReminderIcon: {
-    fontSize: 16,
-  },
-  btnScan: {
-    backgroundColor: COLORS.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  btnScanIcon: {
-    fontSize: 16,
-  },
-  btnScanText: {
-    color: '#09090b',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  summaryCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 16,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    marginBottom: 20,
-  },
-  calRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  calLabel: {
-    color: COLORS.textDim,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  calValue: {
-    color: COLORS.text,
-    fontSize: 24,
-    fontWeight: '800',
-  },
-  calUnit: {
-    fontSize: 14,
-    color: COLORS.textMuted,
-    fontWeight: '500',
-  },
-  remainingPill: {
-    backgroundColor: '#27272a',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  remainingText: {
-    color: COLORS.primary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  calProgressBarBg: {
-    height: 8,
-    backgroundColor: '#27272a',
-    borderRadius: 4,
-    overflow: 'hidden',
-    marginBottom: 18,
-  },
-  calProgressBarFill: {
-    height: '100%',
-    backgroundColor: COLORS.primary,
-    borderRadius: 4,
-  },
-  macroGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  macroBox: {
-    flex: 1,
-    backgroundColor: '#121215',
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  macroName: {
-    color: COLORS.textDim,
-    fontSize: 10,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  macroVal: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  macroTargetSmall: {
-    fontSize: 10,
-    color: COLORS.textDim,
-    fontWeight: '500',
-  },
-  macroBarBg: {
-    height: 4,
-    backgroundColor: '#27272a',
-    borderRadius: 2,
-    marginTop: 6,
-    overflow: 'hidden',
-  },
-  macroBarFill: {
-    height: '100%',
-    borderRadius: 2,
-  },
-  recentSection: {
-    marginBottom: 20,
-  },
-  recentScroll: {
-    gap: 10,
-    paddingVertical: 4,
-  },
-  recentCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    width: 150,
-  },
-  recentHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 2,
-  },
-  recentFoodName: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '700',
-    flex: 1,
-    marginRight: 4,
-  },
-  quickAddBadge: {
-    backgroundColor: COLORS.primary,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  quickAddPlus: {
-    color: '#09090b',
-    fontWeight: '800',
-    fontSize: 13,
-    lineHeight: 14,
-  },
-  recentFoodBrand: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    marginBottom: 6,
-  },
-  recentFoodCals: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  recentMacrosText: {
-    color: COLORS.textDim,
-    fontWeight: '500',
-    fontSize: 11,
-  },
-  sectionHeader: {
-    color: COLORS.textDim,
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1,
-    marginBottom: 12,
-  },
-  foodCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  foodMainInfo: {
-    flex: 1,
-    paddingRight: 10,
-  },
-  foodName: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  foodBrand: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  foodPortion: {
-    color: COLORS.textDim,
-    fontSize: 12,
-    marginTop: 4,
-  },
-  foodMacros: {
-    alignItems: 'flex-end',
-  },
-  foodCal: {
-    color: COLORS.text,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  foodMacroBreakdown: {
-    color: COLORS.textDim,
-    fontSize: 11,
-    marginTop: 4,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  modalBox: {
-    backgroundColor: COLORS.card,
-    borderRadius: 18,
-    padding: 20,
-    width: '100%',
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-  },
-  modalTitle: {
-    color: COLORS.primary,
-    fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    marginBottom: 6,
-  },
-  reminderDesc: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    marginBottom: 16,
-    lineHeight: 18,
-  },
-  reminderOptionBtn: {
-    backgroundColor: '#27272a',
-    padding: 14,
-    borderRadius: 12,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  reminderOptionTitle: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  reminderOptionSub: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  scannedFoodTitle: {
-    color: COLORS.text,
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  scannedFoodBrand: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    marginBottom: 16,
-  },
-  inputLabel: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 6,
-    marginTop: 8,
-  },
-  gramsInput: {
-    backgroundColor: '#27272a',
-    color: COLORS.text,
-    fontSize: 18,
-    fontWeight: '700',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 12,
-  },
-  mealTypeButtons: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 20,
-  },
-  mealTypeBtn: {
-    backgroundColor: '#27272a',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  mealTypeBtnActive: {
-    backgroundColor: COLORS.primary,
-  },
-  mealTypeBtnText: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  mealTypeBtnTextActive: {
-    color: '#09090b',
-    fontWeight: '700',
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 12,
-  },
-  modalActionBtn: {
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 10,
-  },
-  modalBtnCancel: {
-    backgroundColor: '#27272a',
-  },
-  modalBtnCancelText: {
-    color: COLORS.textMuted,
-    fontWeight: '600',
-  },
-  modalBtnConfirm: {
-    backgroundColor: COLORS.primary,
-  },
-  modalBtnConfirmText: {
-    color: '#09090b',
-    fontWeight: '700',
-  },
-  searchModalContainer: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-    padding: 16,
-    paddingTop: Platform.OS === 'ios' ? 48 : 24,
-  },
-  searchModalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  searchModalTitle: {
-    color: COLORS.primary,
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  searchCloseBtn: {
-    backgroundColor: '#27272a',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  searchCloseBtnText: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  searchInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1a1b22',
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 12,
-  },
-  searchTextInput: {
-    flex: 1,
-    color: COLORS.text,
-    fontSize: 15,
-  },
-  searchErrorText: {
-    color: COLORS.danger,
-    fontSize: 13,
-    marginBottom: 8,
-  },
-  searchResultsList: {
-    flex: 1,
-  },
-  searchResultItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-  },
-  searchResultName: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  searchResultBrand: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  sourceBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 4,
-  },
-  sourceBadgeText: {
-    color: COLORS.primary,
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  barcodeSubText: {
-    color: COLORS.textDim,
-    fontSize: 10,
-  },
-  searchResultMacros: {
-    alignItems: 'flex-end',
-  },
-  searchResultCal: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  searchResultMacroText: {
-    color: COLORS.textDim,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  searchEmptyText: {
-    color: COLORS.textDim,
-    textAlign: 'center',
-    marginTop: 32,
-    fontSize: 14,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      padding: 18,
+      paddingBottom: 40,
+    },
+    topHeader: {
+      marginBottom: 20,
+      gap: 14,
+    },
+    titleBlock: {
+      gap: 2,
+    },
+    title: {
+      color: colors.text,
+      fontSize: 24,
+      fontWeight: '700',
+      letterSpacing: -0.4,
+    },
+    subtitle: {
+      color: colors.textMuted,
+      fontSize: 13,
+    },
+    headerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    btnQuickAdd: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.secondaryContainer,
+      paddingHorizontal: 13,
+      paddingVertical: 10,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    btnQuickAddText: {
+      color: colors.secondary,
+      fontWeight: '700',
+      fontSize: 13,
+    },
+    btnIconCircle: {
+      backgroundColor: colors.card,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    btnScan: {
+      marginLeft: 'auto',
+      backgroundColor: colors.primary,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+    },
+    btnScanText: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+      fontSize: 13,
+    },
+    summaryCard: {
+      backgroundColor: colors.card,
+      borderRadius: 22,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      marginBottom: 22,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.85,
+      shadowRadius: 10,
+      elevation: 2,
+    },
+    calRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 12,
+      gap: 10,
+    },
+    calLabel: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+      marginBottom: 2,
+    },
+    calValue: {
+      color: colors.text,
+      fontSize: 25,
+      fontWeight: '700',
+      letterSpacing: -0.4,
+      fontVariant: ['tabular-nums'],
+    },
+    calUnit: {
+      fontSize: 14,
+      color: colors.textDim,
+      fontWeight: '500',
+    },
+    remainingPill: {
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    remainingText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    calProgressBarBg: {
+      height: 8,
+      backgroundColor: colors.cardContainer,
+      borderRadius: 999,
+      overflow: 'hidden',
+      marginBottom: 18,
+    },
+    calProgressBarFill: {
+      height: '100%',
+      backgroundColor: colors.primary,
+      borderRadius: 999,
+    },
+    macroGrid: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    macroBox: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      padding: 11,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    macroName: {
+      color: colors.textMuted,
+      fontSize: 11,
+      fontWeight: '600',
+      marginBottom: 3,
+    },
+    macroVal: {
+      fontSize: 15,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    macroTargetSmall: {
+      fontSize: 11,
+      color: colors.textDim,
+      fontWeight: '500',
+    },
+    macroBarBg: {
+      height: 5,
+      backgroundColor: colors.cardContainer,
+      borderRadius: 999,
+      marginTop: 7,
+      overflow: 'hidden',
+    },
+    macroBarFill: {
+      height: '100%',
+      borderRadius: 999,
+    },
+    recentSection: {
+      marginBottom: 22,
+    },
+    recentScroll: {
+      gap: 10,
+      paddingVertical: 2,
+    },
+    recentCard: {
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      padding: 13,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      width: 156,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: colors.isDark ? 0.2 : 0.75,
+      shadowRadius: 6,
+      elevation: 1,
+    },
+    recentHeaderRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 3,
+    },
+    recentFoodName: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '700',
+      flex: 1,
+      marginRight: 6,
+    },
+    quickAddBadge: {
+      backgroundColor: colors.primary,
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    quickAddPlus: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+      fontSize: 14,
+      lineHeight: 16,
+    },
+    recentFoodBrand: {
+      color: colors.textMuted,
+      fontSize: 11,
+      marginBottom: 6,
+    },
+    recentFoodCals: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    recentMacrosText: {
+      color: colors.textDim,
+      fontWeight: '500',
+      fontSize: 11,
+    },
+    sectionHeader: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+      marginBottom: 12,
+    },
+    emptyCard: {
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    emptyText: {
+      color: colors.textMuted,
+      fontSize: 13,
+      lineHeight: 19,
+      textAlign: 'center',
+    },
+    foodCard: {
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      padding: 15,
+      marginBottom: 10,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: colors.isDark ? 0.2 : 0.7,
+      shadowRadius: 6,
+      elevation: 1,
+    },
+    foodMainInfo: {
+      flex: 1,
+      paddingRight: 10,
+    },
+    foodName: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    foodBrand: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    foodPortion: {
+      color: colors.textDim,
+      fontSize: 12,
+      marginTop: 4,
+      fontVariant: ['tabular-nums'],
+    },
+    foodMacros: {
+      alignItems: 'flex-end',
+    },
+    foodCal: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    foodMacroBreakdown: {
+      color: colors.textDim,
+      fontSize: 11,
+      marginTop: 4,
+      fontVariant: ['tabular-nums'],
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(15, 20, 18, 0.55)',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 24,
+    },
+    modalBox: {
+      backgroundColor: colors.card,
+      borderRadius: 24,
+      padding: 22,
+      width: '100%',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: colors.isDark ? 0.35 : 0.9,
+      shadowRadius: 16,
+      elevation: 6,
+    },
+    modalTitle: {
+      color: colors.primary,
+      fontSize: 14,
+      fontWeight: '700',
+      marginBottom: 6,
+    },
+    reminderDesc: {
+      color: colors.textMuted,
+      fontSize: 13,
+      marginBottom: 16,
+      lineHeight: 19,
+    },
+    reminderOptionBtn: {
+      backgroundColor: colors.surface,
+      padding: 14,
+      borderRadius: 16,
+      marginBottom: 10,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    reminderOptionTitle: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    reminderOptionSub: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    scannedFoodTitle: {
+      color: colors.text,
+      fontSize: 19,
+      fontWeight: '700',
+    },
+    scannedFoodBrand: {
+      color: colors.textMuted,
+      fontSize: 13,
+      marginBottom: 14,
+      marginTop: 2,
+    },
+    inputLabel: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+      marginBottom: 7,
+      marginTop: 10,
+    },
+    gramsInput: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: '700',
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      marginBottom: 10,
+      fontVariant: ['tabular-nums'],
+    },
+    mealTypeButtons: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 20,
+    },
+    mealTypeBtn: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 13,
+      paddingVertical: 9,
+      borderRadius: 999,
+    },
+    mealTypeBtnActive: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+    },
+    mealTypeBtnText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    mealTypeBtnTextActive: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    modalActions: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      gap: 10,
+    },
+    modalActionBtn: {
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+      borderRadius: 14,
+    },
+    modalBtnCancel: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    modalBtnCancelText: {
+      color: colors.textMuted,
+      fontWeight: '600',
+      fontSize: 13,
+    },
+    modalBtnConfirm: {
+      backgroundColor: colors.primary,
+    },
+    modalBtnConfirmText: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+      fontSize: 13,
+    },
+    searchModalContainer: {
+      flex: 1,
+      backgroundColor: colors.background,
+      padding: 18,
+      paddingTop: Platform.OS === 'ios' ? 52 : 24,
+    },
+    searchModalHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 16,
+    },
+    searchModalTitle: {
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: '700',
+    },
+    searchCloseBtn: {
+      backgroundColor: colors.card,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    searchCloseBtnText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    searchInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 16,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      marginBottom: 14,
+    },
+    searchTextInput: {
+      flex: 1,
+      color: colors.text,
+      fontSize: 15,
+    },
+    searchErrorText: {
+      color: colors.danger,
+      fontSize: 13,
+      marginBottom: 10,
+    },
+    searchResultsList: {
+      flex: 1,
+    },
+    searchResultItem: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      padding: 15,
+      marginBottom: 10,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    searchResultName: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    searchResultBrand: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    sourceBadgeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginTop: 6,
+    },
+    sourceBadgePill: {
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+    },
+    sourceBadgeText: {
+      color: colors.primary,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    barcodeSubText: {
+      color: colors.textDim,
+      fontSize: 11,
+      fontVariant: ['tabular-nums'],
+    },
+    searchResultMacros: {
+      alignItems: 'flex-end',
+    },
+    searchResultCal: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    searchResultMacroText: {
+      color: colors.textDim,
+      fontSize: 11,
+      marginTop: 2,
+      fontVariant: ['tabular-nums'],
+    },
+    searchEmptyText: {
+      color: colors.textDim,
+      textAlign: 'center',
+      marginTop: 32,
+      fontSize: 14,
+    },
+  });
+
 

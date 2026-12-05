@@ -1,21 +1,21 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
-  Platform,
   Alert,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
-import { COLORS } from '../../config';
 import { apiClient, getAccessToken } from '../../services/api';
 import { hapticFeedback } from '../../utils/haptics';
 import { useSyncStore } from '../../stores/syncStore';
+import { ThemeColors, useThemeColors } from '../../stores/themeStore';
+import { RefreshIcon } from '../ZenIcons';
 
 interface GhostingCameraModalProps {
   isOpen: boolean;
@@ -33,6 +33,12 @@ interface GhostingCameraModalProps {
 
 const OPACITY_STEPS = [0, 0.25, 0.5, 0.75];
 
+const CATEGORY_LABELS: Record<'FRONT' | 'SIDE' | 'BACK', string> = {
+  FRONT: 'Frontale',
+  SIDE: 'Laterale',
+  BACK: 'Posteriore',
+};
+
 export function GhostingCameraModal({
   isOpen,
   onClose,
@@ -40,6 +46,9 @@ export function GhostingCameraModal({
   category = 'FRONT',
   onPhotoUploaded,
 }: GhostingCameraModalProps) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [permission, requestPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<'back' | 'front'>('back');
   const [opacityIndex, setOpacityIndex] = useState(2); // default 50%
@@ -51,7 +60,7 @@ export function GhostingCameraModal({
   if (!permission) {
     return (
       <View style={styles.fullscreenCenter}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
@@ -59,15 +68,15 @@ export function GhostingCameraModal({
   if (!permission.granted) {
     return (
       <View style={styles.permissionBox}>
-        <Text style={styles.permissionTitle}>&gt; CAMERA_PERMISSION_REQUIRED</Text>
+        <Text style={styles.permissionTitle}>Accesso alla fotocamera</Text>
         <Text style={styles.permissionDesc}>
-          Accesso alla fotocamera richiesto per sovrapporre il fantasma posturale della foto precedente.
+          Consenti l&apos;accesso alla fotocamera per sovrapporre la guida visiva della foto precedente.
         </Text>
-        <TouchableOpacity style={styles.btnPrimary} onPress={requestPermission}>
-          <Text style={styles.btnPrimaryText}>[ CONCEDI AUTORIZZAZIONE ]</Text>
+        <TouchableOpacity style={styles.btnPrimary} onPress={requestPermission} activeOpacity={0.85}>
+          <Text style={styles.btnPrimaryText}>Consenti fotocamera</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.btnSecondary} onPress={onClose}>
-          <Text style={styles.btnSecondaryText}>[ ANNULLA ]</Text>
+        <TouchableOpacity style={styles.btnSecondary} onPress={onClose} activeOpacity={0.8}>
+          <Text style={styles.btnSecondaryText}>Annulla</Text>
         </TouchableOpacity>
       </View>
     );
@@ -166,13 +175,13 @@ export function GhostingCameraModal({
           id: clientSideId,
           uri: permanentUri,
           category,
-          date: uploadedSuccessfully ? 'Oggi (Live Check-in)' : 'Oggi (In coda sync)',
+          date: uploadedSuccessfully ? 'Oggi · Sincronizzata' : 'Oggi · In coda sync',
         });
       }
 
       onClose();
     } catch (err: any) {
-      Alert.alert('Errore Scatto', err.message || 'Impossibile catturare la fotografia.');
+      Alert.alert('Errore scatto', err.message || 'Impossibile catturare la fotografia.');
     } finally {
       setIsCapturing(false);
     }
@@ -194,252 +203,264 @@ export function GhostingCameraModal({
         </View>
       ) : null}
 
-      {/* 3. Top HUD Status & Facing Toggle */}
+      {/* 3. Barra superiore e cambio fotocamera */}
       <View style={styles.topBar}>
         <View style={styles.categoryBadge}>
           <View style={styles.pulseDot} />
-          <Text style={styles.categoryText}>GHOST_OVERLAY: {category}</Text>
+          <Text style={styles.categoryText}>Guida posa · {CATEGORY_LABELS[category]}</Text>
         </View>
 
         <View style={styles.topControls}>
-          <TouchableOpacity style={styles.btnIcon} onPress={handleToggleFacing}>
-            <Text style={styles.btnIconText}>🔄 CAM</Text>
+          <TouchableOpacity style={styles.btnIcon} onPress={handleToggleFacing} activeOpacity={0.8}>
+            <RefreshIcon color="#EEF2EF" size={14} />
+            <Text style={styles.btnIconText}>Gira</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.btnIconClose} onPress={onClose}>
-            <Text style={styles.btnIconCloseText}>[ CHIUDI ]</Text>
+          <TouchableOpacity style={styles.btnIconClose} onPress={onClose} activeOpacity={0.8}>
+            <Text style={styles.btnIconCloseText}>Chiudi</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* 4. Bottom Controls & Stepper */}
+      {/* 4. Controlli inferiori e trasparenza */}
       <View style={styles.bottomBar}>
-        {/* Opacity Stepper */}
         <View style={styles.opacityRow}>
-          <Text style={styles.opacityLabel}>OPACITÀ FANTASMA:</Text>
-          <TouchableOpacity style={styles.opacityPill} onPress={handleStepOpacity}>
+          <Text style={styles.opacityLabel}>Trasparenza guida</Text>
+          <TouchableOpacity style={styles.opacityPill} onPress={handleStepOpacity} activeOpacity={0.8}>
             <Text style={styles.opacityPillText}>
-              {Math.round(currentOpacity * 100)}% [TOCCA PER MODIFICARE]
+              {Math.round(currentOpacity * 100)}% · Cambia
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* Shutter Button */}
+        {/* Pulsante scatto */}
         <View style={styles.shutterRow}>
           <TouchableOpacity
             style={[styles.shutterBtn, isCapturing && styles.shutterBtnDisabled]}
             disabled={isCapturing}
             onPress={handleCapture}
+            activeOpacity={0.85}
           >
             {isCapturing ? (
-              <ActivityIndicator color={COLORS.background} />
+              <ActivityIndicator color={colors.primary} />
             ) : (
               <View style={styles.shutterInner} />
             )}
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.alignmentHint}>
-          Allinea spalle, torace e specchio con la posa fantasma prima di scattare
-        </Text>
+        <View style={styles.alignmentHintWrap}>
+          <Text style={styles.alignmentHint}>
+            Allinea spalle, torace e fianchi alla guida prima dello scatto
+          </Text>
+        </View>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: '#000000',
-    zIndex: 9999,
-  },
-  fullscreenCenter: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: '#000000',
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 9999,
-  },
-  permissionBox: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: COLORS.background,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-    zIndex: 9999,
-  },
-  permissionTitle: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 15,
-    fontWeight: 'bold',
-    marginBottom: 12,
-  },
-  permissionDesc: {
-    color: '#9ca3af',
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 24,
-  },
-  btnPrimary: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-    marginBottom: 12,
-    width: '100%',
-    alignItems: 'center',
-  },
-  btnPrimaryText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.background,
-    fontWeight: 'bold',
-    fontSize: 13,
-  },
-  btnSecondary: {
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-    width: '100%',
-    alignItems: 'center',
-  },
-  btnSecondaryText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#71717a',
-    fontSize: 13,
-  },
-  topBar: {
-    position: 'absolute',
-    top: 50,
-    left: 16,
-    right: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    zIndex: 20,
-  },
-  categoryBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(13,14,21,0.85)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  pulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.primary,
-    marginRight: 8,
-  },
-  categoryText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 11,
-    fontWeight: 'bold',
-  },
-  topControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  btnIcon: {
-    backgroundColor: 'rgba(13,14,21,0.85)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  btnIconText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#e4e4e7',
-    fontSize: 11,
-  },
-  btnIconClose: {
-    backgroundColor: 'rgba(13,14,21,0.85)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#3f3f46',
-  },
-  btnIconCloseText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#e4e4e7',
-    fontSize: 11,
-  },
-  bottomBar: {
-    position: 'absolute',
-    bottom: 24,
-    left: 16,
-    right: 16,
-    alignItems: 'center',
-    zIndex: 20,
-  },
-  opacityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(13,14,21,0.85)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#27272a',
-    marginBottom: 16,
-    gap: 8,
-  },
-  opacityLabel: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#9ca3af',
-    fontSize: 10,
-  },
-  opacityPill: {
-    backgroundColor: '#1f2029',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: COLORS.primary,
-  },
-  opacityPillText: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: COLORS.primary,
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  shutterRow: {
-    marginBottom: 10,
-  },
-  shutterBtn: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    borderWidth: 4,
-    borderColor: COLORS.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(78,222,163,0.15)',
-  },
-  shutterBtnDisabled: {
-    opacity: 0.5,
-  },
-  shutterInner: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: COLORS.primary,
-  },
-  alignmentHint: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    color: '#a1a1aa',
-    fontSize: 10,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 4,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: '#0F1211',
+      zIndex: 9999,
+    },
+    fullscreenCenter: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: '#0F1211',
+      justifyContent: 'center',
+      alignItems: 'center',
+      zIndex: 9999,
+    },
+    permissionBox: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 24,
+      zIndex: 9999,
+    },
+    permissionTitle: {
+      color: colors.text,
+      fontSize: 21,
+      fontWeight: '700',
+      marginBottom: 10,
+      textAlign: 'center',
+    },
+    permissionDesc: {
+      color: colors.textMuted,
+      fontSize: 14,
+      textAlign: 'center',
+      lineHeight: 21,
+      marginBottom: 24,
+    },
+    btnPrimary: {
+      backgroundColor: colors.primary,
+      paddingVertical: 14,
+      paddingHorizontal: 24,
+      borderRadius: 16,
+      marginBottom: 12,
+      width: '100%',
+      alignItems: 'center',
+    },
+    btnPrimaryText: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+      fontSize: 15,
+    },
+    btnSecondary: {
+      paddingVertical: 13,
+      paddingHorizontal: 24,
+      borderRadius: 16,
+      width: '100%',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    btnSecondaryText: {
+      color: colors.textMuted,
+      fontWeight: '600',
+      fontSize: 14,
+    },
+    topBar: {
+      position: 'absolute',
+      top: 52,
+      left: 18,
+      right: 18,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      zIndex: 20,
+    },
+    categoryBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: 'rgba(15, 18, 17, 0.75)',
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.16)',
+    },
+    pulseDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      backgroundColor: colors.primary,
+      marginRight: 8,
+    },
+    categoryText: {
+      color: '#EEF2EF',
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    topControls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    btnIcon: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: 'rgba(15, 18, 17, 0.75)',
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.16)',
+    },
+    btnIconText: {
+      color: '#EEF2EF',
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    btnIconClose: {
+      backgroundColor: 'rgba(15, 18, 17, 0.75)',
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.16)',
+    },
+    btnIconCloseText: {
+      color: '#EEF2EF',
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    bottomBar: {
+      position: 'absolute',
+      bottom: 28,
+      left: 16,
+      right: 16,
+      alignItems: 'center',
+      zIndex: 20,
+    },
+    opacityRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: 'rgba(15, 18, 17, 0.78)',
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.16)',
+      marginBottom: 18,
+      gap: 10,
+    },
+    opacityLabel: {
+      color: '#EEF2EF',
+      fontSize: 12,
+      fontWeight: '500',
+    },
+    opacityPill: {
+      backgroundColor: colors.primary,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    opacityPillText: {
+      color: colors.onPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    shutterRow: {
+      marginBottom: 12,
+    },
+    shutterBtn: {
+      width: 74,
+      height: 74,
+      borderRadius: 37,
+      borderWidth: 4,
+      borderColor: '#EEF2EF',
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: 'rgba(15, 18, 17, 0.25)',
+    },
+    shutterBtnDisabled: {
+      opacity: 0.5,
+    },
+    shutterInner: {
+      width: 56,
+      height: 56,
+      borderRadius: 28,
+      backgroundColor: '#EEF2EF',
+    },
+    alignmentHintWrap: {
+      backgroundColor: 'rgba(15, 18, 17, 0.72)',
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.14)',
+    },
+    alignmentHint: {
+      color: '#EEF2EF',
+      fontSize: 12,
+      fontWeight: '500',
+      textAlign: 'center',
+    },
+  });
+

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Sidebar } from './sidebar';
 import { TopHeader } from './top-header';
@@ -20,6 +20,7 @@ export function AppLayout({
 }: AppLayoutProps) {
   const { user, isLoading } = useAuth();
   const router = useRouter();
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   useEffect(() => {
     if (!isLoading && !user) {
@@ -29,10 +30,12 @@ export function AppLayout({
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-surface-container-lowest flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3 text-zinc-500 font-mono text-xs">
-          <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
-          <span>[CARICAMENTO TELEMETRIA DI SISTEMA...]</span>
+      <div className="min-h-screen bg-background flex items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3 text-on-surface-variant text-sm">
+          <div className="w-11 h-11 rounded-2xl bg-surface-container-low border border-outline-variant flex items-center justify-center shadow-sm">
+            <Loader2 className="w-5 h-5 animate-spin text-primary" />
+          </div>
+          <span>Caricamento del tuo spazio...</span>
         </div>
       </div>
     );
@@ -43,18 +46,24 @@ export function AppLayout({
   }
 
   return (
-    <div className="min-h-screen bg-surface-container-lowest text-on-surface font-body-md text-body-md selection:bg-primary selection:text-on-primary">
-      {/* Fixed Telemetry Sidebar */}
-      <Sidebar />
+    <div className="min-h-screen bg-background text-on-surface font-sans selection:bg-primary/20 selection:text-on-surface overflow-x-hidden">
+      {/* Responsive Navigation Sidebar & Mobile Drawer */}
+      <Sidebar
+        isOpen={isMobileNavOpen}
+        onClose={() => setIsMobileNavOpen(false)}
+      />
 
-      {/* Main Content Area (offset by sidebar width 72 / 18rem) */}
-      <div className="pl-72">
-        <TopHeader breadcrumbs={breadcrumbs} onQuickLog={onQuickLog} />
-        <main className="w-full pt-16 px-margin-desktop min-h-screen bg-surface-container-lowest">
+      {/* Main Content Area */}
+      <div className="lg:pl-72 min-w-0">
+        <TopHeader
+          breadcrumbs={breadcrumbs}
+          onQuickLog={onQuickLog}
+          onMenuClick={() => setIsMobileNavOpen(true)}
+        />
+        <main className="w-full pt-20 pb-10 px-4 sm:px-6 lg:px-8 min-h-screen bg-background">
           {children}
         </main>
       </div>
     </div>
   );
 }
-

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -6,10 +6,12 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
-import { API_BASE_URL, COLORS } from '../../config';
+import { API_BASE_URL } from '../../config';
 import { apiClient } from '../../services/api';
 import { solveAltcha, AltchaChallenge as IAltchaChallenge } from '../../utils/altchaSolver';
 import { hapticFeedback } from '../../utils/haptics';
+import { ThemeColors, useThemeColors } from '../../stores/themeStore';
+import { RefreshIcon, ShieldCheckIcon } from '../ZenIcons';
 
 interface AltchaChallengeProps {
   onVerified: (base64Payload: string) => void;
@@ -26,12 +28,13 @@ export function AltchaChallenge({
   autoCompute = true,
   resetKey = 0,
 }: AltchaChallengeProps) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [status, setStatus] = useState<'idle' | 'computing' | 'verified' | 'expired' | 'error'>(
     isVerified ? 'verified' : 'idle'
   );
   const [progress, setProgress] = useState<number>(0);
-  const [nonce, setNonce] = useState<string>('0x00000000');
-  const [cpuLoad, setCpuLoad] = useState<number>(14);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isComputingRef = useRef(false);
@@ -85,37 +88,34 @@ export function AltchaChallenge({
 
     setStatus('computing');
     setProgress(5);
-    setNonce('0x00000000');
     setErrorMessage('');
     await hapticFeedback.light();
     if (isStale()) return;
 
     try {
-      // 1. Fetch live challenge via central apiClient
+      // 1. Richiesta sfida anti-bot al server tramite apiClient
       const res = await apiClient.get('/auth/altcha-challenge', { timeout: 10000 });
       if (isStale()) return;
 
       const challengeData: IAltchaChallenge = res.data?.data || res.data;
 
       if (!challengeData || !challengeData.challenge) {
-        throw new Error('Sfida crittografica non ricevuta dal gateway.');
+        throw new Error('Sfida di verifica non ricevuta dal server.');
       }
 
-      // 2. Solve PoW in non-blocking Hermes event loop batches
-      const { solution, base64Payload } = await solveAltcha(
+      // 2. Risoluzione PoW in batch non bloccanti su Hermes
+      const { base64Payload } = await solveAltcha(
         challengeData,
-        (pct, curNum) => {
+        (pct) => {
           if (isStale()) return;
           setProgress(Math.max(5, pct));
-          setNonce('0x' + curNum.toString(16).padStart(8, '0'));
-          setCpuLoad(Math.floor(18 + Math.random() * 14));
         },
         isStale
       );
 
       if (isStale()) return;
 
-      // 3. Schedule local expiration slightly before server TTL (~4m45s)
+      // 3. Pianifica scadenza locale leggermente prima del TTL server (~4m45s)
       const expiresMatch = challengeData.salt?.match(/\?expires=(\d+)/);
       if (expiresMatch) {
         const expiresAt = parseInt(expiresMatch[1], 10);
@@ -123,13 +123,11 @@ export function AltchaChallenge({
         expiryTimerRef.current = setTimeout(() => {
           if (isStale()) return;
           setStatus('expired');
-          setNonce('0x00000000');
           if (onResetRef.current) onResetRef.current();
         }, msLeft);
       }
 
-      // 4. Mark verified & transmit payload
-      setNonce('0x' + solution.number.toString(16).padStart(8, '0'));
+      // 4. Segna verificato e trasmetti payload al modulo parent
       setStatus('verified');
       await hapticFeedback.success();
       if (isStale()) return;
@@ -138,7 +136,7 @@ export function AltchaChallenge({
       if (isStale() || err?.message === 'ALTCHA_ABORTED') {
         return;
       }
-      console.warn('[AltchaChallenge] Errore risoluzione ALTCHA PoW:', err);
+      console.warn('[AltchaChallenge] Errore risoluzione verifica anti-bot:', err);
       setStatus('error');
       const rawMsg =
         err.response?.data?.message ||
@@ -148,7 +146,7 @@ export function AltchaChallenge({
         String(rawMsg).toLowerCase().includes('network error') || !err.response;
       setErrorMessage(
         isNetworkErr
-          ? `${rawMsg} (${API_BASE_URL}) — verifica rete o Configura Nodo.`
+          ? `${rawMsg} (${API_BASE_URL}) — verifica la connessione o le impostazioni server.`
           : rawMsg
       );
       await hapticFeedback.warning();
@@ -160,18 +158,24 @@ export function AltchaChallenge({
     }
   }, [clearExpiryTimer]);
 
-  // Auto-calcolo crittografico in background all'apertura della schermata
+  // Avvio automatico in background all'apertura della schermata
   useEffect(() => {
     if (autoCompute && status === 'idle' && !isVerified) {
-      startComputation(false);
+      const timer = setTimeout(() => {
+        startComputation(false);
+      }, 0);
+      return () => clearTimeout(timer);
     }
   }, [autoCompute, isVerified, startComputation, status]);
 
-  // Auto-rigenerazione quando il form parent incrementa resetKey (es. dopo errore login/register)
+  // Rigenerazione automatica quando il form parent incrementa resetKey
   useEffect(() => {
     if (resetKey > 0 && resetKey !== lastResetKeyRef.current) {
       lastResetKeyRef.current = resetKey;
-      startComputation(true);
+      const timer = setTimeout(() => {
+        startComputation(true);
+      }, 0);
+      return () => clearTimeout(timer);
     }
   }, [resetKey, startComputation]);
 
@@ -179,76 +183,88 @@ export function AltchaChallenge({
     startComputation(true);
   };
 
+  const statusLabel =
+    status === 'verified'
+      ? 'Verificata'
+      : status === 'computing'
+      ? 'In corso'
+      : status === 'expired'
+      ? 'Scaduta'
+      : status === 'error'
+      ? 'Errore'
+      : 'In attesa';
+
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        status === 'verified' && styles.containerVerified,
+        (status === 'error' || status === 'expired') && styles.containerError,
+      ]}
+    >
       {/* Header bar */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <View
-            style={[
-              styles.statusDot,
-              status === 'verified' && styles.statusDotVerified,
-              (status === 'error' || status === 'expired') && styles.statusDotError,
-              status === 'computing' && styles.statusDotComputing,
-            ]}
+          <ShieldCheckIcon
+            size={17}
+            color={
+              status === 'verified'
+                ? colors.primary
+                : status === 'error' || status === 'expired'
+                ? colors.danger
+                : status === 'computing'
+                ? colors.secondary
+                : colors.textDim
+            }
           />
-          <Text style={styles.title}>ALTCHA PROOF-OF-WORK</Text>
+          <Text style={styles.title}>Protezione Anti-Bot</Text>
         </View>
-        <Text
+        <View
           style={[
-            styles.statusBadge,
-            status === 'verified' && styles.statusBadgeVerified,
-            (status === 'error' || status === 'expired') && styles.statusBadgeError,
+            styles.statusPill,
+            status === 'verified' && styles.statusPillVerified,
+            status === 'computing' && styles.statusPillComputing,
+            (status === 'error' || status === 'expired') && styles.statusPillError,
           ]}
         >
-          {status === 'verified'
-            ? 'SHA-256 RESOLVED'
-            : status === 'computing'
-            ? 'COMPUTING...'
-            : status === 'expired'
-            ? 'CHALLENGE EXPIRED'
-            : status === 'error'
-            ? 'CHALLENGE ERROR'
-            : 'CRYPTO CHALLENGE'}
-        </Text>
+          <Text
+            style={[
+              styles.statusBadge,
+              status === 'verified' && styles.statusBadgeVerified,
+              status === 'computing' && styles.statusBadgeComputing,
+              (status === 'error' || status === 'expired') && styles.statusBadgeError,
+            ]}
+          >
+            {statusLabel}
+          </Text>
+        </View>
       </View>
 
       {/* Body States */}
       {status === 'idle' && (
         <View style={styles.actionRow}>
-          <Text style={styles.hintText}>&gt; Awaiting verification...</Text>
+          <Text style={styles.hintText}>Pronta per la verifica automatica</Text>
           <TouchableOpacity
             style={styles.computeButton}
             onPress={() => startComputation(true)}
             activeOpacity={0.8}
           >
-            <Text style={styles.computeButtonText}>CALCOLA PoW</Text>
+            <Text style={styles.computeButtonText}>Avvia</Text>
           </TouchableOpacity>
         </View>
       )}
 
       {status === 'computing' && (
         <View style={styles.computingContainer}>
-          <View style={styles.telemetryRow}>
-            <View style={styles.telemetryItem}>
-              <Text style={styles.telemetryLabel}>NONCE</Text>
-              <Text style={styles.telemetryValue}>{nonce}</Text>
-            </View>
-            <View style={styles.telemetryItem}>
-              <Text style={styles.telemetryLabel}>CPU LOAD</Text>
-              <Text style={styles.telemetryValue}>~{cpuLoad}%</Text>
-            </View>
-            <View style={styles.telemetryItem}>
-              <Text style={styles.telemetryLabel}>PROGRESS</Text>
-              <Text style={styles.telemetryValueHighlight}>{progress}%</Text>
-            </View>
-          </View>
           <View style={styles.progressBarBackground}>
             <View style={[styles.progressBarFill, { width: `${progress}%` }]} />
           </View>
           <View style={styles.computingFooter}>
-            <ActivityIndicator size="small" color={COLORS.primary} />
-            <Text style={styles.computingText}>Risoluzione hash SHA-256 in corso...</Text>
+            <View style={styles.computingLeft}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={styles.computingText}>Verifica locale di sicurezza…</Text>
+            </View>
+            <Text style={styles.progressText}>{progress}%</Text>
           </View>
         </View>
       )}
@@ -256,35 +272,33 @@ export function AltchaChallenge({
       {status === 'verified' && (
         <View style={styles.verifiedContainer}>
           <View style={styles.verifiedTopRow}>
-            <View style={styles.verifiedRow}>
-              <Text style={styles.verifiedCheck}>✓</Text>
-              <Text style={styles.verifiedTitle}>CHALLENGE RISOLTA CON SUCCESSO</Text>
-            </View>
+            <Text style={styles.verifiedDetails}>
+              Controllo superato, puoi procedere serenamente.
+            </Text>
             <TouchableOpacity
               style={styles.reloadButton}
               onPress={() => startComputation(true)}
               activeOpacity={0.75}
             >
-              <Text style={styles.reloadButtonText}>↻ RICARICA</Text>
+              <RefreshIcon size={13} color={colors.primary} />
+              <Text style={styles.reloadButtonText}>Ricarica</Text>
             </TouchableOpacity>
           </View>
-          <Text style={styles.verifiedDetails}>
-            Nonce verificato: {nonce} • Crittografia anti-bot completata
-          </Text>
         </View>
       )}
 
       {status === 'expired' && (
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>
-            Sfida ALTCHA scaduta. Ricarica per ottenere un nuovo token valido.
+            La verifica è scaduta. Ricarica per ottenere un nuovo controllo valido.
           </Text>
           <TouchableOpacity
             style={styles.retryButton}
             onPress={() => startComputation(true)}
             activeOpacity={0.8}
           >
-            <Text style={styles.retryButtonText}>RICARICA SFIDA</Text>
+            <RefreshIcon size={13} color={colors.danger} />
+            <Text style={styles.retryButtonText}>Ricarica verifica</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -297,7 +311,8 @@ export function AltchaChallenge({
             onPress={handleRetry}
             activeOpacity={0.8}
           >
-            <Text style={styles.retryButtonText}>RIPROVA</Text>
+            <RefreshIcon size={13} color={colors.danger} />
+            <Text style={styles.retryButtonText}>Riprova</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -305,207 +320,176 @@ export function AltchaChallenge({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    backgroundColor: '#090a0f',
-    borderColor: COLORS.cardBorder,
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 12,
-    marginVertical: 10,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.textDim,
-  },
-  statusDotComputing: {
-    backgroundColor: COLORS.secondary,
-  },
-  statusDotVerified: {
-    backgroundColor: COLORS.primary,
-  },
-  statusDotError: {
-    backgroundColor: COLORS.danger,
-  },
-  title: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.text,
-    letterSpacing: 0.8,
-  },
-  statusBadge: {
-    fontFamily: 'monospace',
-    fontSize: 9,
-    fontWeight: '600',
-    color: COLORS.textDim,
-    letterSpacing: 0.5,
-  },
-  statusBadgeVerified: {
-    color: COLORS.primary,
-  },
-  statusBadgeError: {
-    color: COLORS.danger,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: 4,
-  },
-  hintText: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    color: COLORS.textMuted,
-  },
-  computeButton: {
-    backgroundColor: '#121b16',
-    borderColor: COLORS.primaryDark,
-    borderWidth: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-  },
-  computeButtonText: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primary,
-    letterSpacing: 0.5,
-  },
-  computingContainer: {
-    gap: 8,
-    paddingTop: 4,
-  },
-  telemetryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  telemetryItem: {
-    alignItems: 'flex-start',
-  },
-  telemetryLabel: {
-    fontFamily: 'monospace',
-    fontSize: 9,
-    color: COLORS.textDim,
-    letterSpacing: 0.5,
-  },
-  telemetryValue: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    color: COLORS.textMuted,
-    fontWeight: '600',
-  },
-  telemetryValueHighlight: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  progressBarBackground: {
-    height: 4,
-    backgroundColor: '#1a1b22',
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: COLORS.primary,
-  },
-  computingFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  computingText: {
-    fontFamily: 'monospace',
-    fontSize: 10,
-    color: COLORS.textDim,
-  },
-  verifiedContainer: {
-    paddingTop: 4,
-    gap: 4,
-  },
-  verifiedTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  verifiedRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 1,
-  },
-  reloadButton: {
-    backgroundColor: '#121b16',
-    borderColor: COLORS.primaryDark,
-    borderWidth: 1,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 4,
-  },
-  reloadButtonText: {
-    fontFamily: 'monospace',
-    fontSize: 9,
-    fontWeight: '700',
-    color: COLORS.primary,
-    letterSpacing: 0.4,
-  },
-  verifiedCheck: {
-    color: COLORS.primary,
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  verifiedTitle: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primary,
-    letterSpacing: 0.5,
-  },
-  verifiedDetails: {
-    fontFamily: 'monospace',
-    fontSize: 10,
-    color: COLORS.textMuted,
-  },
-  errorContainer: {
-    paddingTop: 4,
-    gap: 8,
-  },
-  errorText: {
-    fontFamily: 'monospace',
-    fontSize: 10,
-    color: COLORS.danger,
-  },
-  retryButton: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#261215',
-    borderColor: COLORS.danger,
-    borderWidth: 1,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 4,
-  },
-  retryButtonText: {
-    fontFamily: 'monospace',
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.danger,
-  },
-});
-
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      backgroundColor: colors.surface,
+      borderColor: colors.cardBorder,
+      borderWidth: 1,
+      borderRadius: 16,
+      padding: 14,
+      marginVertical: 10,
+    },
+    containerVerified: {
+      borderColor: colors.cardBorderGlow,
+    },
+    containerError: {
+      borderColor: colors.danger,
+    },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    headerLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    title: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.text,
+    },
+    statusPill: {
+      backgroundColor: colors.cardContainer,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+    },
+    statusPillVerified: {
+      backgroundColor: colors.primarySoft,
+    },
+    statusPillComputing: {
+      backgroundColor: colors.secondaryContainer,
+    },
+    statusPillError: {
+      backgroundColor: colors.dangerSoft,
+    },
+    statusBadge: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    statusBadgeVerified: {
+      color: colors.primary,
+    },
+    statusBadgeComputing: {
+      color: colors.secondary,
+    },
+    statusBadgeError: {
+      color: colors.danger,
+    },
+    actionRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingTop: 2,
+    },
+    hintText: {
+      fontSize: 12,
+      color: colors.textMuted,
+      flexShrink: 1,
+    },
+    computeButton: {
+      backgroundColor: colors.primarySoft,
+      paddingVertical: 7,
+      paddingHorizontal: 14,
+      borderRadius: 999,
+    },
+    computeButtonText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.primary,
+    },
+    computingContainer: {
+      gap: 10,
+      paddingTop: 4,
+    },
+    progressBarBackground: {
+      height: 6,
+      backgroundColor: colors.cardContainer,
+      borderRadius: 999,
+      overflow: 'hidden',
+    },
+    progressBarFill: {
+      height: '100%',
+      backgroundColor: colors.primary,
+      borderRadius: 999,
+    },
+    computingFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    computingLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    computingText: {
+      fontSize: 12,
+      color: colors.textMuted,
+    },
+    progressText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.primary,
+    },
+    verifiedContainer: {
+      paddingTop: 2,
+    },
+    verifiedTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    verifiedDetails: {
+      fontSize: 12,
+      color: colors.textMuted,
+      flex: 1,
+      lineHeight: 17,
+    },
+    reloadButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: colors.card,
+      borderColor: colors.cardBorder,
+      borderWidth: 1,
+      paddingVertical: 6,
+      paddingHorizontal: 11,
+      borderRadius: 999,
+    },
+    reloadButtonText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.primary,
+    },
+    errorContainer: {
+      paddingTop: 2,
+      gap: 10,
+    },
+    errorText: {
+      fontSize: 12,
+      color: colors.danger,
+      lineHeight: 17,
+    },
+    retryButton: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.dangerSoft,
+      paddingVertical: 7,
+      paddingHorizontal: 12,
+      borderRadius: 999,
+    },
+    retryButtonText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.danger,
+    },
+  });

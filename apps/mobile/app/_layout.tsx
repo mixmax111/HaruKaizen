@@ -1,29 +1,35 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import {
   addNotificationTapListener,
   registerForPushNotificationsAsync,
   syncPushTokenWithBackend,
 } from '../src/services/notificationService';
-import { COLORS, initApiBaseUrl } from '../src/config';
+import { initApiBaseUrl } from '../src/config';
 import { useAuthStore } from '../src/stores/authStore';
+import { ThemeColors, useThemeColors, useThemeStore } from '../src/stores/themeStore';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const TypedStack: any = Stack;
 
 export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
   const { isAuthenticated, isReady, initializeAuth } = useAuthStore();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const notificationResponseListener = useRef<{ remove: () => void } | null>(null);
 
   useEffect(() => {
     let mounted = true;
 
-    // 1. Inizializza endpoint API salvato e stato autenticazione prima di sbloccare la UI
+    // 1. Inizializza tema salvato, endpoint API e stato autenticazione prima di sbloccare la UI
     (async () => {
-      await initApiBaseUrl();
+      await Promise.all([
+        useThemeStore.getState().initTheme(),
+        initApiBaseUrl(),
+      ]);
       const hasToken = await initializeAuth();
       const activeToken = useAuthStore.getState().token;
       if (mounted && hasToken && activeToken) {
@@ -67,7 +73,7 @@ export default function RootLayout() {
     };
   }, [router, initializeAuth]);
 
-  // 3. Auth Guard reattivo: se l'operatore non ha un token, reindirizza al login
+  // 3. Auth Guard reattivo: se l'utente non ha un token, reindirizza al login
   useEffect(() => {
     if (!isReady) return;
 
@@ -85,24 +91,38 @@ export default function RootLayout() {
   if (!isReady) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <StatusBar style={colors.isDark ? 'light' : 'dark'} />
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
 
   return (
-    <TypedStack screenOptions={{ headerShown: false }}>
-      <TypedStack.Screen name="(auth)" options={{ headerShown: false }} />
-      <TypedStack.Screen name="(tabs)" options={{ headerShown: false }} />
-    </TypedStack>
+    <View style={styles.rootContainer}>
+      <StatusBar style={colors.isDark ? 'light' : 'dark'} />
+      <TypedStack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.background },
+        }}
+      >
+        <TypedStack.Screen name="(auth)" options={{ headerShown: false }} />
+        <TypedStack.Screen name="(tabs)" options={{ headerShown: false }} />
+      </TypedStack>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    rootContainer: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    loadingContainer: {
+      flex: 1,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+  });

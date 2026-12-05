@@ -1,15 +1,12 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Database, Server, RefreshCw } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { apiClient } from '../../lib/api';
 
 interface HealthData {
-  dbEngine?: string;
   dbStatus?: string;
-  dbLatencyMs?: number;
   redisStatus?: string;
-  uptimeSeconds?: number;
 }
 
 interface HardwareDiagnosticsProps {
@@ -21,11 +18,7 @@ interface HardwareDiagnosticsProps {
 }
 
 export function HardwareDiagnosticsRibbon({
-  dbEngine = 'PostgreSQL 17 (Prisma 7)',
-  dbLatency = '0.8ms ACID latency',
-  redisState = 'Redis 7: CONNECTED',
-  containerUptime = 'Active (0 restarts)',
-  backupSchedule = '02:00 UTC Daily',
+  backupSchedule = 'Backup automatico attivo',
 }: HardwareDiagnosticsProps) {
   const [health, setHealth] = useState<HealthData | null>(null);
 
@@ -46,71 +39,52 @@ export function HardwareDiagnosticsRibbon({
     };
   }, []);
 
-  const liveDbEngine = health?.dbEngine || dbEngine;
-  const liveDbLatency =
-    health?.dbLatencyMs !== undefined
-      ? `${health.dbLatencyMs}ms ACID latency`
-      : dbLatency;
-  const liveRedis = health?.redisStatus
-    ? `Redis 7: ${health.redisStatus}`
-    : redisState;
-  const liveUptime =
-    health?.uptimeSeconds !== undefined
-      ? `Uptime ${Math.floor(health.uptimeSeconds / 3600)}h ${Math.floor((health.uptimeSeconds % 3600) / 60)}m`
-      : containerUptime;
+  const isServiceHealthy =
+    !health?.dbStatus || health.dbStatus.toUpperCase() !== 'ERROR';
+  const isCacheReady =
+    !health?.redisStatus || health.redisStatus.toUpperCase().includes('CONNECTED');
 
   return (
-    <div className="rounded-xl bg-surface-container-low p-space-md flex flex-col md:flex-row md:items-center justify-between gap-space-sm shadow-sm border border-surface-container-high/40">
-      <div className="flex flex-wrap items-center gap-space-lg">
-        {/* PostgreSQL 17 / Prisma 7 */}
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
-          <span className="font-label-caps text-label-caps uppercase text-outline">
-            DB Engine:
-          </span>
-          <span className="font-label-data-sm text-label-data-sm text-on-surface font-semibold">
-            {liveDbEngine} ({liveDbLatency})
-          </span>
-        </div>
-
-        {/* Redis 7 Status */}
+    <div className="rounded-2xl bg-surface-container-low p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-sm border border-outline-variant">
+      <div className="flex flex-wrap items-center gap-4">
         <div className="flex items-center gap-2">
           <span
             className={`w-2 h-2 rounded-full ${
-              liveRedis.includes('CONNECTED') ? 'bg-primary' : 'bg-amber-400'
+              isServiceHealthy ? 'bg-primary' : 'bg-tertiary'
             }`}
-          ></span>
-          <span className="font-label-caps text-label-caps uppercase text-outline">
-            Cache Store:
+          />
+          <span className="font-sans text-xs text-on-surface-variant">
+            Archivio dati:
           </span>
-          <span className="font-label-data-sm text-label-data-sm text-on-surface">
-            {liveRedis}
+          <span className="font-sans text-xs text-on-surface font-semibold">
+            {isServiceHealthy ? 'Connesso' : 'In verifica'}
           </span>
         </div>
 
-        {/* Node Process Uptime */}
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-secondary"></span>
-          <span className="font-label-caps text-label-caps uppercase text-outline">
-            Container State:
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isCacheReady ? 'bg-primary' : 'bg-tertiary'
+            }`}
+          />
+          <span className="font-sans text-xs text-on-surface-variant">
+            Sincronizzazione:
           </span>
-          <span className="font-label-data-sm text-label-data-sm text-on-surface">
-            {liveUptime}
+          <span className="font-sans text-xs text-on-surface font-medium">
+            {isCacheReady ? 'Attiva' : 'In attesa'}
           </span>
         </div>
       </div>
 
-      {/* Storage & Sovereignty Guarantee */}
-      <div className="flex items-center gap-3 font-label-data-sm text-label-data-sm text-outline">
-        <span>Prisma 7 ACID WAL</span>
-        <span>•</span>
-        <span>Backups: {backupSchedule}</span>
-        <span>•</span>
+      <div className="flex flex-wrap items-center gap-2 font-sans text-xs text-on-surface-variant">
+        <span>{backupSchedule}</span>
+        <span aria-hidden="true">•</span>
         <span className="text-primary flex items-center gap-1 font-semibold">
-          <ShieldCheck className="text-body-sm w-3.5 h-3.5" />
-          Sovereign Node
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Spazio privato</span>
         </span>
       </div>
     </div>
   );
 }
+

@@ -138,37 +138,42 @@ export default function NutritionPage() {
   }));
 
   return (
-    <AppLayout>
+    <AppLayout breadcrumbs={['HaruKaizen', 'Nutrizione']}>
       <div className="flex flex-col gap-6 max-w-6xl mx-auto pb-12">
         {/* Header con Navigazione Data e Azioni */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
-              Conta Calorie & Nutrizione <Apple size={22} className="text-pink-400" />
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface flex items-center gap-2.5">
+              <span>Nutrizione e Diario Pasti</span>
+              <Apple size={22} className="text-primary shrink-0" />
             </h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Tracciamento puro, bilancio energetico deterministico e sovranità dei dati
+            <p className="text-sm text-on-surface-variant mt-1">
+              Monitora pasti, macronutrienti ed equilibrio energetico quotidiano con serenità
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Selettore Data */}
-            <div className="flex items-center bg-[#131b26] border border-[#1f2b3d] rounded-xl px-2 py-1 text-xs text-slate-200">
+            <div className="flex items-center bg-surface-container-low border border-outline-variant rounded-xl px-2 py-1 text-xs text-on-surface shadow-sm">
               <button
+                type="button"
                 onClick={() => changeDate(-1)}
-                className="p-1 hover:text-pink-400 transition"
+                className="p-1.5 rounded-lg text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors cursor-pointer"
                 title="Giorno precedente"
+                aria-label="Giorno precedente"
               >
                 <ChevronLeft size={16} />
               </button>
-              <span className="font-semibold px-2 flex items-center gap-1.5">
-                <Calendar size={13} className="text-slate-400" />
+              <span className="font-semibold tabular-nums px-2 flex items-center gap-1.5">
+                <Calendar size={13} className="text-on-surface-variant" />
                 {selectedDate}
               </span>
               <button
+                type="button"
                 onClick={() => changeDate(1)}
-                className="p-1 hover:text-pink-400 transition"
+                className="p-1.5 rounded-lg text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors cursor-pointer"
                 title="Giorno successivo"
+                aria-label="Giorno successivo"
               >
                 <ChevronRight size={16} />
               </button>
@@ -176,60 +181,66 @@ export default function NutritionPage() {
 
             {/* Pulsanti Azioni Principali */}
             <button
+              type="button"
               onClick={() => setIsSettingsOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#131b26] hover:bg-slate-800 text-slate-300 border border-[#1f2b3d] rounded-xl text-xs font-semibold transition cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
               title="Target e Formula Calorie"
             >
-              <Sliders size={14} className="text-pink-400" /> Target
+              <Sliders size={14} className="text-primary" /> Target
             </button>
 
             <button
+              type="button"
               onClick={() => setIsSlotsManagerOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#131b26] hover:bg-slate-800 text-slate-300 border border-[#1f2b3d] rounded-xl text-xs font-semibold transition cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
               title="Personalizza Pasti e Slot"
             >
-              <LayoutGrid size={14} className="text-pink-400" /> Pasti
+              <LayoutGrid size={14} className="text-primary" /> Pasti
             </button>
 
             <button
+              type="button"
               onClick={() => setIsCreateRecipeOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#131b26] hover:bg-slate-800 text-slate-300 border border-[#1f2b3d] rounded-xl text-xs font-semibold transition cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
               title="Crea Nuova Ricetta"
             >
-              <ChefHat size={14} className="text-pink-400" /> Ricetta
+              <ChefHat size={14} className="text-tertiary" /> Ricetta
             </button>
 
             <button
+              type="button"
               onClick={() => setIsPortabilityModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#131b26] hover:bg-slate-800 text-slate-300 border border-[#1f2b3d] rounded-xl text-xs font-semibold transition cursor-pointer"
-              title="Import/Export CSV"
+              className="flex items-center gap-1.5 px-3 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
+              title="Importa o Esporta CSV"
             >
-              <UploadCloud size={14} className="text-emerald-400" /> Portabilità
+              <UploadCloud size={14} className="text-primary" /> Importa / Esporta
             </button>
           </div>
         </div>
 
-        {/* Banner Bilancio Energetico & Target Deterministi */}
+        {/* Banner Bilancio Energetico */}
         <CalorieBalanceBanner summary={summary} />
 
         {/* Sezione Pasti e Registrazioni Raggruppati per MealSlot */}
         <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
-              <Utensils size={16} className="text-pink-400" />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider flex items-center gap-2">
+              <Utensils size={15} className="text-primary" />
               Diario dei Pasti
             </h2>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
+                type="button"
                 onClick={() => openQuickAddForSlot()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-semibold transition cursor-pointer"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-tertiary-container hover:bg-tertiary/20 text-on-tertiary-container border border-tertiary/30 text-xs font-semibold transition-colors cursor-pointer"
               >
-                <Zap size={14} /> Quick Add
+                <Zap size={14} /> Aggiunta Rapida
               </button>
               <button
+                type="button"
                 onClick={() => openLogForSlot()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-pink-500 hover:bg-pink-600 text-white text-xs font-bold transition shadow-lg shadow-pink-500/20 cursor-pointer"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors shadow-sm cursor-pointer"
               >
                 <Plus size={15} /> Aggiungi Alimento
               </button>
@@ -241,44 +252,48 @@ export default function NutritionPage() {
             summary.mealSlots.map((slot: any) => (
               <div
                 key={slot.id}
-                className="bg-[#131b26] border border-[#1f2b3d] rounded-2xl p-5 flex flex-col gap-3 shadow-md"
+                className="bg-surface-container-low border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-3 shadow-sm"
               >
                 {/* Header dello Slot */}
-                <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-pink-400" />
-                    <h3 className="text-sm font-bold text-slate-100">{slot.name}</h3>
-                    <span className="text-xs text-slate-500">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/70 pb-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-primary shrink-0" />
+                    <h3 className="text-sm font-semibold text-on-surface truncate">{slot.name}</h3>
+                    <span className="text-xs text-on-surface-variant tabular-nums shrink-0">
                       ({slot.logs?.length || 0} {slot.logs?.length === 1 ? 'alimento' : 'alimenti'})
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 shrink-0">
                     {/* Subtotali macro slot */}
-                    <div className="text-right text-xs">
-                      <span className="font-bold text-pink-400 mr-2">
+                    <div className="text-right text-xs tabular-nums">
+                      <span className="font-semibold text-primary mr-2">
                         {Math.round(slot.totals.calories)} kcal
                       </span>
-                      <span className="text-[11px] text-slate-400 hidden sm:inline">
+                      <span className="text-[11px] text-on-surface-variant hidden sm:inline">
                         P: {Math.round(slot.totals.protein * 10) / 10}g • C:{' '}
-                        {Math.round(slot.totals.carbs * 10) / 10}g • F:{' '}
+                        {Math.round(slot.totals.carbs * 10) / 10}g • G:{' '}
                         {Math.round(slot.totals.fat * 10) / 10}g
                       </span>
                     </div>
 
                     {/* Azioni rapide per questo slot */}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <button
+                        type="button"
                         onClick={() => openQuickAddForSlot(slot.id)}
-                        className="p-1.5 rounded-lg text-amber-400 hover:bg-amber-400/10 transition cursor-pointer"
-                        title={`Quick Add in ${slot.name}`}
+                        className="p-1.5 rounded-lg text-on-tertiary-container hover:bg-tertiary-container transition-colors cursor-pointer"
+                        title={`Aggiunta rapida in ${slot.name}`}
+                        aria-label={`Aggiunta rapida in ${slot.name}`}
                       >
                         <Zap size={14} />
                       </button>
                       <button
+                        type="button"
                         onClick={() => openLogForSlot(slot.id)}
-                        className="p-1.5 rounded-lg text-pink-400 hover:bg-pink-400/10 transition cursor-pointer"
+                        className="p-1.5 rounded-lg text-primary hover:bg-primary/10 transition-colors cursor-pointer"
                         title={`Aggiungi alimento in ${slot.name}`}
+                        aria-label={`Aggiungi alimento in ${slot.name}`}
                       >
                         <Plus size={16} />
                       </button>
@@ -288,7 +303,7 @@ export default function NutritionPage() {
 
                 {/* Voci registrate in questo slot */}
                 {slot.logs && slot.logs.length > 0 ? (
-                  <div className="divide-y divide-slate-800/60">
+                  <div className="divide-y divide-outline-variant/60">
                     {slot.logs.map((log: any) => {
                       const isEdited = log.foodItem?.isUserEdited;
                       const hasOriginal = Boolean(log.foodItem?.basedOnId);
@@ -302,23 +317,23 @@ export default function NutritionPage() {
                       return (
                         <div
                           key={log.id}
-                          className="py-2.5 flex items-center justify-between text-xs group"
+                          className="py-2.5 flex items-start sm:items-center justify-between gap-3 text-xs group"
                         >
-                          <div className="flex-1 pr-3">
+                          <div className="flex-1 min-w-0 pr-2">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-semibold text-slate-200">{displayName}</span>
+                              <span className="font-semibold text-on-surface">{displayName}</span>
                               {log.entryType === 'RECIPE' && (
-                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-pink-500/20 text-pink-300 font-bold">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] bg-secondary-container text-on-secondary-container font-semibold">
                                   Ricetta
                                 </span>
                               )}
                               {log.entryType === 'QUICK_ADD' && (
-                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/20 text-amber-300 font-bold">
-                                  Quick
+                                <span className="px-2 py-0.5 rounded-full text-[10px] bg-tertiary-container text-on-tertiary-container font-semibold">
+                                  Rapido
                                 </span>
                               )}
                               {isEdited && (
-                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-sky-500/20 text-sky-300 font-medium">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] bg-primary/10 text-primary font-medium">
                                   Modificato
                                 </span>
                               )}
@@ -326,26 +341,26 @@ export default function NutritionPage() {
                                 <button
                                   type="button"
                                   onClick={() => handleRestoreOriginal(log.foodItemId)}
-                                  className="text-[10px] text-slate-500 hover:text-slate-300 flex items-center gap-0.5 underline cursor-pointer"
-                                  title="Ripristina valori originali Open Food Facts / USDA"
+                                  className="text-[11px] text-on-surface-variant hover:text-on-surface flex items-center gap-1 underline cursor-pointer"
+                                  title="Ripristina i valori originali dell'alimento"
                                 >
                                   <RotateCcw size={10} /> Ripristina originale
                                 </button>
                               )}
                             </div>
-                            <span className="text-[11px] text-slate-500">
+                            <span className="text-[11px] text-on-surface-variant tabular-nums">
                               {log.entryType === 'QUICK_ADD' ? '1 porzione' : `${log.quantityG}g`}
                               {log.foodItem?.brand ? ` • ${log.foodItem.brand}` : ''}
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-3">
-                            <div className="text-right">
-                              <span className="font-bold text-pink-400">
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <div className="text-right tabular-nums">
+                              <span className="font-semibold text-primary">
                                 {log.caloriesConsumed} kcal
                               </span>
-                              <p className="text-[10px] text-slate-500">
-                                P: {log.proteinConsumed}g • C: {log.carbsConsumed}g • F: {log.fatConsumed}g
+                              <p className="text-[11px] text-on-surface-variant">
+                                P: {log.proteinConsumed}g • C: {log.carbsConsumed}g • G: {log.fatConsumed}g
                                 {log.fiberConsumed !== null && log.fiberConsumed !== undefined
                                   ? ` • Fib: ${log.fiberConsumed}g`
                                   : ' • Fib: n.d.'}
@@ -353,9 +368,11 @@ export default function NutritionPage() {
                             </div>
 
                             <button
+                              type="button"
                               onClick={() => handleDeleteLog(log.id)}
-                              className="p-1.5 rounded-lg text-slate-600 hover:text-red-400 hover:bg-red-500/10 transition opacity-80 group-hover:opacity-100 cursor-pointer"
+                              className="p-1.5 rounded-lg text-outline hover:text-error hover:bg-error-container/60 transition-colors cursor-pointer"
                               title="Elimina voce"
+                              aria-label="Elimina voce"
                             >
                               <Trash2 size={14} />
                             </button>
@@ -365,39 +382,42 @@ export default function NutritionPage() {
                     })}
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-500 py-3 text-center italic">
+                  <p className="text-xs text-on-surface-variant py-3 text-center italic">
                     Nessun alimento registrato in questo pasto.
                   </p>
                 )}
               </div>
             ))
           ) : isLoading ? (
-            <div className="p-8 text-center bg-[#131b26] border border-[#1f2b3d] rounded-2xl text-slate-500 text-xs animate-pulse">
+            <div className="p-8 text-center bg-surface-container-low border border-outline-variant rounded-2xl text-on-surface-variant text-xs animate-pulse shadow-sm">
               Caricamento diario nutrizionale...
             </div>
           ) : (
-            <div className="p-8 text-center bg-[#131b26] border border-[#1f2b3d] rounded-2xl text-slate-400 text-xs">
-              Nessun pasto configurato. Clicca su "Pasti" in alto a destra per creare gli slot della tua giornata.
+            <div className="p-8 text-center bg-surface-container-low border border-outline-variant rounded-2xl text-on-surface-variant text-xs shadow-sm">
+              Nessun pasto configurato. Clicca su &quot;Pasti&quot; in alto a destra per organizzare gli orari della giornata.
             </div>
           )}
 
           {/* Voci non assegnate a uno slot specifico (se presenti) */}
           {summary?.unassignedLogs && summary.unassignedLogs.length > 0 && (
-            <div className="bg-[#131b26] border border-amber-500/30 rounded-2xl p-5 flex flex-col gap-3">
-              <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
-                Voci non assegnate a uno slot
+            <div className="bg-surface-container-low border border-tertiary/40 rounded-2xl p-5 flex flex-col gap-3 shadow-sm">
+              <h3 className="text-xs font-semibold text-on-tertiary-container uppercase tracking-wider">
+                Voci non assegnate a un pasto
               </h3>
-              <div className="divide-y divide-slate-800">
+              <div className="divide-y divide-outline-variant/60">
                 {summary.unassignedLogs.map((log: any) => (
-                  <div key={log.id} className="py-2 flex items-center justify-between text-xs">
-                    <span className="text-slate-200">
-                      {log.foodItem?.name || log.customFoodName} ({log.quantityG}g)
+                  <div key={log.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-on-surface">
+                      {log.foodItem?.name || log.customFoodName}{' '}
+                      <span className="text-on-surface-variant tabular-nums">({log.quantityG}g)</span>
                     </span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-pink-400 font-bold">{log.caloriesConsumed} kcal</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-primary font-semibold tabular-nums">{log.caloriesConsumed} kcal</span>
                       <button
+                        type="button"
                         onClick={() => handleDeleteLog(log.id)}
-                        className="text-slate-500 hover:text-red-400 cursor-pointer"
+                        className="p-1 rounded-lg text-outline hover:text-error hover:bg-error-container/60 transition-colors cursor-pointer"
+                        aria-label="Elimina voce"
                       >
                         <Trash2 size={13} />
                       </button>

@@ -8,14 +8,26 @@ import { apiClient, setAccessToken } from '../../lib/api';
 import { AuthCard } from './auth-card';
 import { AltchaChallenge } from './altcha-challenge';
 import { AuthSplashScreen } from './auth-splash-screen';
-import { AlertCircle, Lock, Mail, ArrowRight, Loader2, Ruler, Calendar, Activity } from 'lucide-react';
+import { AlertCircle, Lock, Mail, ArrowRight, Loader2, Ruler, Calendar } from 'lucide-react';
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  const errObj = err as {
+    response?: { data?: { error?: { message?: string }; message?: string } };
+    message?: string;
+  };
+  return (
+    errObj?.response?.data?.error?.message ||
+    errObj?.response?.data?.message ||
+    fallback
+  );
+}
 
 export function RegisterForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Biometrics
+  // Profilo fisico opzionale
   const [heightCm, setHeightCm] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [sex, setSex] = useState<'M' | 'F'>('M');
@@ -40,17 +52,17 @@ export function RegisterForm() {
     e.preventDefault();
 
     if (!isAltchaVerified || !altchaPayload) {
-      setError('Proof-of-Work crittografico richiesto prima della registrazione.');
+      setError('Completa la verifica di sicurezza prima di creare il profilo.');
       return;
     }
 
     if (password !== confirmPassword) {
-      setError('Le passphrase inserite non coincidono.');
+      setError('Le due password inserite non coincidono.');
       return;
     }
 
     if (password.length < 8) {
-      setError('La passphrase deve essere di almeno 8 caratteri.');
+      setError('La password deve contenere almeno 8 caratteri.');
       return;
     }
 
@@ -58,7 +70,7 @@ export function RegisterForm() {
     setSubmitting(true);
 
     try {
-      // 1. Registrazione account base con Proof-of-Work crittografico
+      // 1. Registrazione account base con verifica ALTCHA
       const res = await apiClient.post('/auth/register', {
         email,
         password,
@@ -67,14 +79,14 @@ export function RegisterForm() {
       const token = res.data.data?.accessToken || res.data.accessToken;
 
       if (!token) {
-        throw new Error('Nessun token restituito dal gateway.');
+        throw new Error('Nessun token restituito dal servizio di registrazione.');
       }
 
       // Imposta immediatamente il token in apiClient per le chiamate successive
       setAccessToken(token);
 
-      // 2. Salvataggio biometria se fornita
-      const patchData: Record<string, any> = {};
+      // 2. Salvataggio dati profilo se forniti
+      const patchData: Record<string, string | number> = {};
       if (heightCm) patchData.heightCm = Number(heightCm);
       if (birthDate) patchData.birthDate = birthDate;
       if (sex) patchData.sex = sex;
@@ -84,18 +96,18 @@ export function RegisterForm() {
         try {
           await apiClient.patch('/users/me', patchData);
         } catch (err) {
-          console.warn('Errore salvataggio biometrico secondario:', err);
+          console.warn('Errore salvataggio profilo iniziale:', err);
         }
       }
 
       // 3. Login nel context senza redirect immediato (delegato a AuthSplashScreen)
       await login(token, false);
       setShowSplash(true);
-    } catch (err: any) {
-      const msg =
-        err.response?.data?.error?.message ||
-        err.response?.data?.message ||
-        'Inizializzazione nodo fallita. Riprova.';
+    } catch (err: unknown) {
+      const msg = extractErrorMessage(
+        err,
+        'Registrazione non riuscita. Verifica i dati e riprova.'
+      );
       setError(msg);
       // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
       setAltchaPayload('');
@@ -111,142 +123,167 @@ export function RegisterForm() {
 
   return (
     <AuthCard
-      title="Initialize Sovereign Node Profile"
-      subtitle="Local Biometric & Identity Provisioning"
-      terminalNodeId="TTY: /dev/pts/provision"
+      title="Crea il tuo account"
+      subtitle="Inizia il tuo percorso di benessere con calma e chiarezza"
       footer={
-        <div className="flex items-center justify-between">
-          <span>Hai già un operatore configurato?</span>
+        <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+          <span>Hai già un account?</span>
           <Link
             href="/login"
-            className="text-emerald-400 hover:text-emerald-300 font-bold hover:underline"
+            className="text-primary hover:text-primary-container font-semibold hover:underline"
           >
-            Accedi al Gateway &gt;
+            Accedi ora
           </Link>
         </div>
       }
     >
       {error && (
-        <div className="mb-4 flex items-start gap-2.5 p-3 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-xs font-mono">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+        <div
+          role="alert"
+          className="mb-4 flex items-start gap-2.5 p-3 bg-error-container border border-error/30 rounded-xl text-on-error-container text-xs"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-error" />
           <span>{error}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-5">
         {/* Account Credentials Section */}
-        <div className="space-y-3 pb-3 border-b border-zinc-800">
-          <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest block">
-            [01_ACCOUNT_CREDENTIALS]
+        <div className="space-y-3.5 pb-4 border-b border-outline-variant/80">
+          <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant block">
+            Credenziali di accesso
           </span>
 
           <div>
-            <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-              &gt; TARGET_EMAIL *
+            <label
+              htmlFor="register-email"
+              className="text-xs font-semibold text-on-surface block mb-1.5"
+            >
+              Email *
             </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-600">
+              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
                 <Mail className="w-4 h-4" />
               </div>
               <input
+                id="register-email"
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="operator@harukaizen.local"
+                placeholder="nome@esempio.it"
                 disabled={submitting}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded pl-9 pr-3 py-2 text-xs font-mono text-slate-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50 transition disabled:opacity-50"
+                className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-                &gt; SECURE_PASSPHRASE *
+              <label
+                htmlFor="register-password"
+                className="text-xs font-semibold text-on-surface block mb-1.5"
+              >
+                Password *
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-600">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
+                  id="register-password"
                   type="password"
                   required
                   minLength={8}
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="min. 8 chars"
+                  placeholder="Minimo 8 caratteri"
                   disabled={submitting}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded pl-9 pr-3 py-2 text-xs font-mono text-slate-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50 transition disabled:opacity-50"
+                  className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
                 />
               </div>
             </div>
 
             <div>
-              <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-                &gt; CONFIRM_PASSPHRASE *
+              <label
+                htmlFor="register-confirm-password"
+                className="text-xs font-semibold text-on-surface block mb-1.5"
+              >
+                Conferma password *
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-600">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
+                  id="register-confirm-password"
                   type="password"
                   required
                   minLength={8}
+                  autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="re-enter passphrase"
+                  placeholder="Ripeti la password"
                   disabled={submitting}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded pl-9 pr-3 py-2 text-xs font-mono text-slate-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50 transition disabled:opacity-50"
+                  className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
                 />
               </div>
             </div>
           </div>
         </div>
 
-        {/* Biometrics Section */}
-        <div className="space-y-3 pb-2">
-          <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest block">
-            [02_BIOMETRIC_TELEMETRY_PARAMETERS]
+        {/* Optional Profile Parameters */}
+        <div className="space-y-3.5">
+          <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant block">
+            Profilo fisico (opzionale)
           </span>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-                &gt; HEIGHT_CM
+              <label
+                htmlFor="register-height"
+                className="text-xs font-semibold text-on-surface block mb-1.5"
+              >
+                Altezza (cm)
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-600">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
                   <Ruler className="w-4 h-4" />
                 </div>
                 <input
+                  id="register-height"
                   type="number"
                   min="50"
                   max="260"
                   value={heightCm}
                   onChange={(e) => setHeightCm(e.target.value)}
-                  placeholder="178"
+                  placeholder="es. 175"
                   disabled={submitting}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded pl-9 pr-3 py-2 text-xs font-mono text-slate-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50 transition disabled:opacity-50"
+                  className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
                 />
               </div>
             </div>
 
             <div>
-              <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-                &gt; BIRTH_DATE
+              <label
+                htmlFor="register-birthdate"
+                className="text-xs font-semibold text-on-surface block mb-1.5"
+              >
+                Data di nascita
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-600">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
                   <Calendar className="w-4 h-4" />
                 </div>
                 <input
+                  id="register-birthdate"
                   type="date"
                   value={birthDate}
                   onChange={(e) => setBirthDate(e.target.value)}
                   disabled={submitting}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded pl-9 pr-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50 transition disabled:opacity-50"
+                  className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
                 />
               </div>
             </div>
@@ -254,54 +291,61 @@ export function RegisterForm() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-                &gt; BIOLOGICAL_SEX
-              </label>
+              <span className="text-xs font-semibold text-on-surface block mb-1.5">
+                Sesso
+              </span>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setSex('M')}
-                  className={`py-1.5 px-2 rounded border font-mono text-xs transition ${
+                  disabled={submitting}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                     sex === 'M'
-                      ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-500'
+                      ? 'bg-primary/15 border-primary text-primary'
+                      : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  [MALE]
+                  Uomo
                 </button>
                 <button
                   type="button"
                   onClick={() => setSex('F')}
-                  className={`py-1.5 px-2 rounded border font-mono text-xs transition ${
+                  disabled={submitting}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                     sex === 'F'
-                      ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-500'
+                      ? 'bg-primary/15 border-primary text-primary'
+                      : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  [FEMALE]
+                  Donna
                 </button>
               </div>
             </div>
 
             <div>
-              <label className="text-[11px] font-mono font-bold text-zinc-300 block mb-1">
-                &gt; ACTIVITY_INDEX
+              <label
+                htmlFor="register-activity"
+                className="text-xs font-semibold text-on-surface block mb-1.5"
+              >
+                Livello di attività
               </label>
               <select
+                id="register-activity"
                 value={lifestyleMultiplier}
                 onChange={(e) => setLifestyleMultiplier(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500 transition"
+                disabled={submitting}
+                className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 pr-8 py-2.5 text-sm text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
               >
-                <option value="1.2">1.2 (Sedentary / Office)</option>
-                <option value="1.375">1.375 (Moderate 1-3x)</option>
-                <option value="1.55">1.55 (Active 3-5x)</option>
-                <option value="1.725">1.725 (High Density 6-7x)</option>
+                <option value="1.2">Sedentario</option>
+                <option value="1.375">Leggero (1–3 / sett.)</option>
+                <option value="1.55">Moderato (3–5 / sett.)</option>
+                <option value="1.725">Intenso (6–7 / sett.)</option>
               </select>
             </div>
           </div>
         </div>
 
-        {/* Altcha Challenge */}
+        {/* Altcha Verification */}
         <AltchaChallenge
           isVerified={isAltchaVerified}
           resetKey={altchaResetKey}
@@ -319,20 +363,20 @@ export function RegisterForm() {
         <button
           type="submit"
           disabled={!isAltchaVerified || submitting}
-          className={`w-full mt-2 py-2.5 px-4 rounded font-mono font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${
+          className={`w-full mt-2 py-3 px-4 rounded-xl font-semibold text-sm transition-all flex items-center justify-center gap-2 ${
             isAltchaVerified && !submitting
-              ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-[0_0_16px_-2px_rgba(16,185,129,0.4)] cursor-pointer active:scale-95'
-              : 'bg-zinc-800 text-zinc-500 border border-zinc-700/60 cursor-not-allowed opacity-60'
+              ? 'bg-primary hover:bg-primary-container text-on-primary shadow-sm cursor-pointer active:scale-[0.99]'
+              : 'bg-surface-container-high text-outline border border-outline-variant cursor-not-allowed opacity-70'
           }`}
         >
           {submitting ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>[PROVISIONING_NODE...]</span>
+              <span>Creazione account...</span>
             </>
           ) : (
             <>
-              <span>[INITIALIZE PROFILE]</span>
+              <span>Crea account</span>
               <ArrowRight className="w-4 h-4" />
             </>
           )}
@@ -341,4 +385,3 @@ export function RegisterForm() {
     </AuthCard>
   );
 }
-

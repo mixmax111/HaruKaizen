@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -14,9 +14,11 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Image } from 'expo-image';
 import Slider from '@react-native-community/slider';
 import * as FileSystem from 'expo-file-system/legacy';
-import { COLORS } from '../config';
+import Svg, { Path } from 'react-native-svg';
 import { hapticFeedback } from '../utils/haptics';
 import { BaselineSilhouetteGuide } from './BaselineSilhouetteGuide';
+import { ThemeColors, useThemeColors } from '../stores/themeStore';
+import { RefreshIcon, ScaleIcon } from './ZenIcons';
 
 // Cast per compatibilità typings React 18 e ReactNode in React Native
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -29,12 +31,34 @@ interface GhostingCameraProps {
   onClose: () => void;
 }
 
+const CATEGORY_LABELS: Record<'FRONT' | 'SIDE' | 'BACK', string> = {
+  FRONT: 'Frontale',
+  SIDE: 'Laterale',
+  BACK: 'Posteriore',
+};
+
+function CloseIcon({ color, size = 18 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
 export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   previousPhotoUri,
   category,
   onPhotoCaptured,
   onClose,
 }) => {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [permission, requestPermission] = useCameraPermissions();
   const [ghostOpacity, setGhostOpacity] = useState<number>(0.35);
   const [facing, setFacing] = useState<'front' | 'back'>('back');
@@ -61,7 +85,6 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   }, [showGuideTooltip]);
 
   const resetSliderFadeTimer = () => {
-    // Riporta a opacità 100%
     Animated.timing(sliderFadeAnim, {
       toValue: 1,
       duration: 150,
@@ -92,7 +115,7 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   if (!permission) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
@@ -100,14 +123,14 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   if (!permission.granted) {
     return (
       <View style={styles.centerContainer}>
-        <Text style={styles.permissionTitle}>Permesso Fotocamera Richiesto</Text>
+        <Text style={styles.permissionTitle}>Accesso alla fotocamera</Text>
         <Text style={styles.permissionDesc}>
-          Per scattare le foto comparative dei progressi fisici (Ghosting Camera) è necessario l&apos;accesso alla fotocamera.
+          Per scattare le foto comparative dei tuoi progressi è necessario consentire l&apos;accesso alla fotocamera.
         </Text>
-        <TouchableOpacity style={styles.btnAction} onPress={requestPermission}>
-          <Text style={styles.btnActionText}>Consenti Fotocamera</Text>
+        <TouchableOpacity style={styles.btnAction} onPress={requestPermission} activeOpacity={0.85}>
+          <Text style={styles.btnActionText}>Consenti fotocamera</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.btnAction, styles.btnCancel]} onPress={onClose}>
+        <TouchableOpacity style={[styles.btnAction, styles.btnCancel]} onPress={onClose} activeOpacity={0.8}>
           <Text style={styles.btnCancelText}>Chiudi</Text>
         </TouchableOpacity>
       </View>
@@ -151,7 +174,7 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
       setIsWeightModalVisible(true);
     } catch (err) {
       console.error('Errore durante lo scatto:', err);
-      Alert.alert('Errore Scatto', 'Impossibile completare lo scatto della foto.');
+      Alert.alert('Errore scatto', 'Impossibile completare lo scatto della foto.');
     } finally {
       setIsCapturing(false);
     }
@@ -197,23 +220,23 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
         {showGuideTooltip && (
           <View style={styles.tooltipBox}>
             <Text style={styles.tooltipText}>
-              📐 Allinea spalle e bacino alla sagoma per creare la tua foto baseline
+              Allinea spalle e bacino alla sagoma per creare il tuo riferimento iniziale
             </Text>
           </View>
         )}
 
         {/* Header HUD */}
         <View style={styles.topHud}>
-          <TouchableOpacity style={styles.hudButton} onPress={onClose}>
-            <Text style={styles.hudButtonText}>✕</Text>
+          <TouchableOpacity style={styles.hudButton} onPress={onClose} activeOpacity={0.8}>
+            <CloseIcon color="#EEF2EF" size={18} />
           </TouchableOpacity>
 
           <View style={styles.badgeCategory}>
-            <Text style={styles.badgeText}>POSA: {category}</Text>
+            <Text style={styles.badgeText}>Posa · {CATEGORY_LABELS[category]}</Text>
           </View>
 
-          <TouchableOpacity style={styles.hudButton} onPress={toggleFacing}>
-            <Text style={styles.hudButtonText}>🔄</Text>
+          <TouchableOpacity style={styles.hudButton} onPress={toggleFacing} activeOpacity={0.8}>
+            <RefreshIcon color="#EEF2EF" size={18} />
           </TouchableOpacity>
         </View>
 
@@ -221,7 +244,7 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
         {previousPhotoUri && (
           <Animated.View style={[styles.sliderContainer, { opacity: sliderFadeAnim }]}>
             <Text style={styles.sliderLabel}>
-              Trasparenza Fantasma: {Math.round(ghostOpacity * 100)}%
+              Trasparenza guida: {Math.round(ghostOpacity * 100)}%
             </Text>
             <GhostSlider
               style={styles.slider}
@@ -234,9 +257,9 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
               }}
               onSlidingStart={resetSliderFadeTimer}
               onSlidingComplete={resetSliderFadeTimer}
-              minimumTrackTintColor={COLORS.primary}
-              maximumTrackTintColor="#52525b"
-              thumbTintColor={COLORS.primary}
+              minimumTrackTintColor={colors.primary}
+              maximumTrackTintColor="rgba(238, 242, 239, 0.28)"
+              thumbTintColor={colors.primary}
             />
           </Animated.View>
         )}
@@ -247,9 +270,10 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
             style={[styles.captureButton, isCapturing && styles.captureButtonDisabled]}
             onPress={handleCapture}
             disabled={isCapturing}
+            activeOpacity={0.85}
           >
             {isCapturing ? (
-              <ActivityIndicator color={COLORS.background} />
+              <ActivityIndicator color={colors.primary} />
             ) : (
               <View style={styles.captureInnerCircle} />
             )}
@@ -261,9 +285,12 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
       <Modal visible={isWeightModalVisible} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <View style={styles.weightModalBox}>
-            <Text style={styles.modalTitle}>⚖️ Peso Corporeo (Opzionale)</Text>
+            <View style={styles.modalTitleRow}>
+              <ScaleIcon size={20} color={colors.primary} />
+              <Text style={styles.modalTitle}>Peso corporeo (opzionale)</Text>
+            </View>
             <Text style={styles.modalDesc}>
-              Collega la foto alla tua curva del peso per creare la misurazione atomica.
+              Associa il peso di oggi a questo scatto per seguire l&apos;andamento nel tempo.
             </Text>
 
             <TextInput
@@ -271,8 +298,8 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
               keyboardType="decimal-pad"
               value={weightInput}
               onChangeText={setWeightInput}
-              placeholder="es. 78.5 kg"
-              placeholderTextColor={COLORS.textDim}
+              placeholder="Es. 78.5 kg"
+              placeholderTextColor={colors.textDim}
               autoFocus
             />
 
@@ -283,15 +310,17 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
                   setWeightInput('');
                   handleConfirmPhotoWithWeight(true);
                 }}
+                activeOpacity={0.8}
               >
-                <Text style={styles.modalBtnSkipText}>Salta Peso</Text>
+                <Text style={styles.modalBtnSkipText}>Salta peso</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnConfirm]}
                 onPress={() => handleConfirmPhotoWithWeight(false)}
+                activeOpacity={0.85}
               >
-                <Text style={styles.modalBtnConfirmText}>Salva Foto</Text>
+                <Text style={styles.modalBtnConfirmText}>Salva foto</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -301,215 +330,238 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#000',
-  },
-  centerContainer: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  permissionTitle: {
-    color: COLORS.text,
-    fontSize: 20,
-    fontWeight: '700',
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  permissionDesc: {
-    color: COLORS.textMuted,
-    fontSize: 14,
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  tooltipBox: {
-    position: 'absolute',
-    top: 110,
-    left: 24,
-    right: 24,
-    backgroundColor: 'rgba(24, 24, 27, 0.85)',
-    borderRadius: 12,
-    padding: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-    zIndex: 10,
-  },
-  tooltipText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  topHud: {
-    position: 'absolute',
-    top: 50,
-    left: 20,
-    right: 20,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    zIndex: 10,
-  },
-  hudButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  hudButtonText: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  badgeCategory: {
-    backgroundColor: 'rgba(16, 185, 129, 0.85)',
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  badgeText: {
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  sliderContainer: {
-    position: 'absolute',
-    bottom: 110,
-    left: 24,
-    right: 24,
-    backgroundColor: 'rgba(24, 24, 27, 0.8)',
-    borderRadius: 16,
-    padding: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  sliderLabel: {
-    color: COLORS.text,
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  slider: {
-    width: '100%',
-    height: 30,
-  },
-  bottomHud: {
-    position: 'absolute',
-    bottom: 24,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  captureButton: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    borderWidth: 4,
-    borderColor: '#ffffff',
-    backgroundColor: 'transparent',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  captureButtonDisabled: {
-    opacity: 0.5,
-  },
-  captureInnerCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#ffffff',
-  },
-  btnAction: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 10,
-    marginBottom: 12,
-    width: '100%',
-    alignItems: 'center',
-  },
-  btnActionText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 15,
-  },
-  btnCancel: {
-    backgroundColor: '#27272a',
-  },
-  btnCancelText: {
-    color: COLORS.textMuted,
-    fontWeight: '600',
-    fontSize: 15,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  weightModalBox: {
-    backgroundColor: COLORS.card,
-    borderRadius: 18,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-  },
-  modalTitle: {
-    color: '#ffffff',
-    fontSize: 18,
-    fontWeight: '800',
-    marginBottom: 6,
-  },
-  modalDesc: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    marginBottom: 16,
-  },
-  weightInput: {
-    backgroundColor: '#27272a',
-    color: '#ffffff',
-    fontSize: 22,
-    fontWeight: '800',
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    marginBottom: 20,
-    textAlign: 'center',
-  },
-  modalButtonsRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  modalBtn: {
-    flex: 1,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  modalBtnSkip: {
-    backgroundColor: '#27272a',
-  },
-  modalBtnSkipText: {
-    color: COLORS.textMuted,
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  modalBtnConfirm: {
-    backgroundColor: COLORS.primary,
-  },
-  modalBtnConfirmText: {
-    color: '#09090b',
-    fontWeight: '800',
-    fontSize: 14,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: '#0F1211',
+    },
+    centerContainer: {
+      flex: 1,
+      backgroundColor: colors.background,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 24,
+    },
+    permissionTitle: {
+      color: colors.text,
+      fontSize: 21,
+      fontWeight: '700',
+      marginBottom: 10,
+      textAlign: 'center',
+    },
+    permissionDesc: {
+      color: colors.textMuted,
+      fontSize: 14,
+      textAlign: 'center',
+      lineHeight: 21,
+      marginBottom: 24,
+    },
+    tooltipBox: {
+      position: 'absolute',
+      top: 112,
+      left: 24,
+      right: 24,
+      backgroundColor: 'rgba(15, 18, 17, 0.78)',
+      borderRadius: 16,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: 'rgba(115, 168, 142, 0.45)',
+      zIndex: 10,
+    },
+    tooltipText: {
+      color: '#EEF2EF',
+      fontSize: 12,
+      fontWeight: '600',
+      textAlign: 'center',
+      lineHeight: 17,
+    },
+    topHud: {
+      position: 'absolute',
+      top: 52,
+      left: 20,
+      right: 20,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      zIndex: 10,
+    },
+    hudButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: 'rgba(15, 18, 17, 0.72)',
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.16)',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    badgeCategory: {
+      backgroundColor: 'rgba(79, 122, 101, 0.88)',
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.2)',
+    },
+    badgeText: {
+      color: '#FFFFFF',
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    sliderContainer: {
+      position: 'absolute',
+      bottom: 118,
+      left: 24,
+      right: 24,
+      backgroundColor: 'rgba(15, 18, 17, 0.78)',
+      borderRadius: 18,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: 'rgba(238, 242, 239, 0.14)',
+    },
+    sliderLabel: {
+      color: '#EEF2EF',
+      fontSize: 12,
+      fontWeight: '600',
+      marginBottom: 2,
+      fontVariant: ['tabular-nums'],
+    },
+    slider: {
+      width: '100%',
+      height: 30,
+    },
+    bottomHud: {
+      position: 'absolute',
+      bottom: 28,
+      left: 0,
+      right: 0,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    captureButton: {
+      width: 76,
+      height: 76,
+      borderRadius: 38,
+      borderWidth: 4,
+      borderColor: '#EEF2EF',
+      backgroundColor: 'rgba(15, 18, 17, 0.25)',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    captureButtonDisabled: {
+      opacity: 0.5,
+    },
+    captureInnerCircle: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      backgroundColor: '#EEF2EF',
+    },
+    btnAction: {
+      backgroundColor: colors.primary,
+      paddingVertical: 14,
+      paddingHorizontal: 24,
+      borderRadius: 16,
+      marginBottom: 12,
+      width: '100%',
+      alignItems: 'center',
+    },
+    btnActionText: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+      fontSize: 15,
+    },
+    btnCancel: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    btnCancelText: {
+      color: colors.textMuted,
+      fontWeight: '600',
+      fontSize: 15,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(15, 20, 18, 0.55)',
+      justifyContent: 'center',
+      padding: 24,
+    },
+    weightModalBox: {
+      backgroundColor: colors.card,
+      borderRadius: 24,
+      padding: 22,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: colors.isDark ? 0.35 : 0.9,
+      shadowRadius: 16,
+      elevation: 6,
+    },
+    modalTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 6,
+    },
+    modalTitle: {
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: '700',
+    },
+    modalDesc: {
+      color: colors.textMuted,
+      fontSize: 13,
+      lineHeight: 19,
+      marginBottom: 16,
+    },
+    weightInput: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      color: colors.text,
+      fontSize: 22,
+      fontWeight: '700',
+      borderRadius: 14,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      marginBottom: 20,
+      textAlign: 'center',
+      fontVariant: ['tabular-nums'],
+    },
+    modalButtonsRow: {
+      flexDirection: 'row',
+      gap: 12,
+    },
+    modalBtn: {
+      flex: 1,
+      paddingVertical: 14,
+      borderRadius: 16,
+      alignItems: 'center',
+    },
+    modalBtnSkip: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    modalBtnSkipText: {
+      color: colors.textMuted,
+      fontWeight: '600',
+      fontSize: 14,
+    },
+    modalBtnConfirm: {
+      backgroundColor: colors.primary,
+    },
+    modalBtnConfirmText: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+      fontSize: 14,
+    },
+  });
+

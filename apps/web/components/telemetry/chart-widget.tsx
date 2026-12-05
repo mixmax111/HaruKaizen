@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Scale, Plus, TrendingDown, TrendingUp } from 'lucide-react';
+import React, { useId, useState } from 'react';
+import { Scale, Plus } from 'lucide-react';
 import type { BodyMeasurement } from '../../lib/queries/telemetry';
+import { useTheme } from '../../lib/theme-context';
 
 interface MetricStripItem {
   label: string;
@@ -21,21 +22,37 @@ interface ChartWidgetProps {
   summaryMetrics?: MetricStripItem[];
 }
 
+function formatDecimalWeight(weight: number): string {
+  return Number.isInteger(Math.round(weight * 100) / 10)
+    ? weight.toFixed(1)
+    : weight.toFixed(2);
+}
+
 export function ChartWidget({
-  title = 'Weight & Composition Convergence',
-  subtitle = 'Longitudinal Trajectory',
+  title = 'Andamento Peso & Composizione',
+  subtitle = 'Traiettoria nel tempo',
   activeMetric = 'Weight (kg)',
   activeRange = '30D',
   measurements = [],
   onLogWeight,
   summaryMetrics,
 }: ChartWidgetProps) {
+  const { theme } = useTheme();
+  const gradientId = useId();
   const [selectedMetric, setSelectedMetric] = useState(activeMetric);
   const [selectedRange, setSelectedRange] = useState(activeRange);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
-  const metrics = ['Weight (kg)', 'Body Fat %'];
-  const ranges = ['7D', '30D', '90D', '1Y'];
+  const metrics = [
+    { key: 'Weight (kg)', label: 'Peso (kg)' },
+    { key: 'Body Fat %', label: 'Massa grassa %' },
+  ];
+  const ranges = [
+    { key: '7D', label: '7G' },
+    { key: '30D', label: '30G' },
+    { key: '90D', label: '90G' },
+    { key: '1Y', label: '1A' },
+  ];
   const isWeightMetric = selectedMetric === 'Weight (kg)';
 
   const rangeDaysMap: Record<string, number> = {
@@ -74,6 +91,7 @@ export function ChartWidget({
 
   const weightRangeData = rangeSortedData.filter((m) => Number(m.weightKg) > 0);
   const hasEnoughData = sortedData.length >= 2;
+  const singleMeasurement = sortedData.length === 1 ? sortedData[0] : null;
 
   // Calcola metriche di riepilogo dinamiche se ci sono dati reali
   let computedSummary: MetricStripItem[] = summaryMetrics || [];
@@ -82,7 +100,8 @@ export function ChartWidget({
     const latest = weightRangeData[weightRangeData.length - 1];
     const weights = weightRangeData.map((d) => Number(d.weightKg));
     const minWeight = Math.min(...weights);
-    const netLoss = (latest.weightKg - starting.weightKg).toFixed(2);
+    const delta = Number(latest.weightKg) - Number(starting.weightKg);
+    const netDeltaFormatted = delta.toFixed(2);
     const startDate = new Date(starting.recordedAt || starting.date || '').toLocaleDateString('it-IT', {
       day: 'numeric',
       month: 'short',
@@ -94,23 +113,23 @@ export function ChartWidget({
 
     computedSummary = [
       {
-        label: 'Starting Mass',
-        value: `${starting.weightKg.toFixed(1)} kg`,
+        label: 'Peso iniziale',
+        value: `${formatDecimalWeight(Number(starting.weightKg))} kg`,
         subtext: startDate,
       },
       {
-        label: 'Period Nadir',
-        value: `${minWeight.toFixed(1)} kg`,
-        subtext: 'Minimo registrato',
+        label: 'Minimo periodo',
+        value: `${formatDecimalWeight(minWeight)} kg`,
+        subtext: 'Valore più basso',
       },
       {
-        label: 'Net Mass Loss',
-        value: `${Number(netLoss) <= 0 ? '' : '+'}${netLoss} kg`,
-        subtext: 'Delta totale',
+        label: 'Variazione',
+        value: `${delta > 0 ? '+' : ''}${netDeltaFormatted} kg`,
+        subtext: 'Nel periodo',
       },
       {
-        label: 'Current Mass',
-        value: `${latest.weightKg.toFixed(1)} kg`,
+        label: 'Peso attuale',
+        value: `${formatDecimalWeight(Number(latest.weightKg))} kg`,
         subtext: latestDate,
       },
     ];
@@ -118,9 +137,9 @@ export function ChartWidget({
 
   // Dimensioni SVG per il canvas reattivo
   const svgWidth = 700;
-  const svgHeight = 210;
-  const paddingX = 40;
-  const paddingY = 25;
+  const svgHeight = 200;
+  const paddingX = 36;
+  const paddingY = 24;
 
   // Calcolo scala Y e coordinate SVG dei punti
   const values = hasEnoughData
@@ -146,245 +165,357 @@ export function ChartWidget({
     : [];
 
   const polylinePoints = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const polygonPoints = `10,${svgHeight} ${polylinePoints} ${svgWidth - 10},${svgHeight}`;
+  const baselineY = svgHeight - paddingY;
+  const polygonPoints =
+    points.length >= 2
+      ? `${points[0].x.toFixed(1)},${baselineY} ${polylinePoints} ${points[points.length - 1].x.toFixed(1)},${baselineY}`
+      : '';
 
   const activePoint =
     hoverIndex !== null && points[hoverIndex]
       ? points[hoverIndex]
       : points[points.length - 1];
 
+  const strokeColor = isWeightMetric
+    ? 'rgb(var(--hk-primary))'
+    : 'rgb(var(--hk-sakura))';
+  const gridColor = 'rgb(var(--hk-border))';
+  const isDark = theme === 'dark';
+
   return (
-    <div className="rounded-xl bg-surface-container-low p-space-lg flex flex-col gap-space-md shadow-sm border border-outline-variant/20">
-      {/* Panel Sub-header with Metrics Toggle & Range */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+    <div className="rounded-2xl bg-surface-container-low p-5 sm:p-6 flex flex-col gap-4 shadow-sm border border-outline-variant">
+      {/* Header with Metric & Range Pills */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-col">
-          <span className="font-label-caps text-label-caps uppercase text-outline">
+          <span className="font-sans text-xs font-medium text-on-surface-variant">
             {subtitle}
           </span>
-          <span className="font-headline-md text-headline-md text-on-surface font-semibold">
+          <h2 className="font-display text-lg sm:text-xl font-semibold text-on-surface tracking-tight">
             {title}
-          </span>
+          </h2>
         </div>
 
-        <div className="flex items-center gap-space-xs flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* Metric Dimension Pills */}
-          <div className="flex bg-surface-container p-0.5 rounded">
+          <div className="flex bg-surface-container border border-outline-variant/80 p-1 rounded-xl">
             {metrics.map((metric) => (
               <button
-                key={metric}
+                key={metric.key}
                 type="button"
                 onClick={() => {
-                  setSelectedMetric(metric);
+                  setSelectedMetric(metric.key);
                   setHoverIndex(null);
                 }}
-                className={`px-2.5 py-1 rounded font-label-data-sm text-label-data-sm transition-colors ${
-                  selectedMetric === metric
-                    ? 'bg-surface-container-highest text-on-surface'
-                    : 'text-outline hover:text-on-surface'
+                className={`px-3 py-1 rounded-lg font-sans text-xs font-medium transition-colors cursor-pointer ${
+                  selectedMetric === metric.key
+                    ? 'bg-surface-container-low text-on-surface shadow-sm font-semibold'
+                    : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                {metric}
+                {metric.label}
               </button>
             ))}
           </div>
 
           {/* Temporal Range Switcher */}
-          <div className="flex bg-surface-container p-0.5 rounded">
+          <div className="flex bg-surface-container border border-outline-variant/80 p-1 rounded-xl">
             {ranges.map((range) => (
               <button
-                key={range}
+                key={range.key}
                 type="button"
                 onClick={() => {
-                  setSelectedRange(range);
+                  setSelectedRange(range.key);
                   setHoverIndex(null);
                 }}
-                className={`px-2 py-1 rounded font-label-data-sm text-label-data-sm transition-colors ${
-                  selectedRange === range
-                    ? 'bg-surface-container-highest text-primary font-semibold'
-                    : 'text-outline hover:text-on-surface'
+                className={`px-2.5 py-1 rounded-lg font-label-data-sm text-xs transition-colors cursor-pointer ${
+                  selectedRange === range.key
+                    ? 'bg-surface-container-low text-primary shadow-sm font-semibold'
+                    : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                {range}
+                {range.label}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      {/* Se non ci sono almeno 2 punti, mostra Empty State accogliente */}
+      {/* Empty / Single Point State */}
       {!hasEnoughData ? (
-        <div className="flex flex-col items-center justify-center py-16 px-4 text-center rounded-lg bg-surface-container-lowest border border-dashed border-outline-variant/30">
-          <Scale className="w-10 h-10 text-primary/40 mb-3" />
-          <h4 className="text-sm font-semibold text-on-surface mb-1 font-sans">
-            Nessuna misurazione registrata
-          </h4>
-          <p className="text-xs text-outline max-w-sm mb-4 font-sans leading-relaxed">
-            Aggiungi il tuo peso corporeo per iniziare a visualizzare il grafico di convergenza e la traiettoria nel tempo.
-          </p>
+        <div className="flex flex-col items-center justify-center py-14 px-4 text-center rounded-xl bg-surface-container border border-dashed border-outline-variant">
+          <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-3">
+            <Scale className="w-6 h-6" />
+          </div>
+          {singleMeasurement ? (
+            <>
+              <div className="font-label-data-lg text-2xl font-semibold text-on-surface mb-1">
+                {isWeightMetric
+                  ? `${formatDecimalWeight(Number(singleMeasurement.weightKg))} kg`
+                  : `${Number(singleMeasurement.bodyFatPercentage).toFixed(1)}%`}
+              </div>
+              <h4 className="font-sans text-sm font-semibold text-on-surface mb-1">
+                Prima rilevazione salvata
+              </h4>
+              <p className="font-sans text-xs text-on-surface-variant max-w-sm mb-4 leading-relaxed">
+                Aggiungi un&apos;altra misurazione per visualizzare la curva del tuo andamento nel periodo selezionato.
+              </p>
+            </>
+          ) : (
+            <>
+              <h4 className="font-sans text-sm font-semibold text-on-surface mb-1">
+                {isWeightMetric
+                  ? 'Nessuna misurazione in questo periodo'
+                  : 'Nessun dato di massa grassa'}
+              </h4>
+              <p className="font-sans text-xs text-on-surface-variant max-w-sm mb-4 leading-relaxed">
+                {isWeightMetric
+                  ? 'Registra almeno due pesate per osservare con calma la tua evoluzione nel tempo.'
+                  : 'Aggiungi la percentuale di massa grassa dalle impostazioni o dalla sezione Progressi per visualizzarne il trend.'}
+              </p>
+            </>
+          )}
           {onLogWeight && (
             <button
               type="button"
               onClick={onLogWeight}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-black font-semibold text-xs font-sans transition active:scale-95 shadow-md shadow-primary/20 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-sans font-semibold text-xs transition-colors shadow-sm cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Registra Peso Ora</span>
+              <span>Registra peso ora</span>
             </button>
           )}
         </div>
       ) : (
         <>
-          {/* Legend Ribbon */}
-          <div className="flex flex-wrap items-center gap-space-md font-label-data-sm text-label-data-sm text-outline">
-            <span className="flex items-center gap-1.5">
-              <span className="w-3 h-0.5 bg-primary rounded-full shadow-[0_0_8px_rgba(78,222,163,0.5)]"></span>
-              {selectedMetric === 'Weight (kg)' ? 'Massa Corporea Misurata (kg)' : 'Percentuale Grasso (%)'}
+          {/* Calm Legend */}
+          <div className="flex flex-wrap items-center justify-between gap-2 font-sans text-xs text-on-surface-variant">
+            <span className="flex items-center gap-2">
+              <span
+                className={`w-3 h-1 rounded-full ${
+                  isWeightMetric ? 'bg-primary' : 'bg-secondary'
+                }`}
+              />
+              <span>
+                {isWeightMetric ? 'Peso corporeo (kg)' : 'Massa grassa (%)'}
+              </span>
             </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-3 h-0.5 bg-secondary rounded-full"></span>
-              Punti di Rilevamento Telemetrici
+            <span className="font-label-data-sm text-xs text-outline">
+              {sortedData.length} rilevazioni
             </span>
           </div>
 
-          {/* High Precision SVG Chart Canvas */}
-          <div className="relative w-full h-72 bg-surface-container-lowest rounded-lg p-space-sm flex flex-col justify-between overflow-hidden">
-            {/* Ambient Glow Flare */}
-            <div className="absolute -top-12 left-1/3 w-64 h-32 bg-primary/10 rounded-full blur-3xl pointer-events-none"></div>
-
-            {/* Y-Axis Grid Lines */}
-            <div className="absolute inset-x-space-sm top-space-sm bottom-8 flex flex-col justify-between pointer-events-none">
-              <div className="flex items-center justify-between w-full">
-                <span className="font-label-data-sm text-label-data-sm text-outline font-mono">
-                  {maxY.toFixed(1)} {isWeightMetric ? 'kg' : '%'}
-                </span>
-                <div className="w-full ml-3 h-[1px] bg-surface-container-high opacity-40"></div>
-              </div>
-              <div className="flex items-center justify-between w-full">
-                <span className="font-label-data-sm text-label-data-sm text-outline font-mono">
-                  {((maxY + minY) / 2).toFixed(1)} {isWeightMetric ? 'kg' : '%'}
-                </span>
-                <div className="w-full ml-3 h-[1px] bg-surface-container-high opacity-40"></div>
-              </div>
-              <div className="flex items-center justify-between w-full">
-                <span className="font-label-data-sm text-label-data-sm text-outline font-mono">
-                  {minY.toFixed(1)} {isWeightMetric ? 'kg' : '%'}
-                </span>
-                <div className="w-full ml-3 h-[1px] bg-surface-container-high opacity-40"></div>
-              </div>
-            </div>
-
-            {/* SVG Spline */}
-            <svg
-              className="w-full h-full pt-2 pb-6 px-4 z-10"
-              preserveAspectRatio="none"
-              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-            >
-              <defs>
-                <linearGradient id="primaryAreaGradLive" x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="0%" stopColor="#4edea3" stopOpacity="0.25"></stop>
-                  <stop offset="100%" stopColor="#4edea3" stopOpacity="0.0"></stop>
-                </linearGradient>
-              </defs>
-
-              {/* Shaded Area */}
-              <polygon fill="url(#primaryAreaGradLive)" points={polygonPoints} />
-
-              {/* Continuous Line */}
-              <polyline
-                fill="none"
-                stroke="#4edea3"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={polylinePoints}
-              />
-
-              {/* Data Points */}
-              {points.map((p, idx) => (
-                <circle
-                  key={idx}
-                  cx={p.x}
-                  cy={p.y}
-                  r={hoverIndex === idx ? 5 : 3.5}
-                  fill={hoverIndex === idx ? '#4edea3' : '#12131a'}
-                  stroke="#4edea3"
-                  strokeWidth="2"
-                  className="cursor-pointer transition-all duration-150"
-                  onMouseEnter={() => setHoverIndex(idx)}
-                  onMouseLeave={() => setHoverIndex(null)}
-                />
-              ))}
-
-              {/* Active Inspection Crosshair */}
-              {activePoint && (
-                <line
-                  opacity="0.5"
-                  stroke="#4edea3"
-                  strokeDasharray="2,2"
-                  strokeWidth="1"
-                  x1={activePoint.x}
-                  x2={activePoint.x}
-                  y1="10"
-                  y2={svgHeight - 15}
-                />
-              )}
-            </svg>
-
-            {/* Hover Tooltip Popover */}
+          {/* Chart Canvas */}
+          <div className="relative w-full rounded-xl bg-surface-container border border-outline-variant/70 p-4 flex flex-col gap-2">
+            {/* Active Point Inspection Pill */}
             {activePoint && (
-              <div className="absolute right-6 top-6 bg-surface-container-high/95 backdrop-blur-md rounded-lg p-2.5 shadow-xl z-20 flex flex-col gap-0.5 border border-outline-variant/30 font-mono">
-                <div className="flex items-center justify-between gap-4 text-[11px] text-outline">
-                  <span>
-                    {new Date(activePoint.data.recordedAt || activePoint.data.date || '').toLocaleDateString(
-                      'it-IT',
-                      { day: 'numeric', month: 'short', year: 'numeric' },
-                    )}
+              <div className="flex items-center justify-between gap-3 pb-2 border-b border-outline-variant/60">
+                <span className="font-sans text-xs text-on-surface-variant">
+                  {new Date(
+                    activePoint.data.recordedAt || activePoint.data.date || ''
+                  ).toLocaleDateString('it-IT', {
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  })}
+                </span>
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-container-low border border-outline-variant">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      isWeightMetric ? 'bg-primary' : 'bg-secondary'
+                    }`}
+                  />
+                  <span className="font-label-data-md text-xs font-semibold text-on-surface">
+                    {isWeightMetric
+                      ? formatDecimalWeight(activePoint.val)
+                      : activePoint.val.toFixed(1)}{' '}
+                    {isWeightMetric ? 'kg' : '%'}
                   </span>
-                  <span className="text-primary font-semibold">Live Telemetry</span>
-                </div>
-                <div className="text-xs font-bold text-on-surface">
-                  {activePoint.val.toFixed(1)} {isWeightMetric ? 'kg' : '%'}
                 </div>
               </div>
             )}
 
+            {/* SVG + Interactive Dots Layer */}
+            <div className="relative w-full h-56 flex items-stretch">
+              {/* Y-Axis Labels */}
+              <div className="flex flex-col justify-between py-4 pr-3 text-right shrink-0 pointer-events-none select-none">
+                <span className="font-label-data-sm text-[11px] text-outline">
+                  {maxY.toFixed(1)} {isWeightMetric ? 'kg' : '%'}
+                </span>
+                <span className="font-label-data-sm text-[11px] text-outline">
+                  {((maxY + minY) / 2).toFixed(1)} {isWeightMetric ? 'kg' : '%'}
+                </span>
+                <span className="font-label-data-sm text-[11px] text-outline">
+                  {minY.toFixed(1)} {isWeightMetric ? 'kg' : '%'}
+                </span>
+              </div>
+
+              {/* SVG Spline Container */}
+              <div className="relative flex-1 min-w-0 h-full">
+                <svg
+                  className="w-full h-full overflow-visible"
+                  preserveAspectRatio="none"
+                  viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                  aria-label={title}
+                >
+                  <defs>
+                    <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+                      <stop
+                        offset="0%"
+                        stopColor={strokeColor}
+                        stopOpacity={isDark ? 0.28 : 0.2}
+                      />
+                      <stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+
+                  {/* Horizontal Grid Lines */}
+                  {[paddingY, svgHeight / 2, svgHeight - paddingY].map((yPos, idx) => (
+                    <line
+                      key={idx}
+                      x1={paddingX}
+                      x2={svgWidth - paddingX}
+                      y1={yPos}
+                      y2={yPos}
+                      stroke={gridColor}
+                      strokeDasharray="4,4"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
+                      opacity={0.75}
+                    />
+                  ))}
+
+                  {/* Shaded Area */}
+                  {polygonPoints && (
+                    <polygon fill={`url(#${gradientId})`} points={polygonPoints} />
+                  )}
+
+                  {/* Active Crosshair */}
+                  {activePoint && (
+                    <line
+                      opacity="0.45"
+                      stroke={strokeColor}
+                      strokeDasharray="3,3"
+                      strokeWidth="1.2"
+                      vectorEffect="non-scaling-stroke"
+                      x1={activePoint.x}
+                      x2={activePoint.x}
+                      y1={paddingY}
+                      y2={svgHeight - paddingY}
+                    />
+                  )}
+
+                  {/* Continuous Line */}
+                  <polyline
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                    points={polylinePoints}
+                  />
+                </svg>
+
+                {/* True-Circle Interactive Data Points */}
+                <div className="absolute inset-0">
+                  {points.map((p, idx) => {
+                    const isActive =
+                      hoverIndex === idx ||
+                      (hoverIndex === null && idx === points.length - 1);
+                    const leftPct = (p.x / svgWidth) * 100;
+                    const topPct = (p.y / svgHeight) * 100;
+                    const dateText = new Date(
+                      p.data.recordedAt || p.data.date || ''
+                    ).toLocaleDateString('it-IT', {
+                      day: 'numeric',
+                      month: 'short',
+                    });
+
+                    return (
+                      <button
+                        key={p.data.id || idx}
+                        type="button"
+                        aria-label={`${dateText}: ${
+                          isWeightMetric
+                            ? `${formatDecimalWeight(p.val)} kg`
+                            : `${p.val.toFixed(1)}%`
+                        }`}
+                        onMouseEnter={() => setHoverIndex(idx)}
+                        onMouseLeave={() => setHoverIndex(null)}
+                        onFocus={() => setHoverIndex(idx)}
+                        onBlur={() => setHoverIndex(null)}
+                        onClick={() => setHoverIndex(idx)}
+                        style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/40 ${
+                          isActive
+                            ? `w-3.5 h-3.5 border-2 ${
+                                isWeightMetric
+                                  ? 'bg-primary border-surface-container-low'
+                                  : 'bg-secondary border-surface-container-low'
+                              } shadow-sm z-20`
+                            : `w-2.5 h-2.5 border-2 bg-surface-container-low ${
+                                isWeightMetric
+                                  ? 'border-primary hover:scale-125'
+                                  : 'border-secondary hover:scale-125'
+                              } z-10`
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
             {/* X-Axis Timeline Markers */}
-            <div className="flex justify-between items-center px-6 pt-1 font-label-data-sm text-label-data-sm text-outline z-10 font-mono">
+            <div className="flex justify-between items-center pl-14 pr-4 pt-1 font-sans text-[11px] text-on-surface-variant">
               <span>
-                {new Date(sortedData[0].recordedAt || sortedData[0].date || '').toLocaleDateString('it-IT', {
+                {new Date(
+                  sortedData[0].recordedAt || sortedData[0].date || ''
+                ).toLocaleDateString('it-IT', {
                   day: 'numeric',
                   month: 'short',
                 })}
               </span>
-              <span>
-                {new Date(
-                  sortedData[Math.floor(sortedData.length / 2)].recordedAt ||
-                    sortedData[Math.floor(sortedData.length / 2)].date ||
-                    '',
-                ).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })}
-              </span>
+              {sortedData.length > 2 && (
+                <span>
+                  {new Date(
+                    sortedData[Math.floor(sortedData.length / 2)].recordedAt ||
+                      sortedData[Math.floor(sortedData.length / 2)].date ||
+                      ''
+                  ).toLocaleDateString('it-IT', {
+                    day: 'numeric',
+                    month: 'short',
+                  })}
+                </span>
+              )}
               <span className="text-primary font-semibold">
                 {new Date(
                   sortedData[sortedData.length - 1].recordedAt ||
                     sortedData[sortedData.length - 1].date ||
-                    '',
-                ).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })}
+                    ''
+                ).toLocaleDateString('it-IT', {
+                  day: 'numeric',
+                  month: 'short',
+                })}
               </span>
             </div>
           </div>
 
-          {/* Telemetry Summary Metric Strip */}
+          {/* Summary Metric Strip */}
           {computedSummary.length > 0 && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-space-sm pt-space-xs">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-1">
               {computedSummary.map((m, idx) => (
-                <div key={idx} className="p-space-sm rounded bg-surface-container flex flex-col">
-                  <span className="font-label-caps text-label-caps uppercase text-outline">
+                <div
+                  key={idx}
+                  className="p-3 rounded-xl bg-surface-container border border-outline-variant/70 flex flex-col gap-0.5"
+                >
+                  <span className="font-sans text-[11px] font-medium text-on-surface-variant">
                     {m.label}
                   </span>
-                  <span className="font-label-data-md text-label-data-md text-on-surface font-semibold font-mono">
+                  <span className="font-label-data-md text-sm font-semibold text-on-surface">
                     {m.value}
                   </span>
-                  <span className="font-label-data-sm text-label-data-sm text-outline">
+                  <span className="font-sans text-[11px] text-outline">
                     {m.subtext}
                   </span>
                 </div>
@@ -396,3 +527,4 @@ export function ChartWidget({
     </div>
   );
 }
+

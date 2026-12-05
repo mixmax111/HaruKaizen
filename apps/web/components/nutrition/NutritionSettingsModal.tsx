@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Sliders, Check, Loader2, AlertCircle, Info } from 'lucide-react';
+import { X, Sliders, Check, Loader2 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
 
 interface NutritionSettingsModalProps {
@@ -146,78 +146,86 @@ export function NutritionSettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={onClose}
+    >
       <div
-        className="relative w-full max-w-lg max-h-[90vh] bg-[#131b26] border border-[#1f2b3d] rounded-2xl p-6 shadow-2xl flex flex-col gap-4 text-slate-200 overflow-y-auto"
+        className="relative w-full max-w-lg max-h-[90vh] bg-surface-container border border-outline-variant rounded-2xl p-5 sm:p-6 shadow-xl flex flex-col gap-4 text-on-surface overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-pink-500/10 text-pink-400 rounded-lg">
+        <div className="flex items-center justify-between border-b border-outline-variant pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-primary/10 text-primary rounded-xl">
               <Sliders size={18} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-100">Impostazioni Calorie & Target Nutrizionali</h3>
-              <p className="text-[11px] text-slate-500">Configura la modalità di calcolo deterministico e bilancio energetico</p>
+              <h3 className="text-sm font-semibold text-on-surface">Impostazioni Calorie e Target</h3>
+              <p className="text-xs text-on-surface-variant">Configura i tuoi obiettivi nutrizionali quotidiani</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Chiudi"
+            className="p-1.5 rounded-xl text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
+          >
             <X size={18} />
           </button>
         </div>
 
         {error && (
-          <div className="p-2.5 rounded-lg bg-red-950/40 border border-red-500/40 text-red-300 text-xs">
+          <div className="p-3 rounded-xl bg-error-container border border-error/30 text-on-error-container text-xs">
             {error}
           </div>
         )}
 
         {isLoading ? (
           <div className="p-10 flex justify-center items-center">
-            <Loader2 size={24} className="animate-spin text-pink-400" />
+            <Loader2 size={24} className="animate-spin text-primary" />
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4 text-xs">
             {/* Modalità Target: AUTO vs MANUAL */}
             <div>
-              <label className="block text-slate-300 font-medium mb-1.5">Modalità Target Nutrizionali</label>
-              <div className="grid grid-cols-2 gap-2">
+              <label className="block text-on-surface font-medium mb-1.5">Modalità Target Nutrizionali</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setTargetMode('AUTO')}
-                  className={`p-2.5 rounded-xl border text-center transition font-semibold ${
+                  className={`p-2.5 rounded-xl border text-center transition-colors font-semibold cursor-pointer ${
                     targetMode === 'AUTO'
-                      ? 'bg-pink-500/20 border-pink-500 text-pink-300'
-                      : 'bg-[#0b0f17] border-slate-800 text-slate-400 hover:text-slate-200'
+                      ? 'bg-primary/10 border-primary text-primary'
+                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  AUTOMATICO (Algoritmo TDEE)
+                  Automatico (Calcolo guidato)
                 </button>
                 <button
                   type="button"
                   onClick={() => setTargetMode('MANUAL')}
-                  className={`p-2.5 rounded-xl border text-center transition font-semibold ${
+                  className={`p-2.5 rounded-xl border text-center transition-colors font-semibold cursor-pointer ${
                     targetMode === 'MANUAL'
-                      ? 'bg-pink-500/20 border-pink-500 text-pink-300'
-                      : 'bg-[#0b0f17] border-slate-800 text-slate-400 hover:text-slate-200'
+                      ? 'bg-primary/10 border-primary text-primary'
+                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  MANUALE (Target Fissi)
+                  Manuale (Target fissi)
                 </button>
               </div>
             </div>
 
             {/* Impostazioni Modalità AUTOMATICA */}
             {targetMode === 'AUTO' ? (
-              <div className="space-y-3 bg-[#0b0f17] border border-[#1f2b3d] p-3.5 rounded-xl">
+              <div className="space-y-3 bg-surface-container-low border border-outline-variant p-3.5 rounded-xl">
                 <div>
-                  <label className="block text-slate-400 mb-1">Obiettivo Fisiologico</label>
+                  <label className="block text-on-surface-variant mb-1.5 font-medium">Obiettivo Fisiologico</label>
                   <select
                     value={goalType}
                     onChange={(e) => setGoalType(e.target.value as any)}
-                    className="w-full bg-[#131b26] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-200"
+                    className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface focus:outline-none focus:border-primary"
                   >
-                    <option value="MAINTENANCE">Mantenimento (TDEE Neutro)</option>
+                    <option value="MAINTENANCE">Mantenimento (Equilibrio)</option>
                     <option value="CUT">Deficit Calorico (Dimagrimento)</option>
                     <option value="BULK">Surplus Calorico (Massa Muscolare)</option>
                   </select>
@@ -225,9 +233,9 @@ export function NutritionSettingsModal({
 
                 {goalType === 'CUT' && (
                   <div>
-                    <div className="flex justify-between text-slate-400 mb-1">
+                    <div className="flex justify-between text-on-surface-variant mb-1">
                       <span>Percentuale di Deficit</span>
-                      <span className="font-bold text-pink-400">{deficitPct}%</span>
+                      <span className="font-semibold text-primary tabular-nums">{deficitPct}%</span>
                     </div>
                     <input
                       type="range"
@@ -235,17 +243,19 @@ export function NutritionSettingsModal({
                       max="25"
                       value={deficitPct}
                       onChange={(e) => setDeficitPct(Number(e.target.value))}
-                      className="w-full accent-pink-500"
+                      className="w-full accent-primary"
                     />
-                    <span className="text-[10px] text-slate-500">Range consigliato: 10% - 25% (default 15%)</span>
+                    <span className="text-[11px] text-on-surface-variant tabular-nums">
+                      Intervallo consigliato: 10% - 25% (predefinito 15%)
+                    </span>
                   </div>
                 )}
 
                 {goalType === 'BULK' && (
                   <div>
-                    <div className="flex justify-between text-slate-400 mb-1">
+                    <div className="flex justify-between text-on-surface-variant mb-1">
                       <span>Percentuale di Surplus</span>
-                      <span className="font-bold text-pink-400">+{surplusPct}%</span>
+                      <span className="font-semibold text-primary tabular-nums">+{surplusPct}%</span>
                     </div>
                     <input
                       type="range"
@@ -253,15 +263,17 @@ export function NutritionSettingsModal({
                       max="10"
                       value={surplusPct}
                       onChange={(e) => setSurplusPct(Number(e.target.value))}
-                      className="w-full accent-pink-500"
+                      className="w-full accent-primary"
                     />
-                    <span className="text-[10px] text-slate-500">Range consigliato: 5% - 10% (default 10%)</span>
+                    <span className="text-[11px] text-on-surface-variant tabular-nums">
+                      Intervallo consigliato: 5% - 10% (predefinito 10%)
+                    </span>
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="block text-slate-400 mb-1">Proteine (g / kg)</label>
+                    <label className="block text-on-surface-variant mb-1">Proteine (g / kg)</label>
                     <input
                       type="number"
                       step="0.1"
@@ -269,29 +281,29 @@ export function NutritionSettingsModal({
                       max="2.2"
                       value={proteinPerKg}
                       onChange={(e) => setProteinPerKg(Number(e.target.value))}
-                      className="w-full bg-[#131b26] border border-[#1f2b3d] rounded-xl px-3 py-1.5 text-slate-200"
+                      className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
-                    <span className="text-[10px] text-slate-500">1.6 - 2.2 g/kg peso</span>
+                    <span className="text-[11px] text-on-surface-variant tabular-nums">1.6 - 2.2 g/kg peso</span>
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Grassi (% kcal)</label>
+                    <label className="block text-on-surface-variant mb-1">Grassi (% kcal)</label>
                     <input
                       type="number"
                       min="20"
                       max="35"
                       value={fatPct}
                       onChange={(e) => setFatPct(Number(e.target.value))}
-                      className="w-full bg-[#131b26] border border-[#1f2b3d] rounded-xl px-3 py-1.5 text-slate-200"
+                      className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
-                    <span className="text-[10px] text-slate-500">20% - 35% calorie totali</span>
+                    <span className="text-[11px] text-on-surface-variant tabular-nums">20% - 35% calorie totali</span>
                   </div>
                 </div>
               </div>
             ) : (
               /* Impostazioni Modalità MANUALE */
-              <div className="space-y-3 bg-[#0b0f17] border border-[#1f2b3d] p-3.5 rounded-xl">
+              <div className="space-y-3 bg-surface-container-low border border-outline-variant p-3.5 rounded-xl">
                 <div>
-                  <label className="block text-slate-400 mb-1 font-medium">Target Calorie (kcal) *</label>
+                  <label className="block text-on-surface-variant mb-1 font-medium">Target Calorie (kcal) *</label>
                   <input
                     type="number"
                     required
@@ -300,44 +312,44 @@ export function NutritionSettingsModal({
                     placeholder="es. 2200"
                     value={targetCalories}
                     onChange={(e) => setTargetCalories(e.target.value)}
-                    className="w-full bg-[#131b26] border border-[#1f2b3d] rounded-xl px-3 py-2 text-slate-100 font-bold"
+                    className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-semibold tabular-nums focus:outline-none focus:border-primary"
                   />
                 </div>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <div>
-                    <label className="block text-slate-400 text-[11px] mb-1">Pro (g)</label>
+                    <label className="block text-on-surface-variant text-[11px] mb-1">Proteine (g)</label>
                     <input
                       type="number"
                       value={targetProteinG}
                       onChange={(e) => setTargetProteinG(e.target.value)}
-                      className="w-full bg-[#131b26] border border-[#1f2b3d] rounded-xl px-2 py-1.5 text-center text-slate-200"
+                      className="w-full bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 text-[11px] mb-1">Carb (g)</label>
+                    <label className="block text-on-surface-variant text-[11px] mb-1">Carb (g)</label>
                     <input
                       type="number"
                       value={targetCarbsG}
                       onChange={(e) => setTargetCarbsG(e.target.value)}
-                      className="w-full bg-[#131b26] border border-[#1f2b3d] rounded-xl px-2 py-1.5 text-center text-slate-200"
+                      className="w-full bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 text-[11px] mb-1">Fat (g)</label>
+                    <label className="block text-on-surface-variant text-[11px] mb-1">Grassi (g)</label>
                     <input
                       type="number"
                       value={targetFatG}
                       onChange={(e) => setTargetFatG(e.target.value)}
-                      className="w-full bg-[#131b26] border border-[#1f2b3d] rounded-xl px-2 py-1.5 text-center text-slate-200"
+                      className="w-full bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 text-[11px] mb-1">Fibre (g)</label>
+                    <label className="block text-on-surface-variant text-[11px] mb-1">Fibre (g)</label>
                     <input
                       type="number"
                       value={targetFiberG}
                       onChange={(e) => setTargetFiberG(e.target.value)}
-                      className="w-full bg-[#131b26] border border-[#1f2b3d] rounded-xl px-2 py-1.5 text-center text-slate-200"
+                      className="w-full bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
                   </div>
                 </div>
@@ -346,43 +358,43 @@ export function NutritionSettingsModal({
 
             {/* Modalità Bilancio Energetico: SIMPLE vs ACTIVE */}
             <div className="space-y-2">
-              <label className="block text-slate-300 font-medium">Modalità Bilancio Energetico</label>
-              <div className="grid grid-cols-2 gap-2">
+              <label className="block text-on-surface font-medium">Modalità Bilancio Energetico</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setCalorieBalanceMode('SIMPLE')}
-                  className={`p-2.5 rounded-xl border text-left transition ${
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                     calorieBalanceMode === 'SIMPLE'
-                      ? 'bg-pink-500/20 border-pink-500 text-pink-300 font-semibold'
-                      : 'bg-[#0b0f17] border-slate-800 text-slate-400'
+                      ? 'bg-primary/10 border-primary text-primary'
+                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  <p className="font-bold text-xs">SIMPLE (Consigliata)</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    Mangiate - TDEE Base. Gli allenamenti non aumentano il target per evitare doppio conteggio.
+                  <p className="font-semibold text-xs">Semplice (Consigliata)</p>
+                  <p className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
+                    Gli allenamenti non modificano il target giornaliero per evitare doppi conteggi.
                   </p>
                 </button>
                 <button
                   type="button"
                   onClick={() => setCalorieBalanceMode('ACTIVE')}
-                  className={`p-2.5 rounded-xl border text-left transition ${
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                     calorieBalanceMode === 'ACTIVE'
-                      ? 'bg-pink-500/20 border-pink-500 text-pink-300 font-semibold'
-                      : 'bg-[#0b0f17] border-slate-800 text-slate-400'
+                      ? 'bg-primary/10 border-primary text-primary'
+                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  <p className="font-bold text-xs">ACTIVE (Atleti)</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    Recupera una quota delle calorie bruciate durante gli allenamenti nel target giornaliero.
+                  <p className="font-semibold text-xs">Attiva (Sportivi)</p>
+                  <p className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
+                    Recupera una quota delle calorie bruciate durante gli allenamenti nel target del giorno.
                   </p>
                 </button>
               </div>
 
               {calorieBalanceMode === 'ACTIVE' && (
-                <div className="bg-[#0b0f17] border border-[#1f2b3d] p-3 rounded-xl mt-2">
-                  <div className="flex justify-between text-slate-400 mb-1">
+                <div className="bg-surface-container-low border border-outline-variant p-3 rounded-xl mt-2">
+                  <div className="flex justify-between text-on-surface-variant mb-1">
                     <span>Percentuale recupero calorie bruciate:</span>
-                    <span className="font-bold text-orange-400">{burnedCalorieRecoveryPct}%</span>
+                    <span className="font-semibold text-tertiary tabular-nums">{burnedCalorieRecoveryPct}%</span>
                   </div>
                   <input
                     type="range"
@@ -391,57 +403,57 @@ export function NutritionSettingsModal({
                     step="5"
                     value={burnedCalorieRecoveryPct}
                     onChange={(e) => setBurnedCalorieRecoveryPct(Number(e.target.value))}
-                    className="w-full accent-orange-500"
+                    className="w-full accent-primary"
                   />
-                  <span className="text-[10px] text-slate-500">
-                    Target = TargetBase + (Bruciate * {burnedCalorieRecoveryPct}%)
+                  <span className="text-[11px] text-on-surface-variant tabular-nums">
+                    Target effettivo = Target base + (Bruciate × {burnedCalorieRecoveryPct}%)
                   </span>
                 </div>
               )}
             </div>
 
             {/* Condizioni Fisiologiche Speciali */}
-            <div className="space-y-2 pt-2 border-t border-slate-800">
-              <label className="block text-slate-300 font-medium">Condizioni Speciali</label>
-              <div className="flex gap-4">
-                <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+            <div className="space-y-2 pt-2 border-t border-outline-variant">
+              <label className="block text-on-surface font-medium">Condizioni Speciali</label>
+              <div className="flex flex-wrap gap-4">
+                <label className="flex items-center gap-2 cursor-pointer text-on-surface">
                   <input
                     type="checkbox"
                     checked={isPregnant}
                     onChange={(e) => setIsPregnant(e.target.checked)}
-                    className="rounded bg-slate-900 border-slate-700 text-pink-500 focus:ring-0"
+                    className="rounded border-outline-variant accent-primary"
                   />
                   <span>Gravidanza</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+                <label className="flex items-center gap-2 cursor-pointer text-on-surface">
                   <input
                     type="checkbox"
                     checked={isLactating}
                     onChange={(e) => setIsLactating(e.target.checked)}
-                    className="rounded bg-slate-900 border-slate-700 text-pink-500 focus:ring-0"
+                    className="rounded border-outline-variant accent-primary"
                   />
                   <span>Allattamento</span>
                 </label>
               </div>
               {(isPregnant || isLactating) && (
-                <p className="text-[11px] text-amber-300/90 leading-tight">
-                  Per tutelare la salute materno-fetale o neonatale, i deficit/surplus automatici sono disabilitati ed è consentito solo l'inserimento manuale.
+                <p className="text-[11px] text-on-tertiary-container bg-tertiary-container border border-tertiary/30 rounded-xl p-2.5 leading-relaxed">
+                  Per tutelare la salute materno-fetale o neonatale, i deficit e surplus automatici sono disabilitati ed è consentito solo l&apos;inserimento manuale.
                 </p>
               )}
             </div>
 
-            <div className="pt-3 border-t border-slate-800 flex justify-end gap-2">
+            <div className="pt-3 border-t border-outline-variant flex justify-end gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl transition"
+                className="px-4 py-2 bg-surface-container-low hover:bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface rounded-xl font-medium transition-colors cursor-pointer"
               >
                 Annulla
               </button>
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="px-4 py-2 bg-pink-500 hover:bg-pink-600 text-white font-bold rounded-xl transition flex items-center gap-1.5 disabled:opacity-50"
+                className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary font-semibold rounded-xl transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-sm cursor-pointer"
               >
                 {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
                 Salva Impostazioni
