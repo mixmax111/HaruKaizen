@@ -1,22 +1,28 @@
 services:
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 1. DATABASE (PostgreSQL 17 Alpine — privato su backend-network, ZERO porte host)
+  # ─────────────────────────────────────────────────────────────────────────────
   postgres:
     image: postgres:17-alpine
     container_name: harukaizen-postgres-prod
     restart: always
-    ports:
-    - "5432:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-harukaizen}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-harukaizen_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}
       POSTGRES_DB: ${POSTGRES_DB:-harukaizen_db}
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U harukaizen -d harukaizen_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-harukaizen} -d $${POSTGRES_DB:-harukaizen_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - backend-network
 
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 2. CACHE & RATE LIMITING (Redis 7 Alpine — privato su backend-network, ZERO porte host)
+  # ─────────────────────────────────────────────────────────────────────────────
   redis:
     image: redis:7-alpine
     container_name: harukaizen-redis-prod
@@ -29,6 +35,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - backend-network
 
   # ── Container Strategia di Backup Periodico del DB ─────────────────────────
   db-backup:
@@ -42,10 +50,12 @@ services:
       PGHOST: postgres
       PGPORT: 5432
       PGUSER: ${POSTGRES_USER:-harukaizen}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-harukaizen_secret}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}
       PGDATABASE: ${POSTGRES_DB:-harukaizen_db}
     volumes:
       - postgres_backups_data:/backups
+    networks:
+      - backend-network
     entrypoint: |
       /bin/sh -c '
       echo "=== [Backup Daemon] HaruKaizen PostgreSQL Backup Service Avviato ==="
@@ -66,6 +76,9 @@ services:
       done
       '
 
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 3. BACKEND CORE (NestJS REST API su 8002 -> 8080)
+  # ─────────────────────────────────────────────────────────────────────────────
   api:
     build:
       context: .
@@ -79,18 +92,32 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      PORT: 3000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-harukaizen}:${POSTGRES_PASSWORD:-harukaizen_secret}@postgres:5432/${POSTGRES_DB:-harukaizen_db}?schema=public
+      PORT: 8080
+      DATABASE_URL: postgresql://${POSTGRES_USER:-harukaizen}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}@postgres:5432/${POSTGRES_DB:-harukaizen_db}?schema=public
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:-changeme_in_production_secret_key_at_least_32_chars}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-changeme_in_production_refresh_secret_at_least_32_chars}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
-      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3001}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required in production}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required in production}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required in production}
+      ALTCHA_HMAC_KEY: ${ALTCHA_HMAC_KEY:?ALTCHA_HMAC_KEY is required in production}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
     volumes:
       - uploads_prod_data:/app/uploads/progress
     ports:
-      - "3000:3000"
+      - "8002:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/v1/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+    networks:
+      - backend-network
 
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 4. FRONTEND WEB (Next.js 16 Dashboard su 3000 -> 3000)
+  # ─────────────────────────────────────────────────────────────────────────────
   web:
     build:
       context: .
@@ -99,17 +126,30 @@ services:
     restart: always
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
     environment:
       NODE_ENV: production
-      PORT: 3001
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3000/api/v1}
+      PORT: 3000
+      HOSTNAME: "0.0.0.0"
+      INTERNAL_API_URL: http://api:8080/api/v1
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8002/api/v1}
     ports:
-      - "3001:3001"
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - backend-network
+
+networks:
+  backend-network:
+    driver: bridge
 
 volumes:
   postgres_prod_data:
   redis_prod_data:
   uploads_prod_data:
   postgres_backups_data:
-

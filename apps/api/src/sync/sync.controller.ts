@@ -1,12 +1,21 @@
-import { Controller, Post, Body } from '@nestjs/common';
-import { SyncService, BatchSyncResponse } from './sync.service.js';
+import { Controller, Get, Post, Body, Query } from '@nestjs/common';
+import { SyncService, BatchSyncResponse, PullSyncResponse } from './sync.service.js';
 import { BatchSyncDto } from './dto/batch-sync.dto.js';
+import { PullSyncDto } from './dto/pull-sync.dto.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy.js';
 
 @Controller('sync')
 export class SyncController {
   constructor(private readonly syncService: SyncService) {}
+
+  @Get('pull')
+  async pullSync(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: PullSyncDto,
+  ): Promise<PullSyncResponse> {
+    return this.syncService.pullChanges(user.sub, query.since);
+  }
 
   @Post('batch')
   async batchSync(
@@ -16,4 +25,3 @@ export class SyncController {
     return this.syncService.processBatchSync(user.sub, dto.mutations);
   }
 }
-

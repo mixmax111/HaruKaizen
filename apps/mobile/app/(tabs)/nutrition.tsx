@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,10 +15,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { BarcodeScannerModal, ScannedFoodResult } from '../../src/components/BarcodeScannerModal';
 import { QuickAddModal } from '../../src/components/nutrition/QuickAddModal';
-import { useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
+import { RecipeEditorModal } from '../../src/components/nutrition/RecipeEditorModal';
+import { generateClientSideId, useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
 import { apiClient } from '../../src/services/api';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { scheduleMealReminder } from '../../src/services/notificationService';
+import { searchFoodsDirect, syncOffFoodDeltaToBackend } from '../../src/services/openFoodFactsDirect';
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
 import { CameraIcon, FlameIcon } from '../../src/components/ZenIcons';
 
@@ -43,6 +45,12 @@ interface LoggedFoodItem {
   carbs: number;
   fats: number;
   mealType: 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK';
+}
+
+interface MealSlotOption {
+  id: string;
+  name: string;
+  slotOrder: number;
 }
 
 const MEAL_TYPE_LABELS: Record<LoggedFoodItem['mealType'], string> = {
@@ -86,9 +94,29 @@ function BellIcon({ color, size = 18 }: { color: string; size?: number }) {
   );
 }
 
+function matchMealSlotId(
+  mealType: LoggedFoodItem['mealType'],
+  slots: MealSlotOption[]
+): string | undefined {
+  if (!slots.length) return undefined;
+  const hints: Record<LoggedFoodItem['mealType'], string[]> = {
+    BREAKFAST: ['colazione', 'breakfast'],
+    LUNCH: ['pranzo', 'lunch'],
+    DINNER: ['cena', 'dinner'],
+    SNACK: ['spuntin', 'snack'],
+  };
+  const candidates = hints[mealType];
+  const matched = slots.find((s) =>
+    candidates.some((h) => s.name.toLowerCase().includes(h))
+  );
+  return matched?.id;
+}
+
 export default function NutritionScreen() {
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const [activeSegment, setActiveSegment] = useState<'DIARY' | 'RECIPES'>('DIARY');
 
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
@@ -99,6 +127,7 @@ export default function NutritionScreen() {
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const searchSeqRef = useRef(0);
 
   const [pendingFood, setPendingFood] = useState<ScannedFoodResult | null>(null);
   const [servingGrams, setServingGrams] = useState<string>('100');
@@ -106,34 +135,104 @@ export default function NutritionScreen() {
 
   const [recentFoods, setRecentFoods] = useState<ScannedFoodResult[]>([]);
   const [loggedItems, setLoggedItems] = useState<LoggedFoodItem[]>([]);
+  const [mealSlots, setMealSlots] = useState<MealSlotOption[]>([]);
 
-  // Carica i log reali di oggi da backend
-  useEffect(() => {
-    async function loadTodayLogs() {
-      try {
-        const today = new Date().toISOString().split('T')[0];
-        const res = await apiClient.get(`/nutrition/logs?date=${today}`);
-        const logs = res.data?.data || res.data;
-        if (Array.isArray(logs) && logs.length > 0) {
-          const mapped: LoggedFoodItem[] = logs.map((log: any) => ({
-            id: log.id,
-            name: log.customFoodName || log.foodItem?.name || 'Alimento',
-            brand: log.foodItem?.brand || '',
-            grams: Number(log.quantityG || 100),
-            calories: Number(log.caloriesConsumed || 0),
-            proteins: Number(log.proteinConsumed || 0),
-            carbs: Number(log.carbsConsumed || 0),
-            fats: Number(log.fatConsumed || 0),
-            mealType: log.mealType || 'LUNCH',
-          }));
-          setLoggedItems(mapped);
-        }
-      } catch {
-        // Fallback silenzioso se offline
+  // Stato Ricette
+  const [recipes, setRecipes] = useState<any[]>([]);
+  const [isLoadingRecipes, setIsLoadingRecipes] = useState(false);
+  const [isRecipeEditorOpen, setIsRecipeEditorOpen] = useState(false);
+  const [editingRecipe, setEditingRecipe] = useState<any | null>(null);
+
+  // Stato Modale Registra Porzione Ricetta
+  const [recipeToLog, setRecipeToLog] = useState<any | null>(null);
+  const [recipeLogServings, setRecipeLogServings] = useState('1');
+  const [recipeLogSlotId, setRecipeLogSlotId] = useState<string>('');
+  const [isLoggingRecipe, setIsLoggingRecipe] = useState(false);
+
+  const loadTodayLogs = useCallback(async () => {
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const res = await apiClient.get(`/nutrition/logs?date=${today}`);
+      const logs = res.data?.data || res.data;
+      if (Array.isArray(logs)) {
+        const mapped: LoggedFoodItem[] = logs.map((log: any) => ({
+          id: log.id,
+          name: log.recipeNameSnapshot || log.customFoodName || log.foodItem?.name || 'Alimento',
+          brand: log.foodItem?.brand || '',
+          grams: Number(log.quantityG || 100),
+          calories: Number(log.caloriesConsumed || 0),
+          proteins: Number(log.proteinConsumed || 0),
+          carbs: Number(log.carbsConsumed || 0),
+          fats: Number(log.fatConsumed || 0),
+          mealType: log.mealType || 'LUNCH',
+        }));
+        setLoggedItems(mapped);
+      }
+    } catch {
+      // Fallback silenzioso se offline
+    }
+  }, []);
+
+  const loadMealSlots = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/nutrition/meal-slots');
+      const list = res.data?.data ?? res.data;
+      if (Array.isArray(list)) {
+        const mapped: MealSlotOption[] = list.map((s: any) => ({
+          id: s.id,
+          name: s.name,
+          slotOrder: Number(s.slotOrder ?? 0),
+        }));
+        setMealSlots(mapped);
+        setRecipeLogSlotId((prev) =>
+          prev && mapped.some((m) => m.id === prev) ? prev : mapped[0]?.id || ''
+        );
+      }
+    } catch {
+      const pulledSlots = useOfflineSyncStore.getState().pulledSnapshot?.mealSlots;
+      if (Array.isArray(pulledSlots) && pulledSlots.length > 0) {
+        const mapped = pulledSlots.map((s: any) => ({
+          id: s.id,
+          name: s.name,
+          slotOrder: Number(s.slotOrder ?? 0),
+        }));
+        setMealSlots(mapped);
+        setRecipeLogSlotId((prev) => prev || mapped[0]?.id || '');
       }
     }
-    loadTodayLogs();
   }, []);
+
+  const loadRecipes = useCallback(async () => {
+    setIsLoadingRecipes(true);
+    try {
+      const res = await apiClient.get('/nutrition/recipes');
+      const list = res.data?.data ?? res.data;
+      if (Array.isArray(list)) {
+        setRecipes(list);
+      }
+    } catch {
+      const pulledRecipes = useOfflineSyncStore.getState().pulledSnapshot?.recipes;
+      if (Array.isArray(pulledRecipes) && pulledRecipes.length > 0) {
+        setRecipes(pulledRecipes);
+      }
+    } finally {
+      setIsLoadingRecipes(false);
+    }
+  }, []);
+
+  // Carica i log reali di oggi, gli slot pasto e le ricette da backend
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      void loadTodayLogs();
+      void loadMealSlots();
+      void loadRecipes();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadTodayLogs, loadMealSlots, loadRecipes]);
 
   // Carica la cronologia degli alimenti recenti all'avvio
   useEffect(() => {
@@ -155,8 +254,8 @@ export default function NutritionScreen() {
 
   const saveToRecentFoods = async (food: ScannedFoodResult) => {
     try {
-      const filtered = recentFoods.filter(
-        (f) => (f.code && f.code === food.code) ? false : f.name.toLowerCase() !== food.name.toLowerCase()
+      const filtered = recentFoods.filter((f) =>
+        f.code && f.code === food.code ? false : f.name.toLowerCase() !== food.name.toLowerCase()
       );
       const updated = [food, ...filtered].slice(0, MAX_RECENT_FOODS);
       setRecentFoods(updated);
@@ -183,14 +282,30 @@ export default function NutritionScreen() {
   const handleSearchFoods = async (q: string) => {
     setSearchQuery(q);
     const trimmed = q.trim();
+    const seq = ++searchSeqRef.current;
+
     if (!trimmed) {
       setSearchResults([]);
+      setIsSearching(false);
+      setSearchError(null);
       return;
     }
+
     setIsSearching(true);
     setSearchError(null);
     try {
+      // 1. Query diretta a Open Food Facts dal dispositivo (zero chiamate proxy se OFF trova risultati)
+      const directItems = await searchFoodsDirect(trimmed);
+      if (seq !== searchSeqRef.current) return;
+
+      if (directItems.length > 0) {
+        setSearchResults(directItems);
+        return;
+      }
+
+      // 2. Fallback al backend /nutrition/food/search se OFF diretto non restituisce risultati o fallisce
       const res = await apiClient.get('/nutrition/food/search', { params: { q: trimmed } });
+      if (seq !== searchSeqRef.current) return;
       const items = res.data?.data || res.data;
       if (Array.isArray(items)) {
         setSearchResults(items);
@@ -198,9 +313,16 @@ export default function NutritionScreen() {
         setSearchResults([]);
       }
     } catch (err: any) {
-      setSearchError(err.response?.data?.message || 'Errore durante la ricerca alimenti');
+      if (seq !== searchSeqRef.current) return;
+      setSearchError(
+        err.response?.data?.error?.message ||
+          err.response?.data?.message ||
+          'Errore durante la ricerca alimenti'
+      );
     } finally {
-      setIsSearching(false);
+      if (seq === searchSeqRef.current) {
+        setIsSearching(false);
+      }
     }
   };
 
@@ -208,13 +330,20 @@ export default function NutritionScreen() {
     hapticFeedback.light();
     setIsSearchModalOpen(false);
     const food: ScannedFoodResult = {
+      id: typeof item.id === 'string' ? item.id : undefined,
       code: item.barcode || '',
       name: item.name,
       brand: item.brand || '',
-      calories: Number(item.kcalPer100g ?? item.calories ?? 0),
-      proteins: Number(item.proteinPer100g ?? item.proteins ?? 0),
-      carbs: Number(item.carbsPer100g ?? item.carbs ?? 0),
-      fats: Number(item.fatPer100g ?? item.fats ?? 0),
+      calories: Number(item.kcalPer100g ?? item.calories100g ?? item.calories ?? 0),
+      proteins: Number(item.proteinPer100g ?? item.protein100g ?? item.proteins ?? 0),
+      carbs: Number(item.carbsPer100g ?? item.carbs100g ?? item.carbs ?? 0),
+      fats: Number(item.fatPer100g ?? item.fat100g ?? item.fats ?? 0),
+      fiberPer100g:
+        item.fiberPer100g !== undefined || item.fiber100g !== undefined
+          ? Number(item.fiberPer100g ?? item.fiber100g)
+          : undefined,
+      source: item.source,
+      externalId: item.externalId || item.barcode || undefined,
     };
     handleFoodScanned(food);
   };
@@ -230,11 +359,45 @@ export default function NutritionScreen() {
     const calculatedProteins = +(pendingFood.proteins * factor).toFixed(1);
     const calculatedCarbs = +(pendingFood.carbs * factor).toFixed(1);
     const calculatedFats = +(pendingFood.fats * factor).toFixed(1);
+    const calculatedFiber =
+      pendingFood.fiberPer100g !== undefined
+        ? +(pendingFood.fiberPer100g * factor).toFixed(1)
+        : undefined;
 
     const clientSyncId = `nutri_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const nowIso = new Date().toISOString();
 
-    const serverPayload = {
+    // Persiste il delta dell'alimento OFF sul backend SOLO al momento della registrazione effettiva
+    let resolvedFoodItemId = pendingFood.id;
+    let offlineFoodClientSideId: string | undefined;
+
+    if (!resolvedFoodItemId && pendingFood.source === 'OPEN_FOOD_FACTS') {
+      try {
+        const deltaResult = await syncOffFoodDeltaToBackend({
+          source: pendingFood.source,
+          externalId: pendingFood.externalId || pendingFood.code,
+          barcode: pendingFood.code,
+          name: pendingFood.name,
+          brand: pendingFood.brand,
+          kcalPer100g: pendingFood.calories,
+          proteinPer100g: pendingFood.proteins,
+          carbsPer100g: pendingFood.carbs,
+          fatPer100g: pendingFood.fats,
+          fiberPer100g: pendingFood.fiberPer100g,
+        });
+        if (deltaResult.foodItemId) {
+          resolvedFoodItemId = deltaResult.foodItemId;
+        } else if (deltaResult.queuedOffline) {
+          offlineFoodClientSideId = deltaResult.clientSideId;
+        }
+      } catch {
+        // Continua con log custom se la sincronizzazione del riferimento OFF non è disponibile
+      }
+    }
+
+    const matchedSlotId = matchMealSlotId(selectedMealType, mealSlots);
+
+    const serverPayload: Record<string, any> = {
       clientSideId: clientSyncId,
       clientUpdatedAt: nowIso,
       loggedAt: nowIso,
@@ -247,6 +410,17 @@ export default function NutritionScreen() {
       fatConsumed: calculatedFats,
     };
 
+    if (calculatedFiber !== undefined) {
+      serverPayload.fiberConsumed = calculatedFiber;
+    }
+    if (matchedSlotId) {
+      serverPayload.mealSlotId = matchedSlotId;
+    }
+    if (resolvedFoodItemId) {
+      serverPayload.foodItemId = resolvedFoodItemId;
+      serverPayload.entryType = 'FOOD_ITEM';
+    }
+
     try {
       await apiClient.post('/nutrition/logs', serverPayload);
     } catch (err: any) {
@@ -254,17 +428,24 @@ export default function NutritionScreen() {
       if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
         Alert.alert(
           'Errore salvataggio',
-          err?.response?.data?.message || 'Impossibile registrare il pasto.'
+          err?.response?.data?.error?.message ||
+            err?.response?.data?.message ||
+            'Impossibile registrare il pasto.'
         );
         return;
       }
+      const offlinePayload = offlineFoodClientSideId
+        ? { ...serverPayload, foodItemClientSideId: offlineFoodClientSideId }
+        : serverPayload;
       await useOfflineSyncStore
         .getState()
-        .enqueueMutation('CREATE_NUTRITION_LOG', serverPayload, clientSyncId);
+        .enqueueMutation('CREATE_NUTRITION_LOG', offlinePayload, clientSyncId);
     }
 
     // Salva tra i recenti
-    await saveToRecentFoods(pendingFood);
+    await saveToRecentFoods(
+      resolvedFoodItemId ? { ...pendingFood, id: resolvedFoodItemId } : pendingFood
+    );
 
     // Aggiunge localmente alla vista UI
     const newItem: LoggedFoodItem = {
@@ -285,6 +466,158 @@ export default function NutritionScreen() {
 
     await hapticFeedback.success();
     Alert.alert('Alimento registrato', `${newItem.name} (${grams}g) salvato nel diario.`);
+  };
+
+  const handleDeleteRecipe = (recipe: any) => {
+    Alert.alert(
+      'Elimina ricetta',
+      `Vuoi eliminare definitivamente "${recipe.name}"?`,
+      [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Elimina',
+          style: 'destructive',
+          onPress: async () => {
+            await hapticFeedback.medium();
+            try {
+              if (!recipe.isOfflinePending) {
+                await apiClient.delete(`/nutrition/recipes/${recipe.id}`);
+              }
+              setRecipes((prev) => prev.filter((r) => r.id !== recipe.id));
+              await hapticFeedback.success();
+            } catch (err: any) {
+              Alert.alert(
+                'Errore eliminazione',
+                err?.response?.data?.error?.message ||
+                  err?.response?.data?.message ||
+                  'Impossibile eliminare la ricetta.'
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleOpenLogRecipeModal = (recipe: any) => {
+    hapticFeedback.light();
+    setRecipeToLog(recipe);
+    setRecipeLogServings('1');
+    if (mealSlots.length > 0 && !recipeLogSlotId) {
+      setRecipeLogSlotId(mealSlots[0].id);
+    }
+  };
+
+  const handleConfirmLogRecipe = async () => {
+    if (!recipeToLog || isLoggingRecipe) return;
+
+    const parsedServings = parseFloat(recipeLogServings.replace(',', '.'));
+    if (!Number.isFinite(parsedServings) || parsedServings <= 0) {
+      Alert.alert('Porzioni non valide', 'Inserisci un numero di porzioni maggiore di 0.');
+      return;
+    }
+
+    setIsLoggingRecipe(true);
+    await hapticFeedback.medium();
+
+    const nowIso = new Date().toISOString();
+    const clientSideId = generateClientSideId();
+    const perServing = recipeToLog.calculation?.perServing ?? {
+      calories: 0,
+      protein: 0,
+      carbs: 0,
+      fat: 0,
+    };
+    const totalWeightG =
+      recipeToLog.finishedWeightG ?? recipeToLog.calculation?.totalWeightG ?? 100;
+    const defaultServings = Number(recipeToLog.defaultServings || 1);
+    const ratio = parsedServings / Math.max(0.1, defaultServings);
+
+    const consumedCalories = Math.round(Number(perServing.calories || 0) * parsedServings);
+    const consumedProteins = +(Number(perServing.protein || 0) * parsedServings).toFixed(1);
+    const consumedCarbs = +(Number(perServing.carbs || 0) * parsedServings).toFixed(1);
+    const consumedFats = +(Number(perServing.fat || 0) * parsedServings).toFixed(1);
+    const consumedGrams = Math.max(1, Math.round(totalWeightG * ratio));
+
+    try {
+      let loggedOnline = false;
+      if (!recipeToLog.isOfflinePending) {
+        try {
+          await apiClient.post('/nutrition/recipes/log', {
+            recipeId: recipeToLog.id,
+            ...(recipeLogSlotId ? { mealSlotId: recipeLogSlotId } : {}),
+            portionType: 'SERVING',
+            portionValue: parsedServings,
+            mode: 'SINGLE_ITEM',
+            loggedAt: nowIso,
+            clientSideId,
+          });
+          loggedOnline = true;
+        } catch (postErr: any) {
+          const status = postErr?.response?.status;
+          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            throw postErr;
+          }
+        }
+      }
+
+      if (!loggedOnline) {
+        await useOfflineSyncStore.getState().enqueueMutation(
+          'CREATE_NUTRITION_LOG',
+          {
+            clientSideId,
+            clientUpdatedAt: nowIso,
+            loggedAt: nowIso,
+            entryType: 'RECIPE',
+            ...(recipeToLog.isOfflinePending
+              ? { recipeClientSideId: recipeToLog.clientSideId || recipeToLog.id }
+              : { recipeId: recipeToLog.id }),
+            ...(recipeLogSlotId ? { mealSlotId: recipeLogSlotId } : {}),
+            mealType: 'LUNCH',
+            recipeNameSnapshot: recipeToLog.name,
+            customFoodName: recipeToLog.name,
+            quantityG: consumedGrams,
+            caloriesConsumed: consumedCalories,
+            proteinConsumed: consumedProteins,
+            carbsConsumed: consumedCarbs,
+            fatConsumed: consumedFats,
+          },
+          clientSideId
+        );
+      }
+
+      const newLoggedItem: LoggedFoodItem = {
+        id: clientSideId,
+        name: recipeToLog.name,
+        brand: `${parsedServings} ${parsedServings === 1 ? 'porzione' : 'porzioni'}`,
+        grams: consumedGrams,
+        calories: consumedCalories,
+        proteins: consumedProteins,
+        carbs: consumedCarbs,
+        fats: consumedFats,
+        mealType: 'LUNCH',
+      };
+
+      setLoggedItems((prev) => [newLoggedItem, ...prev]);
+      if (loggedOnline) {
+        void loadTodayLogs();
+      }
+      setRecipeToLog(null);
+      await hapticFeedback.success();
+      Alert.alert(
+        'Porzione registrata',
+        `${recipeToLog.name} (${parsedServings} porz.) aggiunta al diario.`
+      );
+    } catch (err: any) {
+      Alert.alert(
+        'Errore registrazione ricetta',
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          'Impossibile registrare la porzione.'
+      );
+    } finally {
+      setIsLoggingRecipe(false);
+    }
   };
 
   const handleSetReminder = async (hours: number, label: string) => {
@@ -313,200 +646,382 @@ export default function NutritionScreen() {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Header sereno con azioni rapide */}
-        <View style={styles.topHeader}>
-          <View style={styles.titleBlock}>
-            <Text style={styles.title}>Diario nutrizionale</Text>
-            <Text style={styles.subtitle}>Pasti quotidiani, ricerca e scansione barcode</Text>
-          </View>
-
-          <View style={styles.headerActions}>
-            <TouchableOpacity
-              style={styles.btnQuickAdd}
-              onPress={() => {
-                hapticFeedback.light();
-                setIsQuickAddOpen(true);
-              }}
-              activeOpacity={0.8}
+        {/* Controllo segmentato Diario | Ricette */}
+        <View style={styles.segmentWrap}>
+          <TouchableOpacity
+            style={[
+              styles.segmentPill,
+              activeSegment === 'DIARY' && styles.segmentPillActive,
+            ]}
+            onPress={() => {
+              hapticFeedback.light();
+              setActiveSegment('DIARY');
+            }}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={[
+                styles.segmentPillText,
+                activeSegment === 'DIARY' && styles.segmentPillTextActive,
+              ]}
             >
-              <FlameIcon size={15} color={colors.secondary} />
-              <Text style={styles.btnQuickAddText}>Rapido</Text>
-            </TouchableOpacity>
+              Diario
+            </Text>
+          </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.btnIconCircle}
-              onPress={() => {
-                hapticFeedback.light();
-                setIsSearchModalOpen(true);
-              }}
-              activeOpacity={0.8}
-              accessibilityLabel="Cerca alimento"
+          <TouchableOpacity
+            style={[
+              styles.segmentPill,
+              activeSegment === 'RECIPES' && styles.segmentPillActive,
+            ]}
+            onPress={() => {
+              hapticFeedback.light();
+              setActiveSegment('RECIPES');
+              void loadRecipes();
+            }}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={[
+                styles.segmentPillText,
+                activeSegment === 'RECIPES' && styles.segmentPillTextActive,
+              ]}
             >
-              <SearchIcon color={colors.text} size={18} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.btnIconCircle}
-              onPress={() => {
-                hapticFeedback.light();
-                setIsReminderModalOpen(true);
-              }}
-              activeOpacity={0.8}
-              accessibilityLabel="Imposta promemoria pasto"
-            >
-              <BellIcon color={colors.text} size={18} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.btnScan}
-              onPress={() => {
-                hapticFeedback.light();
-                setIsScannerOpen(true);
-              }}
-              activeOpacity={0.85}
-            >
-              <CameraIcon size={16} color={colors.onPrimary} />
-              <Text style={styles.btnScanText}>Scansiona</Text>
-            </TouchableOpacity>
-          </View>
+              Ricette ({recipes.length})
+            </Text>
+          </TouchableOpacity>
         </View>
 
-        {/* Totali Giornalieri Card & Target TDEE */}
-        <View style={styles.summaryCard}>
-          <View style={styles.calRow}>
-            <View>
-              <Text style={styles.calLabel}>Calorie giornaliere</Text>
-              <Text style={styles.calValue}>
-                {totalCalories}{' '}
-                <Text style={styles.calUnit}>/ {NUTRITION_TARGETS.calories} kcal</Text>
-              </Text>
-            </View>
-            <View style={styles.remainingPill}>
-              <Text style={styles.remainingText}>
-                {caloriesRemaining > 0 ? `${caloriesRemaining} rimaste` : 'Obiettivo raggiunto'}
-              </Text>
-            </View>
-          </View>
-
-          {/* Barra progresso Calorie */}
-          <View style={styles.calProgressBarBg}>
-            <View style={[styles.calProgressBarFill, { width: `${calPercent}%` }]} />
-          </View>
-
-          {/* Macro Grid con barre dinamiche */}
-          <View style={styles.macroGrid}>
-            <View style={styles.macroBox}>
-              <Text style={styles.macroName}>Proteine</Text>
-              <Text style={[styles.macroVal, { color: colors.primary }]}>
-                {totalProteins.toFixed(0)}{' '}
-                <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.proteins}g</Text>
-              </Text>
-              <View style={styles.macroBarBg}>
-                <View
-                  style={[
-                    styles.macroBarFill,
-                    { width: `${protPercent}%`, backgroundColor: colors.primary },
-                  ]}
-                />
+        {activeSegment === 'DIARY' ? (
+          <>
+            {/* Header sereno con azioni rapide */}
+            <View style={styles.topHeader}>
+              <View style={styles.titleBlock}>
+                <Text style={styles.title}>Diario nutrizionale</Text>
+                <Text style={styles.subtitle}>Pasti quotidiani, ricerca e scansione barcode</Text>
               </View>
-            </View>
 
-            <View style={styles.macroBox}>
-              <Text style={styles.macroName}>Carboidrati</Text>
-              <Text style={[styles.macroVal, { color: colors.secondary }]}>
-                {totalCarbs.toFixed(0)}{' '}
-                <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.carbs}g</Text>
-              </Text>
-              <View style={styles.macroBarBg}>
-                <View
-                  style={[
-                    styles.macroBarFill,
-                    { width: `${carbPercent}%`, backgroundColor: colors.secondary },
-                  ]}
-                />
-              </View>
-            </View>
-
-            <View style={styles.macroBox}>
-              <Text style={styles.macroName}>Grassi</Text>
-              <Text style={[styles.macroVal, { color: colors.tertiary }]}>
-                {totalFats.toFixed(0)}{' '}
-                <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.fats}g</Text>
-              </Text>
-              <View style={styles.macroBarBg}>
-                <View
-                  style={[
-                    styles.macroBarFill,
-                    { width: `${fatPercent}%`, backgroundColor: colors.tertiary },
-                  ]}
-                />
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {/* Sezione Alimenti Recenti / Preferiti Rapidi */}
-        {recentFoods.length > 0 && (
-          <View style={styles.recentSection}>
-            <Text style={styles.sectionHeader}>Recenti e preferiti</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.recentScroll}
-            >
-              {recentFoods.map((f, idx) => (
+              <View style={styles.headerActions}>
                 <TouchableOpacity
-                  key={`${f.name}-${idx}`}
-                  style={styles.recentCard}
-                  onPress={() => handleSelectRecentFood(f)}
+                  style={styles.btnQuickAdd}
+                  onPress={() => {
+                    hapticFeedback.light();
+                    setIsQuickAddOpen(true);
+                  }}
                   activeOpacity={0.8}
                 >
-                  <View style={styles.recentHeaderRow}>
-                    <Text style={styles.recentFoodName} numberOfLines={1}>
-                      {f.name}
-                    </Text>
-                    <View style={styles.quickAddBadge}>
-                      <Text style={styles.quickAddPlus}>+</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.recentFoodBrand} numberOfLines={1}>
-                    {f.brand || '100g standard'}
-                  </Text>
-                  <Text style={styles.recentFoodCals}>
-                    {f.calories} kcal <Text style={styles.recentMacrosText}>· P {f.proteins}g</Text>
-                  </Text>
+                  <FlameIcon size={15} color={colors.secondary} />
+                  <Text style={styles.btnQuickAddText}>Rapido</Text>
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        )}
 
-        {/* Lista Alimenti Odierni */}
-        <Text style={styles.sectionHeader}>Pasti di oggi</Text>
-        {loggedItems.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>
-              Nessun alimento registrato oggi. Usa Aggiunta rapida, Cerca o Scansiona per iniziare.
-            </Text>
-          </View>
-        ) : (
-          loggedItems.map((item) => (
-            <View key={item.id} style={styles.foodCard}>
-              <View style={styles.foodMainInfo}>
-                <Text style={styles.foodName}>{item.name}</Text>
-                {item.brand ? <Text style={styles.foodBrand}>{item.brand}</Text> : null}
-                <Text style={styles.foodPortion}>
-                  {item.grams}g · {MEAL_TYPE_LABELS[item.mealType] || item.mealType}
-                </Text>
-              </View>
-              <View style={styles.foodMacros}>
-                <Text style={styles.foodCal}>{item.calories} kcal</Text>
-                <Text style={styles.foodMacroBreakdown}>
-                  P {item.proteins}g · C {item.carbs}g · G {item.fats}g
-                </Text>
+                <TouchableOpacity
+                  style={styles.btnIconCircle}
+                  onPress={() => {
+                    hapticFeedback.light();
+                    setIsSearchModalOpen(true);
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Cerca alimento"
+                >
+                  <SearchIcon color={colors.text} size={18} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.btnIconCircle}
+                  onPress={() => {
+                    hapticFeedback.light();
+                    setIsReminderModalOpen(true);
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Imposta promemoria pasto"
+                >
+                  <BellIcon color={colors.text} size={18} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.btnScan}
+                  onPress={() => {
+                    hapticFeedback.light();
+                    setIsScannerOpen(true);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <CameraIcon size={16} color={colors.onPrimary} />
+                  <Text style={styles.btnScanText}>Scansiona</Text>
+                </TouchableOpacity>
               </View>
             </View>
-          ))
+
+            {/* Totali Giornalieri Card & Target TDEE */}
+            <View style={styles.summaryCard}>
+              <View style={styles.calRow}>
+                <View>
+                  <Text style={styles.calLabel}>Calorie giornaliere</Text>
+                  <Text style={styles.calValue}>
+                    {totalCalories}{' '}
+                    <Text style={styles.calUnit}>/ {NUTRITION_TARGETS.calories} kcal</Text>
+                  </Text>
+                </View>
+                <View style={styles.remainingPill}>
+                  <Text style={styles.remainingText}>
+                    {caloriesRemaining > 0 ? `${caloriesRemaining} rimaste` : 'Obiettivo raggiunto'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Barra progresso Calorie */}
+              <View style={styles.calProgressBarBg}>
+                <View style={[styles.calProgressBarFill, { width: `${calPercent}%` }]} />
+              </View>
+
+              {/* Macro Grid con barre dinamiche */}
+              <View style={styles.macroGrid}>
+                <View style={styles.macroBox}>
+                  <Text style={styles.macroName}>Proteine</Text>
+                  <Text style={[styles.macroVal, { color: colors.primary }]}>
+                    {totalProteins.toFixed(0)}{' '}
+                    <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.proteins}g</Text>
+                  </Text>
+                  <View style={styles.macroBarBg}>
+                    <View
+                      style={[
+                        styles.macroBarFill,
+                        { width: `${protPercent}%`, backgroundColor: colors.primary },
+                      ]}
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.macroBox}>
+                  <Text style={styles.macroName}>Carboidrati</Text>
+                  <Text style={[styles.macroVal, { color: colors.secondary }]}>
+                    {totalCarbs.toFixed(0)}{' '}
+                    <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.carbs}g</Text>
+                  </Text>
+                  <View style={styles.macroBarBg}>
+                    <View
+                      style={[
+                        styles.macroBarFill,
+                        { width: `${carbPercent}%`, backgroundColor: colors.secondary },
+                      ]}
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.macroBox}>
+                  <Text style={styles.macroName}>Grassi</Text>
+                  <Text style={[styles.macroVal, { color: colors.tertiary }]}>
+                    {totalFats.toFixed(0)}{' '}
+                    <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.fats}g</Text>
+                  </Text>
+                  <View style={styles.macroBarBg}>
+                    <View
+                      style={[
+                        styles.macroBarFill,
+                        { width: `${fatPercent}%`, backgroundColor: colors.tertiary },
+                      ]}
+                    />
+                  </View>
+                </View>
+              </View>
+            </View>
+
+            {/* Sezione Alimenti Recenti / Preferiti Rapidi */}
+            {recentFoods.length > 0 && (
+              <View style={styles.recentSection}>
+                <Text style={styles.sectionHeader}>Recenti e preferiti</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.recentScroll}
+                >
+                  {recentFoods.map((f, idx) => (
+                    <TouchableOpacity
+                      key={`${f.name}-${idx}`}
+                      style={styles.recentCard}
+                      onPress={() => handleSelectRecentFood(f)}
+                      activeOpacity={0.8}
+                    >
+                      <View style={styles.recentHeaderRow}>
+                        <Text style={styles.recentFoodName} numberOfLines={1}>
+                          {f.name}
+                        </Text>
+                        <View style={styles.quickAddBadge}>
+                          <Text style={styles.quickAddPlus}>+</Text>
+                        </View>
+                      </View>
+                      <Text style={styles.recentFoodBrand} numberOfLines={1}>
+                        {f.brand || '100g standard'}
+                      </Text>
+                      <Text style={styles.recentFoodCals}>
+                        {f.calories} kcal <Text style={styles.recentMacrosText}>· P {f.proteins}g</Text>
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
+
+            {/* Lista Alimenti Odierni */}
+            <Text style={styles.sectionHeader}>Pasti di oggi</Text>
+            {loggedItems.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  Nessun alimento registrato oggi. Usa Aggiunta rapida, Cerca o Scansiona per iniziare.
+                </Text>
+              </View>
+            ) : (
+              loggedItems.map((item) => (
+                <View key={item.id} style={styles.foodCard}>
+                  <View style={styles.foodMainInfo}>
+                    <Text style={styles.foodName}>{item.name}</Text>
+                    {item.brand ? <Text style={styles.foodBrand}>{item.brand}</Text> : null}
+                    <Text style={styles.foodPortion}>
+                      {item.grams}g · {MEAL_TYPE_LABELS[item.mealType] || item.mealType}
+                    </Text>
+                  </View>
+                  <View style={styles.foodMacros}>
+                    <Text style={styles.foodCal}>{item.calories} kcal</Text>
+                    <Text style={styles.foodMacroBreakdown}>
+                      P {item.proteins}g · C {item.carbs}g · G {item.fats}g
+                    </Text>
+                  </View>
+                </View>
+              ))
+            )}
+          </>
+        ) : (
+          /* Vista Ricette */
+          <View style={styles.recipesSection}>
+            <View style={styles.recipesTopRow}>
+              <View style={styles.titleBlock}>
+                <Text style={styles.title}>Le tue ricette</Text>
+                <Text style={styles.subtitle}>
+                  Prepara piatti bilanciati e registra porzioni con un tocco
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.btnNewRecipe}
+                onPress={() => {
+                  hapticFeedback.light();
+                  setEditingRecipe(null);
+                  setIsRecipeEditorOpen(true);
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.btnNewRecipeText}>+ Nuova ricetta</Text>
+              </TouchableOpacity>
+            </View>
+
+            {isLoadingRecipes && recipes.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={[styles.emptyText, { marginTop: 10 }]}>
+                  Caricamento ricette…
+                </Text>
+              </View>
+            ) : recipes.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  Non hai ancora salvato ricette personalizzate. Tocca &quot;+ Nuova ricetta&quot; per creare la prima.
+                </Text>
+              </View>
+            ) : (
+              recipes.map((recipe) => {
+                const perServing = recipe.calculation?.perServing ?? {
+                  calories: 0,
+                  protein: 0,
+                  carbs: 0,
+                  fat: 0,
+                };
+                const per100g = recipe.calculation?.per100g;
+                const ingCount =
+                  recipe.ingredientsCount ??
+                  recipe._count?.ingredients ??
+                  recipe.ingredients?.length ??
+                  recipe.calculation?.ingredients?.length ??
+                  0;
+                const servingsCount = Number(recipe.defaultServings || 1);
+
+                return (
+                  <View key={recipe.id} style={styles.recipeCard}>
+                    <View style={styles.recipeCardHeader}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <View style={styles.recipeNameRow}>
+                          <Text style={styles.recipeTitle} numberOfLines={2}>
+                            {recipe.name}
+                          </Text>
+                          {recipe.isOfflinePending ? (
+                            <View style={styles.offlineBadge}>
+                              <Text style={styles.offlineBadgeText}>In coda</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text style={styles.recipeMeta}>
+                          {servingsCount} {servingsCount === 1 ? 'porzione' : 'porzioni'} · {ingCount}{' '}
+                          {ingCount === 1 ? 'ingrediente' : 'ingredienti'}
+                          {recipe.finishedWeightG ? ` · ${recipe.finishedWeightG}g cotto` : ''}
+                        </Text>
+                      </View>
+                      <View style={styles.recipeKcalBox}>
+                        <Text style={styles.recipeKcalValue}>
+                          {Math.round(Number(perServing.calories || 0))} kcal
+                        </Text>
+                        <Text style={styles.recipeKcalLabel}>/ porzione</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.recipeMacroRow}>
+                      <Text style={[styles.recipeMacroChip, { color: colors.primary }]}>
+                        P {perServing.protein ?? 0}g
+                      </Text>
+                      <Text style={[styles.recipeMacroChip, { color: colors.secondary }]}>
+                        C {perServing.carbs ?? 0}g
+                      </Text>
+                      <Text style={[styles.recipeMacroChip, { color: colors.tertiary }]}>
+                        G {perServing.fat ?? 0}g
+                      </Text>
+                      {per100g ? (
+                        <Text style={styles.recipePer100Hint}>
+                          ({per100g.calories} kcal/100g)
+                        </Text>
+                      ) : null}
+                    </View>
+
+                    <View style={styles.recipeActionsRow}>
+                      <TouchableOpacity
+                        style={styles.btnLogRecipe}
+                        onPress={() => handleOpenLogRecipeModal(recipe)}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.btnLogRecipeText}>Registra porzione</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.btnEditRecipe}
+                        onPress={() => {
+                          hapticFeedback.light();
+                          setEditingRecipe(recipe);
+                          setIsRecipeEditorOpen(true);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.btnEditRecipeText}>Modifica</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.btnDeleteRecipe}
+                        onPress={() => handleDeleteRecipe(recipe)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.btnDeleteRecipeText}>Elimina</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </View>
         )}
       </ScrollView>
 
@@ -708,10 +1223,10 @@ export default function NutritionScreen() {
                 </View>
                 <View style={styles.searchResultMacros}>
                   <Text style={styles.searchResultCal}>
-                    {Math.round(item.kcalPer100g ?? item.calories ?? 0)} kcal
+                    {Math.round(item.kcalPer100g ?? item.calories100g ?? item.calories ?? 0)} kcal
                   </Text>
                   <Text style={styles.searchResultMacroText}>
-                    P {Math.round(item.proteinPer100g ?? item.proteins ?? 0)}g · C {Math.round(item.carbsPer100g ?? item.carbs ?? 0)}g
+                    P {Math.round(item.proteinPer100g ?? item.protein100g ?? item.proteins ?? 0)}g · C {Math.round(item.carbsPer100g ?? item.carbs100g ?? item.carbs ?? 0)}g
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -723,6 +1238,156 @@ export default function NutritionScreen() {
               </Text>
             )}
           </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Modal Editor Ricette Nativo */}
+      <RecipeEditorModal
+        visible={isRecipeEditorOpen}
+        editingRecipe={editingRecipe}
+        onClose={() => {
+          setIsRecipeEditorOpen(false);
+          setEditingRecipe(null);
+        }}
+        onSaved={(savedRecipe, queuedOffline) => {
+          if (queuedOffline && savedRecipe) {
+            setRecipes((prev) => [savedRecipe, ...prev]);
+            Alert.alert(
+              'Ricetta salvata offline',
+              `"${savedRecipe.name}" è stata salvata in coda e verrà sincronizzata al ritorno della rete.`
+            );
+          } else {
+            void loadRecipes();
+          }
+        }}
+      />
+
+      {/* Modal Registra Porzione Ricetta */}
+      <Modal
+        visible={Boolean(recipeToLog)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRecipeToLog(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalBox}>
+            <Text style={styles.modalTitle}>Registra porzione</Text>
+            <Text style={styles.scannedFoodTitle}>{recipeToLog?.name}</Text>
+
+            {(() => {
+              const parsedServ = parseFloat(recipeLogServings.replace(',', '.'));
+              const mult = Number.isFinite(parsedServ) && parsedServ > 0 ? parsedServ : 1;
+              const basePerServing = recipeToLog?.calculation?.perServing ?? {
+                calories: 0,
+                protein: 0,
+                carbs: 0,
+                fat: 0,
+              };
+              return (
+                <Text style={styles.scannedFoodBrand}>
+                  {Math.round(Number(basePerServing.calories || 0) * mult)} kcal · P{' '}
+                  {(Number(basePerServing.protein || 0) * mult).toFixed(1)}g · C{' '}
+                  {(Number(basePerServing.carbs || 0) * mult).toFixed(1)}g · G{' '}
+                  {(Number(basePerServing.fat || 0) * mult).toFixed(1)}g
+                </Text>
+              );
+            })()}
+
+            <Text style={styles.inputLabel}>Numero porzioni</Text>
+            <View style={styles.quickServingChipsRow}>
+              {['0.5', '1', '1.5', '2'].map((preset) => (
+                <TouchableOpacity
+                  key={preset}
+                  style={[
+                    styles.quickServingChip,
+                    recipeLogServings === preset && styles.quickServingChipActive,
+                  ]}
+                  onPress={() => {
+                    hapticFeedback.light();
+                    setRecipeLogServings(preset);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.quickServingChipText,
+                      recipeLogServings === preset && styles.quickServingChipTextActive,
+                    ]}
+                  >
+                    {preset}x
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput
+              style={styles.gramsInput}
+              keyboardType="decimal-pad"
+              value={recipeLogServings}
+              onChangeText={setRecipeLogServings}
+              placeholder="1"
+              placeholderTextColor={colors.textDim}
+            />
+
+            <Text style={styles.inputLabel}>Slot pasto</Text>
+            <View style={styles.mealTypeButtons}>
+              {mealSlots.length > 0 ? (
+                mealSlots.map((slot) => (
+                  <TouchableOpacity
+                    key={slot.id}
+                    style={[
+                      styles.mealTypeBtn,
+                      recipeLogSlotId === slot.id && styles.mealTypeBtnActive,
+                    ]}
+                    onPress={() => {
+                      hapticFeedback.light();
+                      setRecipeLogSlotId(slot.id);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.mealTypeBtnText,
+                        recipeLogSlotId === slot.id && styles.mealTypeBtnTextActive,
+                      ]}
+                    >
+                      {slot.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))
+              ) : (
+                <Text style={styles.recipePer100Hint}>
+                  Verrà registrato nel diario odierno.
+                </Text>
+              )}
+            </View>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalActionBtn, styles.modalBtnCancel]}
+                onPress={() => setRecipeToLog(null)}
+                disabled={isLoggingRecipe}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalBtnCancelText}>Annulla</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.modalActionBtn,
+                  styles.modalBtnConfirm,
+                  isLoggingRecipe && { opacity: 0.6 },
+                ]}
+                onPress={handleConfirmLogRecipe}
+                disabled={isLoggingRecipe}
+                activeOpacity={0.85}
+              >
+                {isLoggingRecipe ? (
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
+                ) : (
+                  <Text style={styles.modalBtnConfirmText}>Registra nel diario</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
       </Modal>
 
@@ -1301,6 +1966,211 @@ const createStyles = (colors: ThemeColors) =>
       textAlign: 'center',
       marginTop: 32,
       fontSize: 14,
+    },
+    segmentWrap: {
+      flexDirection: 'row',
+      backgroundColor: colors.surface,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      padding: 4,
+      marginBottom: 18,
+      gap: 4,
+    },
+    segmentPill: {
+      flex: 1,
+      paddingVertical: 9,
+      borderRadius: 999,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    segmentPillActive: {
+      backgroundColor: colors.primary,
+    },
+    segmentPillText: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    segmentPillTextActive: {
+      color: colors.onPrimary,
+      fontWeight: '700',
+    },
+    recipesSection: {
+      gap: 12,
+    },
+    recipesTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+      marginBottom: 6,
+    },
+    btnNewRecipe: {
+      backgroundColor: colors.primary,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 999,
+    },
+    btnNewRecipeText: {
+      color: colors.onPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    recipeCard: {
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      padding: 16,
+      gap: 12,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.8,
+      shadowRadius: 8,
+      elevation: 1,
+    },
+    recipeCardHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+    },
+    recipeNameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flexWrap: 'wrap',
+    },
+    recipeTitle: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    offlineBadge: {
+      backgroundColor: colors.secondaryContainer,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+    },
+    offlineBadgeText: {
+      color: colors.secondary,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    recipeMeta: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 4,
+      fontVariant: ['tabular-nums'],
+    },
+    recipeKcalBox: {
+      alignItems: 'flex-end',
+    },
+    recipeKcalValue: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    recipeKcalLabel: {
+      color: colors.textDim,
+      fontSize: 11,
+    },
+    recipeMacroRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 10,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    recipeMacroChip: {
+      fontSize: 12,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    recipePer100Hint: {
+      color: colors.textDim,
+      fontSize: 11,
+      marginLeft: 'auto',
+      fontVariant: ['tabular-nums'],
+    },
+    recipeActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    btnLogRecipe: {
+      flex: 1.5,
+      backgroundColor: colors.primary,
+      paddingVertical: 10,
+      borderRadius: 12,
+      alignItems: 'center',
+    },
+    btnLogRecipeText: {
+      color: colors.onPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    btnEditRecipe: {
+      flex: 0.9,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingVertical: 10,
+      borderRadius: 12,
+      alignItems: 'center',
+    },
+    btnEditRecipeText: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    btnDeleteRecipe: {
+      flex: 0.8,
+      backgroundColor: colors.dangerSoft,
+      borderWidth: 1,
+      borderColor: colors.danger,
+      paddingVertical: 10,
+      borderRadius: 12,
+      alignItems: 'center',
+    },
+    btnDeleteRecipeText: {
+      color: colors.danger,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    quickServingChipsRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 10,
+    },
+    quickServingChip: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 999,
+      paddingVertical: 8,
+      alignItems: 'center',
+    },
+    quickServingChipActive: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+    },
+    quickServingChipText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    quickServingChipTextActive: {
+      color: colors.primary,
+      fontWeight: '700',
     },
   });
 

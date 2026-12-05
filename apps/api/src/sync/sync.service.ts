@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MutationType, OfflineMutationDto } from './dto/batch-sync.dto.js';
-import { DocumentCategory, calculateAge, getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
+import { DocumentCategory, getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
 import {
   calculateWorkoutExpenditure,
   BiomechanicalSetInput,
@@ -20,11 +20,164 @@ export interface BatchSyncResponse {
   syncedAt: string;
 }
 
+export interface PullSyncChanges {
+  measurements: any[];
+  workoutPlans: any[];
+  workoutLogs: any[];
+  mealSlots: any[];
+  foodItems: any[];
+  recipes: any[];
+  nutritionLogs: any[];
+  settings: any | null;
+}
+
+export interface PullSyncResponse {
+  serverTimestamp: string;
+  changes: PullSyncChanges;
+}
+
+const INITIAL_PULL_WINDOW_DAYS = 90;
+
 @Injectable()
 export class SyncService {
   private readonly logger = new Logger(SyncService.name);
 
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Restituisce snapshot iniziale (ultimi 90 giorni per log/misurazioni) oppure delta incrementale
+   * strettamente successivo a `since`, includendo eventuali tombstone (`deletedAt != null`).
+   */
+  async pullChanges(userId: string, since?: string): Promise<PullSyncResponse> {
+    const serverTimestamp = new Date().toISOString();
+
+    let sinceDate: Date | null = null;
+    if (since !== undefined) {
+      const parsed = new Date(since);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException('Parametro since non valido (atteso ISO-8601).');
+      }
+      sinceDate = parsed;
+    }
+
+    const deltaFilter = sinceDate
+      ? {
+          OR: [
+            { updatedAt: { gt: sinceDate } },
+            { createdAt: { gt: sinceDate } },
+            { deletedAt: { gt: sinceDate } },
+          ],
+        }
+      : null;
+
+    const initialCutoff = new Date(Date.now() - INITIAL_PULL_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+
+    const [
+      measurements,
+      workoutPlans,
+      workoutLogs,
+      mealSlots,
+      foodItems,
+      recipes,
+      nutritionLogs,
+      rawSettings,
+    ] = await Promise.all([
+      this.prisma.measurement.findMany({
+        where: deltaFilter
+          ? { userId, ...deltaFilter }
+          : { userId, deletedAt: null, recordedAt: { gte: initialCutoff } },
+        orderBy: deltaFilter ? { updatedAt: 'asc' } : [{ recordedAt: 'desc' }, { createdAt: 'desc' }],
+      }),
+      this.prisma.workoutPlan.findMany({
+        where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
+        include: {
+          workoutDays: {
+            orderBy: { orderIndex: 'asc' },
+            include: {
+              exercises: {
+                orderBy: { orderIndex: 'asc' },
+                include: { exercise: true },
+              },
+            },
+          },
+        },
+        orderBy: deltaFilter ? { updatedAt: 'asc' } : { createdAt: 'desc' },
+      }),
+      this.prisma.workoutLog.findMany({
+        where: deltaFilter
+          ? { userId, ...deltaFilter }
+          : { userId, deletedAt: null, date: { gte: initialCutoff } },
+        include: {
+          logExercises: {
+            include: {
+              logSets: {
+                orderBy: { orderIndex: 'asc' },
+              },
+            },
+          },
+        },
+        orderBy: deltaFilter ? { updatedAt: 'asc' } : { createdAt: 'desc' },
+      }),
+      this.prisma.mealSlot.findMany({
+        where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
+        orderBy: deltaFilter ? { updatedAt: 'asc' } : { slotOrder: 'asc' },
+      }),
+      this.prisma.foodItem.findMany({
+        where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
+        orderBy: deltaFilter ? { updatedAt: 'asc' } : { updatedAt: 'desc' },
+      }),
+      this.prisma.recipe.findMany({
+        where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
+        include: {
+          ingredients: {
+            include: { foodItem: true },
+          },
+        },
+        orderBy: deltaFilter ? { updatedAt: 'asc' } : { createdAt: 'desc' },
+      }),
+      this.prisma.nutritionLog.findMany({
+        where: deltaFilter
+          ? { userId, ...deltaFilter }
+          : { userId, deletedAt: null, loggedAt: { gte: initialCutoff } },
+        include: {
+          foodItem: true,
+          mealSlot: true,
+          recipe: true,
+        },
+        orderBy: deltaFilter ? { updatedAt: 'asc' } : { loggedAt: 'desc' },
+      }),
+      sinceDate
+        ? this.prisma.userSettings.findFirst({
+            where: { userId, updatedAt: { gt: sinceDate } },
+          })
+        : this.prisma.userSettings.findUnique({
+            where: { userId },
+          }),
+    ]);
+
+    let settings: Record<string, any> | null = null;
+    if (rawSettings) {
+      const { llmApiKey, ...safeSettings } = rawSettings as Record<string, any>;
+      settings = {
+        ...safeSettings,
+        hasApiKey: Boolean(llmApiKey),
+      };
+    }
+
+    return {
+      serverTimestamp,
+      changes: {
+        measurements,
+        workoutPlans,
+        workoutLogs,
+        mealSlots,
+        foodItems,
+        recipes,
+        nutritionLogs,
+        settings,
+      },
+    };
+  }
 
   /**
    * Limita clientUpdatedAt a serverNow + 5 minuti (clock skew guard).

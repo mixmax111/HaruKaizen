@@ -13,39 +13,85 @@ async function main() {
   console.log('🌱 [Seed] Avvio popolamento database idempotente HaruKaizen...');
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // 1. ACCOUNT ADMIN BASE — Rigorosamente con upsert
+  // 1. ACCOUNT ADMIN BASE — Sicuro per produzione (mai password hardcoded in prod)
   // ─────────────────────────────────────────────────────────────────────────────
-  const adminPassword = await bcrypt.hash('AdminSecurePass2026!', 10);
+  const isProduction = process.env.NODE_ENV === 'production';
+  const seedAdminEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase() || '';
+  const seedAdminPassword = process.env.SEED_ADMIN_PASSWORD || '';
 
-  // Admin Account (Unico utente di sistema pre-configurato)
-  const admin = await prisma.user.upsert({
-    where:  { email: 'admin@harukaizen.local' },
-    update: {
-      role: 'ADMIN',
-      passwordHash: adminPassword,
-    },
-    create: {
-      email:        'admin@harukaizen.local',
-      passwordHash: adminPassword,
-      authProvider: 'LOCAL',
-      role:         'ADMIN',
-      heightCm:     180,
-      birthDate:    new Date('1990-01-01'),
-      sex:          'M',
-      lifestyleMultiplier: 1.55,
-      userSettings: {
+  if (isProduction) {
+    if (seedAdminEmail && seedAdminPassword) {
+      if (seedAdminPassword.length < 12) {
+        throw new Error(
+          'SEED_ADMIN_PASSWORD deve contenere almeno 12 caratteri in produzione (NODE_ENV=production).',
+        );
+      }
+      const adminPasswordHash = await bcrypt.hash(seedAdminPassword, 12);
+      const admin = await prisma.user.upsert({
+        where: { email: seedAdminEmail },
+        update: {
+          role: 'ADMIN',
+          passwordHash: adminPasswordHash,
+        },
         create: {
-          timezone:       'Europe/Rome',
-          locale:         'it-IT',
-          targetWeightKg: 80,
-          coachTone:      'KAIZEN',
-          isDarkMode:     true,
+          email: seedAdminEmail,
+          passwordHash: adminPasswordHash,
+          authProvider: 'LOCAL',
+          role: 'ADMIN',
+          heightCm: 180,
+          birthDate: new Date('1990-01-01'),
+          sex: 'M',
+          lifestyleMultiplier: 1.55,
+          userSettings: {
+            create: {
+              timezone: 'Europe/Rome',
+              locale: 'it-IT',
+              targetWeightKg: 80,
+              coachTone: 'KAIZEN',
+              isDarkMode: false,
+            },
+          },
+        },
+      });
+      console.log(`✅ [Seed] Account amministratore di produzione configurato: ${admin.email}`);
+    } else {
+      console.log(
+        'ℹ️ [Seed] NODE_ENV=production senza SEED_ADMIN_EMAIL/SEED_ADMIN_PASSWORD: seed admin saltato.',
+      );
+    }
+  } else {
+    const devEmail = seedAdminEmail || 'admin@harukaizen.local';
+    const devPassword = seedAdminPassword || 'AdminSecurePass2026!';
+    const adminPasswordHash = await bcrypt.hash(devPassword, 10);
+
+    const admin = await prisma.user.upsert({
+      where: { email: devEmail },
+      update: {
+        role: 'ADMIN',
+        passwordHash: adminPasswordHash,
+      },
+      create: {
+        email: devEmail,
+        passwordHash: adminPasswordHash,
+        authProvider: 'LOCAL',
+        role: 'ADMIN',
+        heightCm: 180,
+        birthDate: new Date('1990-01-01'),
+        sex: 'M',
+        lifestyleMultiplier: 1.55,
+        userSettings: {
+          create: {
+            timezone: 'Europe/Rome',
+            locale: 'it-IT',
+            targetWeightKg: 80,
+            coachTone: 'KAIZEN',
+            isDarkMode: false,
+          },
         },
       },
-    },
-  });
-
-  console.log(`✅ [Seed] Account amministratore verificato: Admin (${admin.email})`);
+    });
+    console.log(`✅ [Seed] Account amministratore verificato: Admin (${admin.email})`);
+  }
 
   // ─────────────────────────────────────────────────────────────────────────────
   // 2. CATALOGO ESERCIZI (50+ Esercizi essenziali suddivisi per biomeccanica)
@@ -129,13 +175,7 @@ async function main() {
     const id = `seed-${ex.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
     await prisma.exercise.upsert({
       where: { id },
-      update: {
-        name:            ex.name,
-        category:        ex.category,
-        equipment:       ex.equipment,
-        defaultMetValue: ex.defaultMetValue,
-        isVerified:      true,
-      },
+      update: {},
       create: {
         id,
         name:            ex.name,
@@ -147,7 +187,7 @@ async function main() {
     });
     exerciseCount++;
   }
-  console.log(`✅ [Seed] Esercizi inseriti/aggiornati: ${exerciseCount}`);
+  console.log(`✅ [Seed] Esercizi verificati idempotentemente: ${exerciseCount}`);
 
   // ─────────────────────────────────────────────────────────────────────────────
   // 3. CIBI CERTIFICATI DI BASE (Verificati per 100g con Barcode univoci)
@@ -260,21 +300,7 @@ async function main() {
     const existing = await prisma.foodItem.findFirst({
       where: { barcode: food.barcode, userId: null, deletedAt: null },
     });
-    if (existing) {
-      await prisma.foodItem.update({
-        where: { id: existing.id },
-        data: {
-          name:         food.name,
-          calories100g: food.calories100g,
-          protein100g:  food.protein100g,
-          carbs100g:    food.carbs100g,
-          fat100g:      food.fat100g,
-          fiber100g:    food.fiber100g,
-          sodium100g:   food.sodium100g,
-          isVerified:   true,
-        },
-      });
-    } else {
+    if (!existing) {
       await prisma.foodItem.create({
         data: {
           barcode:      food.barcode,
@@ -292,7 +318,7 @@ async function main() {
     }
     foodCount++;
   }
-  console.log(`✅ [Seed] Cibi certificati inseriti/aggiornati: ${foodCount}`);
+  console.log(`✅ [Seed] Cibi certificati verificati idempotentemente: ${foodCount}`);
 
   console.log('\n🌸 [Seed] Mega-Sprint 13 Data Seeding completato con successo!');
 }

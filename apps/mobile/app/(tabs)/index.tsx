@@ -51,8 +51,11 @@ export default function MobileHomeOverviewScreen() {
   const {
     queue: offlineQueue,
     isSyncing: isOfflineSyncing,
+    isPulling,
+    lastPulledAt,
     initializeQueue,
-    flushQueue: flushOfflineQueue,
+    pullSyncChanges,
+    syncAll,
   } = useOfflineSyncStore();
 
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
@@ -70,8 +73,17 @@ export default function MobileHomeOverviewScreen() {
   });
 
   useEffect(() => {
-    initializeStore();
-    initializeQueue();
+    let active = true;
+    (async () => {
+      await Promise.all([initializeStore(), initializeQueue()]);
+      if (!active) return;
+      const net = await NetInfo.fetch();
+      const online = Boolean(net.isConnected && net.isInternetReachable !== false);
+      setIsConnected(online);
+      if (online) {
+        await syncAll().catch(() => null);
+      }
+    })();
 
     // Listener connettività di rete
     const unsubscribe = NetInfo.addEventListener((state) => {
@@ -79,7 +91,7 @@ export default function MobileHomeOverviewScreen() {
       setIsConnected(online);
       if (online) {
         processSyncQueue();
-        flushOfflineQueue();
+        syncAll();
       }
     });
 
@@ -102,24 +114,27 @@ export default function MobileHomeOverviewScreen() {
     }
 
     fetchLiveSummary();
-    return () => unsubscribe();
-  }, [initializeStore, initializeQueue, processSyncQueue, flushOfflineQueue]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [initializeStore, initializeQueue, processSyncQueue, pullSyncChanges, syncAll]);
 
   const totalPending =
     workoutQueue.length + photoQueue.length + nutritionQueue.length + offlineQueue.length;
 
-  const isAnySyncing = isSyncing || isOfflineSyncing;
+  const isAnySyncing = isSyncing || isOfflineSyncing || isPulling;
 
   const handleManualSync = async () => {
     await hapticFeedback.medium();
-    const [resLegacy, resOffline] = await Promise.all([
+    const [resLegacy, resSyncAll] = await Promise.all([
       processSyncQueue(),
-      flushOfflineQueue(),
+      syncAll(),
     ]);
     await hapticFeedback.success();
     Alert.alert(
       'Sincronizzazione completata',
-      `Registro locale: ${resLegacy.success} inviati, ${resLegacy.failed} in attesa.\nCoda offline: ${resOffline.synced} inviati, ${resOffline.failed} in attesa.`
+      `Registro locale: ${resLegacy.success} inviati, ${resLegacy.failed} in attesa.\nCoda offline: ${resSyncAll.push.synced} inviati, ${resSyncAll.push.failed} in attesa.\nAggiornamenti ricevuti: ${resSyncAll.pull.updated} aggiornati, ${resSyncAll.pull.deleted} rimossi.`
     );
   };
 
@@ -330,9 +345,10 @@ export default function MobileHomeOverviewScreen() {
                   ? 'Tutti gli eventi locali sono aggiornati'
                   : `${totalPending} elementi in attesa di invio`}
               </Text>
-              {lastSyncAt ? (
+              {lastSyncAt || lastPulledAt ? (
                 <Text style={styles.lastSyncText}>
-                  Ultimo aggiornamento: {new Date(lastSyncAt).toLocaleTimeString()}
+                  Ultimo aggiornamento:{' '}
+                  {new Date(lastPulledAt || lastSyncAt!).toLocaleTimeString()}
                 </Text>
               ) : null}
             </View>
@@ -388,7 +404,30 @@ export default function MobileHomeOverviewScreen() {
           </View>
         </View>
 
-        {/* 5. Azioni rapide */}
+        {/* 5. Coach AI & Insights */}
+        <TouchableOpacity
+          style={styles.coachCard}
+          onPress={() => {
+            hapticFeedback.light();
+            router.push('/insights' as any);
+          }}
+          activeOpacity={0.85}
+        >
+          <View style={styles.coachIconWrap}>
+            <SparklesIcon size={22} color={colors.primary} />
+          </View>
+          <View style={styles.coachTextWrap}>
+            <Text style={styles.coachTitle}>Coach AI</Text>
+            <Text style={styles.coachDesc}>
+              Report personalizzati, analisi settimanali e bozze piani
+            </Text>
+          </View>
+          <View style={styles.coachPill}>
+            <Text style={styles.coachPillText}>Apri</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* 6. Azioni rapide */}
         <Text style={styles.sectionHeader}>Azioni rapide</Text>
         <View style={styles.actionGrid}>
           <TouchableOpacity
@@ -755,6 +794,55 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.text,
       fontSize: 13,
       fontWeight: '600',
+    },
+    coachCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.cardBorderGlow,
+      padding: 16,
+      marginBottom: 20,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.8,
+      shadowRadius: 8,
+      elevation: 1,
+    },
+    coachIconWrap: {
+      width: 44,
+      height: 44,
+      borderRadius: 14,
+      backgroundColor: colors.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    coachTextWrap: {
+      flex: 1,
+    },
+    coachTitle: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    coachDesc: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+      lineHeight: 17,
+    },
+    coachPill: {
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+      borderRadius: 999,
+    },
+    coachPillText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '700',
     },
     sectionHeader: {
       color: colors.text,

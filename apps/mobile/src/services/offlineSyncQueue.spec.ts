@@ -36,6 +36,7 @@ vi.mock('@react-native-community/netinfo', () => ({
 vi.mock('./api', () => ({
   apiClient: {
     post: vi.fn(),
+    get: vi.fn(),
   },
   getAccessToken: vi.fn(async () => mockStorage['@harukaizen:auth_token'] || null),
 }));
@@ -45,12 +46,16 @@ import {
   OFFLINE_OUTBOX_STORAGE_KEY,
   AUTH_TOKEN_KEY,
   WINNER_RECORDS_STORAGE_KEY,
+  SYNC_PULL_CURSOR_KEY,
+  PULLED_SNAPSHOT_STORAGE_KEY,
+  EMPTY_PULLED_SNAPSHOT,
   subscribeToWinnerRecords,
 } from './offlineSyncQueue.js';
 import { apiClient } from './api.js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const mockApiPost = apiClient.post as ReturnType<typeof vi.fn>;
+const mockApiGet = apiClient.get as ReturnType<typeof vi.fn>;
 
 describe('Mobile OfflineSyncQueue Spec', () => {
   beforeEach(async () => {
@@ -63,6 +68,19 @@ describe('Mobile OfflineSyncQueue Spec', () => {
       isSyncing: false,
       lastSyncAt: null,
       lastSyncError: null,
+      lastPulledAt: null,
+      isPulling: false,
+      pulledSnapshot: {
+        ...EMPTY_PULLED_SNAPSHOT,
+        measurements: [],
+        workoutPlans: [],
+        workoutLogs: [],
+        mealSlots: [],
+        foodItems: [],
+        recipes: [],
+        nutritionLogs: [],
+        settings: null,
+      },
     });
   });
 
@@ -276,5 +294,182 @@ describe('Mobile OfflineSyncQueue Spec', () => {
     expect(remainingQueue[0].retryCount).toBe(1);
     expect(remainingQueue[1].id).toBe('nutri_concurrent_1');
     expect(remainingQueue[1].retryCount).toBe(0);
+  });
+
+  it('pullSyncChanges iniziale scarica lo snapshot completo, salva il cursore e persiste in AsyncStorage', async () => {
+    mockStorage[AUTH_TOKEN_KEY] = 'mock-bearer-token';
+
+    const t0 = '2026-12-05T10:00:00.000Z';
+    mockApiGet.mockResolvedValueOnce({
+      data: {
+        data: {
+          serverTimestamp: t0,
+          changes: {
+            measurements: [{ id: 'm1', weightKg: 76.5, deletedAt: null }],
+            workoutPlans: [{ id: 'wp1', name: 'Push Pull Legs', deletedAt: null }],
+            workoutLogs: [],
+            mealSlots: [{ id: 'ms1', name: 'Colazione', slotOrder: 0, deletedAt: null }],
+            foodItems: [{ id: 'fi1', name: 'Avena', calories100g: 370, deletedAt: null }],
+            recipes: [{ id: 'r1', name: 'Porridge', defaultServings: 1, deletedAt: null }],
+            nutritionLogs: [{ id: 'nl1', customFoodName: 'Mela', caloriesConsumed: 80, deletedAt: null }],
+            settings: { id: 'set1', goalType: 'MAINTENANCE', targetCalories: 2300 },
+          },
+        },
+      },
+    });
+
+    const pullRes = await useOfflineSyncStore.getState().pullSyncChanges();
+
+    expect(mockApiGet).toHaveBeenCalledWith('/sync/pull');
+    expect(pullRes).toEqual({
+      updated: 7,
+      deleted: 0,
+      serverTimestamp: t0,
+    });
+
+    const state = useOfflineSyncStore.getState();
+    expect(state.lastPulledAt).toBe(t0);
+    expect(state.isPulling).toBe(false);
+    expect(state.pulledSnapshot.measurements).toHaveLength(1);
+    expect(state.pulledSnapshot.recipes).toHaveLength(1);
+    expect(state.pulledSnapshot.nutritionLogs[0].customFoodName).toBe('Mela');
+    expect(state.pulledSnapshot.settings?.targetCalories).toBe(2300);
+
+    expect(AsyncStorage.setItem).toHaveBeenCalledWith(SYNC_PULL_CURSOR_KEY, t0);
+    expect(AsyncStorage.setItem).toHaveBeenCalledWith(
+      PULLED_SNAPSHOT_STORAGE_KEY,
+      expect.stringContaining('Porridge')
+    );
+
+    // Verifica ripristino da AsyncStorage tramite initializeQueue()
+    useOfflineSyncStore.setState({
+      lastPulledAt: null,
+      pulledSnapshot: { ...EMPTY_PULLED_SNAPSHOT },
+    });
+    await useOfflineSyncStore.getState().initializeQueue();
+    expect(useOfflineSyncStore.getState().lastPulledAt).toBe(t0);
+    expect(useOfflineSyncStore.getState().pulledSnapshot.foodItems[0].name).toBe('Avena');
+  });
+
+  it('pullSyncChanges incrementale invia since, unisce gli upsert e avanza il cursore senza perdere i record invariati', async () => {
+    mockStorage[AUTH_TOKEN_KEY] = 'mock-bearer-token';
+
+    const t1 = '2026-12-05T10:00:00.000Z';
+    const t2 = '2026-12-05T11:30:00.000Z';
+
+    useOfflineSyncStore.setState({
+      lastPulledAt: t1,
+      pulledSnapshot: {
+        ...EMPTY_PULLED_SNAPSHOT,
+        measurements: [{ id: 'm1', weightKg: 76.5, deletedAt: null }],
+        nutritionLogs: [
+          { id: 'nl1', customFoodName: 'Mela', caloriesConsumed: 80, deletedAt: null },
+          { id: 'nl2', customFoodName: 'Caffè', caloriesConsumed: 5, deletedAt: null },
+        ],
+        settings: { id: 'set1', goalType: 'CUT', targetCalories: 2000 },
+      },
+    });
+
+    mockApiGet.mockResolvedValueOnce({
+      data: {
+        serverTimestamp: t2,
+        changes: {
+          measurements: [
+            { id: 'm1', weightKg: 76.1, deletedAt: null }, // update esistente
+            { id: 'm2', weightKg: 76.0, deletedAt: null }, // nuovo record
+          ],
+          workoutPlans: [],
+          workoutLogs: [],
+          mealSlots: [],
+          foodItems: [],
+          recipes: [],
+          nutritionLogs: [
+            { id: 'nl3', customFoodName: 'Riso Basmati', caloriesConsumed: 350, deletedAt: null },
+          ],
+          settings: null, // nessuna modifica alle impostazioni -> deve preservare le precedenti
+        },
+      },
+    });
+
+    const pullRes = await useOfflineSyncStore.getState().pullSyncChanges();
+
+    expect(mockApiGet).toHaveBeenCalledWith('/sync/pull', { params: { since: t1 } });
+    expect(pullRes).toEqual({
+      updated: 3,
+      deleted: 0,
+      serverTimestamp: t2,
+    });
+
+    const state = useOfflineSyncStore.getState();
+    expect(state.lastPulledAt).toBe(t2);
+    expect(state.pulledSnapshot.measurements).toHaveLength(2);
+    expect(state.pulledSnapshot.measurements.find((m) => m.id === 'm1')?.weightKg).toBe(76.1);
+    expect(state.pulledSnapshot.nutritionLogs).toHaveLength(3);
+    expect(state.pulledSnapshot.settings?.targetCalories).toBe(2000);
+  });
+
+  it('pullSyncChanges rimuove i record con tombstone deletedAt valorizzato e syncAll esegue flush -> pull', async () => {
+    mockStorage[AUTH_TOKEN_KEY] = 'mock-bearer-token';
+
+    const t1 = '2026-12-05T10:00:00.000Z';
+    const t2 = '2026-12-05T12:00:00.000Z';
+
+    useOfflineSyncStore.setState({
+      lastPulledAt: t1,
+      pulledSnapshot: {
+        ...EMPTY_PULLED_SNAPSHOT,
+        recipes: [
+          { id: 'r1', name: 'Ricetta Da Eliminare', deletedAt: null },
+          { id: 'r2', name: 'Ricetta Attiva', deletedAt: null },
+        ],
+        nutritionLogs: [
+          { id: 'nl1', customFoodName: 'Log Cancellato', caloriesConsumed: 200, deletedAt: null },
+        ],
+      },
+    });
+
+    const callOrder: string[] = [];
+
+    const queuedId = await useOfflineSyncStore
+      .getState()
+      .enqueueMutation('CREATE_MEAL_SLOT', { name: 'Pre-Workout' }, 'slot_offline_1');
+
+    mockApiPost.mockImplementationOnce(async () => {
+      callOrder.push('POST:/sync/batch');
+      return {
+        data: {
+          results: [{ id: queuedId, status: 'SYNCED', serverId: 'srv-slot-1' }],
+          syncedAt: t2,
+        },
+      };
+    });
+
+    mockApiGet.mockImplementationOnce(async () => {
+      callOrder.push('GET:/sync/pull');
+      return {
+        data: {
+          serverTimestamp: t2,
+          changes: {
+            recipes: [{ id: 'r1', name: 'Ricetta Da Eliminare', deletedAt: t2 }],
+            nutritionLogs: [{ id: 'nl1', customFoodName: 'Log Cancellato', deletedAt: t2 }],
+            mealSlots: [{ id: 'srv-slot-1', clientSideId: queuedId, name: 'Pre-Workout', deletedAt: null }],
+            settings: null,
+          },
+        },
+      };
+    });
+
+    const syncResult = await useOfflineSyncStore.getState().syncAll();
+
+    expect(callOrder).toEqual(['POST:/sync/batch', 'GET:/sync/pull']);
+    expect(syncResult.push).toEqual({ synced: 1, failed: 0 });
+    expect(syncResult.pull).toEqual({ updated: 1, deleted: 2, serverTimestamp: t2 });
+
+    const state = useOfflineSyncStore.getState();
+    expect(state.queue).toHaveLength(0);
+    expect(state.lastPulledAt).toBe(t2);
+    expect(state.pulledSnapshot.recipes.map((r) => r.id)).toEqual(['r2']);
+    expect(state.pulledSnapshot.nutritionLogs).toHaveLength(0);
+    expect(state.pulledSnapshot.mealSlots).toHaveLength(1);
   });
 });

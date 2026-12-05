@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { BadRequestException } from '@nestjs/common';
 import { SyncService } from './sync.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MutationType, OfflineMutationDto } from './dto/batch-sync.dto.js';
@@ -13,17 +14,27 @@ describe('SyncService', () => {
       measurement: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
       },
       user: {
         findUnique: vi.fn(),
       },
+      userSettings: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+      workoutPlan: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
       nutritionLog: {
         findUnique: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
       },
       workoutLog: {
         findUnique: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
       },
       workoutLogExercise: {
@@ -40,16 +51,19 @@ describe('SyncService', () => {
       foodItem: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
       },
       mealSlot: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
       },
       recipe: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
       },
       recipeIngredient: {
@@ -458,6 +472,134 @@ describe('SyncService', () => {
           fatConsumed: null,
         }),
       });
+    });
+  });
+
+  describe('pullChanges (GET /sync/pull)', () => {
+    it('returns active initial snapshot with nested relations, 90-day cutoff, and sanitized settings when since is omitted', async () => {
+      mockPrisma.measurement.findMany.mockResolvedValueOnce([{ id: 'm-1', weightKg: 75 }]);
+      mockPrisma.workoutPlan.findMany.mockResolvedValueOnce([
+        { id: 'plan-1', name: 'Push Pull Legs', workoutDays: [{ id: 'd-1', exercises: [] }] },
+      ]);
+      mockPrisma.workoutLog.findMany.mockResolvedValueOnce([
+        { id: 'wlog-1', logExercises: [{ id: 'le-1', logSets: [] }] },
+      ]);
+      mockPrisma.mealSlot.findMany.mockResolvedValueOnce([{ id: 'slot-1', name: 'Colazione' }]);
+      mockPrisma.foodItem.findMany.mockResolvedValueOnce([{ id: 'food-1', name: 'Avena' }]);
+      mockPrisma.recipe.findMany.mockResolvedValueOnce([{ id: 'rec-1', ingredients: [] }]);
+      mockPrisma.nutritionLog.findMany.mockResolvedValueOnce([{ id: 'nlog-1', caloriesConsumed: 400 }]);
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: 'encrypted_secret_cipher',
+        coachTone: 'KAIZEN',
+        isDarkMode: false,
+      });
+
+      const res = await service.pullChanges('user-1');
+
+      expect(typeof res.serverTimestamp).toBe('string');
+      expect(Number.isNaN(new Date(res.serverTimestamp).getTime())).toBe(false);
+      expect(res.changes.measurements).toHaveLength(1);
+      expect(res.changes.workoutPlans).toHaveLength(1);
+      expect(res.changes.workoutLogs).toHaveLength(1);
+      expect(res.changes.mealSlots).toHaveLength(1);
+      expect(res.changes.foodItems).toHaveLength(1);
+      expect(res.changes.recipes).toHaveLength(1);
+      expect(res.changes.nutritionLogs).toHaveLength(1);
+      expect(res.changes.settings).toEqual({
+        id: 'set-1',
+        userId: 'user-1',
+        coachTone: 'KAIZEN',
+        isDarkMode: false,
+        hasApiKey: true,
+      });
+      expect(res.changes.settings?.llmApiKey).toBeUndefined();
+
+      expect(mockPrisma.measurement.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            userId: 'user-1',
+            deletedAt: null,
+            recordedAt: { gte: expect.any(Date) },
+          }),
+        }),
+      );
+      expect(mockPrisma.workoutPlan.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { userId: 'user-1', deletedAt: null },
+          include: {
+            workoutDays: {
+              orderBy: { orderIndex: 'asc' },
+              include: {
+                exercises: {
+                  orderBy: { orderIndex: 'asc' },
+                  include: { exercise: true },
+                },
+              },
+            },
+          },
+        }),
+      );
+      expect(mockPrisma.workoutLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: {
+            logExercises: {
+              include: {
+                logSets: {
+                  orderBy: { orderIndex: 'asc' },
+                },
+              },
+            },
+          },
+        }),
+      );
+      expect(mockPrisma.recipe.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: {
+            ingredients: {
+              include: { foodItem: true },
+            },
+          },
+        }),
+      );
+    });
+
+    it('returns incremental changes strictly after since including soft-deleted tombstones', async () => {
+      const since = '2026-12-01T10:00:00.000Z';
+      const expectedSinceDate = new Date(since);
+      const deletedLog = {
+        id: 'nlog-deleted',
+        deletedAt: new Date('2026-12-01T10:05:00.000Z'),
+      };
+
+      mockPrisma.nutritionLog.findMany.mockResolvedValueOnce([deletedLog]);
+      mockPrisma.userSettings.findFirst.mockResolvedValueOnce(null);
+
+      const res = await service.pullChanges('user-1', since);
+
+      expect(res.changes.nutritionLogs).toEqual([deletedLog]);
+      expect(res.changes.settings).toBeNull();
+
+      const nutritionQuery = mockPrisma.nutritionLog.findMany.mock.calls[0][0];
+      expect(nutritionQuery.where).toEqual({
+        userId: 'user-1',
+        OR: [
+          { updatedAt: { gt: expectedSinceDate } },
+          { createdAt: { gt: expectedSinceDate } },
+          { deletedAt: { gt: expectedSinceDate } },
+        ],
+      });
+      expect(nutritionQuery.where.deletedAt).toBeUndefined();
+      expect(mockPrisma.userSettings.findFirst).toHaveBeenCalledWith({
+        where: { userId: 'user-1', updatedAt: { gt: expectedSinceDate } },
+      });
+    });
+
+    it('rejects invalid since cursor with BadRequestException', async () => {
+      await expect(service.pullChanges('user-1', 'not-a-date')).rejects.toThrow(
+        BadRequestException,
+      );
     });
   });
 });

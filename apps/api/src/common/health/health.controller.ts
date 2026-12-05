@@ -1,21 +1,24 @@
-import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../decorators/public.decorator.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import net from 'net';
+import { RedisService } from '../redis/redis.service.js';
 
+@SkipThrottle()
 @Controller('health')
 export class HealthController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
+    @Optional() private readonly config?: ConfigService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   @Public()
   @Get()
   async check() {
     const start = performance.now();
-    let dbStatus = 'CONNECTED';
+    let dbStatus: 'CONNECTED' | 'DISCONNECTED' = 'CONNECTED';
 
     try {
       await this.prisma.$queryRaw`SELECT 1`;
@@ -24,8 +27,8 @@ export class HealthController {
     }
 
     const dbLatencyMs = +(performance.now() - start).toFixed(2);
-    const redisUrl = this.config.get<string>('REDIS_URL') || 'redis://localhost:6379';
-    const redisStatus = await this.checkRedisConnection(redisUrl);
+    const redisHealthy = this.redis ? await this.redis.ping() : false;
+    const redisStatus: 'CONNECTED' | 'DISCONNECTED' = redisHealthy ? 'CONNECTED' : 'DISCONNECTED';
 
     const payload = {
       status: dbStatus === 'CONNECTED' ? 'ok' : 'error',
@@ -42,37 +45,5 @@ export class HealthController {
     }
 
     return payload;
-  }
-
-  private async checkRedisConnection(url: string): Promise<'CONNECTED' | 'DEGRADED'> {
-    return new Promise((resolve) => {
-      try {
-        const parsed = new URL(url);
-        const host = parsed.hostname || 'localhost';
-        const port = Number(parsed.port) || 6379;
-
-        const socket = new net.Socket();
-        socket.setTimeout(150);
-
-        socket.on('connect', () => {
-          socket.destroy();
-          resolve('CONNECTED');
-        });
-
-        socket.on('timeout', () => {
-          socket.destroy();
-          resolve('DEGRADED');
-        });
-
-        socket.on('error', () => {
-          socket.destroy();
-          resolve('DEGRADED');
-        });
-
-        socket.connect(port, host);
-      } catch {
-        resolve('DEGRADED');
-      }
-    });
   }
 }

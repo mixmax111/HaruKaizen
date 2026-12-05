@@ -199,4 +199,36 @@ describe('Workout DTOs Validation Limits (Step 1 Security)', () => {
       expect(errorsNegative.some((e) => e.property === 'restSeconds')).toBe(true);
     });
   });
+
+  describe('UpdateWorkoutPlanDto', () => {
+    it('accepts partial update with valid nested workoutDays and rejects invalid nested sets', async () => {
+      const { UpdateWorkoutPlanDto } = await import('./plans/dto/update-workout-plan.dto.js');
+
+      const validPartial = plainToInstance(UpdateWorkoutPlanDto, {
+        name: 'Updated Plan',
+        isActive: false,
+      });
+      expect(await validate(validPartial)).toHaveLength(0);
+
+      const invalidNested = plainToInstance(UpdateWorkoutPlanDto, {
+        workoutDays: [
+          {
+            name: 'Day 1',
+            orderIndex: 1,
+            exercises: [
+              {
+                exerciseId: 'ex-1',
+                orderIndex: 1,
+                sets: 99,
+                repsTarget: '10',
+                restSeconds: 90,
+              },
+            ],
+          },
+        ],
+      });
+      const errors = await validate(invalidNested);
+      expect(errors.length).toBeGreaterThan(0);
+    });
+  });
 });

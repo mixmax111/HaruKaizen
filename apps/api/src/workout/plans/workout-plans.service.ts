@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateWorkoutPlanDto } from './dto/create-workout-plan.dto.js';
+import { UpdateWorkoutPlanDto } from './dto/update-workout-plan.dto.js';
 import { mapPublicWorkoutPlan } from './dto/public-workout-plan.dto.js';
 
 @Injectable()
@@ -104,6 +105,70 @@ export class WorkoutPlansService {
     }
 
     return plan;
+  }
+
+  async update(userId: string, id: string, dto: UpdateWorkoutPlanDto) {
+    const plan = await this.prisma.workoutPlan.findUnique({ where: { id } });
+    if (!plan || plan.deletedAt) {
+      throw new NotFoundException('Scheda di allenamento non trovata.');
+    }
+    if (plan.userId !== userId) {
+      throw new ForbiddenException('Non puoi modificare questa scheda.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      if (dto.isActive === true) {
+        await tx.workoutPlan.updateMany({
+          where: { userId, isActive: true, id: { not: id } },
+          data: { isActive: false },
+        });
+      }
+
+      if (dto.workoutDays !== undefined) {
+        await tx.workoutDay.deleteMany({
+          where: { workoutPlanId: id },
+        });
+      }
+
+      return tx.workoutPlan.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined && { name: dto.name }),
+          ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+          ...(dto.isPublic !== undefined && { isPublic: dto.isPublic }),
+          ...(dto.workoutDays !== undefined && {
+            workoutDays: {
+              create: dto.workoutDays.map((day) => ({
+                name: day.name,
+                orderIndex: day.orderIndex,
+                exercises: {
+                  create: day.exercises.map((ex) => ({
+                    exerciseId: ex.exerciseId,
+                    orderIndex: ex.orderIndex,
+                    sets: ex.sets,
+                    repsTarget: ex.repsTarget,
+                    weightTarget: ex.weightTarget,
+                    restSeconds: ex.restSeconds,
+                    notes: ex.notes,
+                  })),
+                },
+              })),
+            },
+          }),
+        },
+        include: {
+          workoutDays: {
+            orderBy: { orderIndex: 'asc' },
+            include: {
+              exercises: {
+                orderBy: { orderIndex: 'asc' },
+                include: { exercise: true },
+              },
+            },
+          },
+        },
+      });
+    });
   }
 
   async activate(userId: string, id: string) {
