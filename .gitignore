@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # 🌸 HaruKaizen — Monorepo Master Git Ignore
 # ─────────────────────────────────────────────────────────────────────────────
-# Stack: Next.js 16 (Web), NestJS (API), React Native / Expo SDK 52 (Mobile)
+# Stack: Next.js 16 (Web), NestJS (API), React Native / Expo SDK 58 (Mobile)
 # Architettura: Monorepo npm workspaces, Docker, PostgreSQL, Redis, Offline-First
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -171,7 +171,7 @@ prisma/generated/
 apps/api/prisma/generated/
 
 # =============================================================================
-# 8. MOBILE APP — React Native & Expo SDK 52 (apps/mobile)
+# 8. MOBILE APP — React Native & Expo SDK 58 (apps/mobile)
 # =============================================================================
 # Expo CLI & Metro Bundler
 .expo/

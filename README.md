@@ -3,7 +3,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-v22%2B-339933?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16_Turbopack-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
 [![NestJS](https://img.shields.io/badge/NestJS-12-E0234E?style=for-the-badge&logo=nestjs&logoColor=white)](https://nestjs.com/)
-[![React Native](https://img.shields.io/badge/Expo-SDK_52-000020?style=for-the-badge&logo=expo&logoColor=white)](https://expo.dev/)
+[![React Native](https://img.shields.io/badge/Expo-SDK_58-000020?style=for-the-badge&logo=expo&logoColor=white)](https://expo.dev/)
 [![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?style=for-the-badge&logo=prisma&logoColor=white)](https://www.prisma.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17_Alpine-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Redis](https://img.shields.io/badge/Redis-7_Alpine-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
@@ -11,10 +11,11 @@
 > **"La trasformazione fisica non è un evento isolato, ma la somma di costanti miglioramenti quotidiani."**  
 > *Haru* (春, primavera e rinascita) incontra *Kaizen* (改善, miglioramento continuo).
 
-**HaruKaizen** è una piattaforma self-hosted per il monitoraggio del fitness, della nutrizione e della ricomposizione corporea, concepita per funzionare su server o computer personale:
-- 🚫 **Nessun abbonamento né paywall**: tutte le funzionalità applicative (motore macro, ricette custom, live logger, telemetria biometrica) sono libere da restrizioni commerciali.
-- 🔒 **Controllo dei dati**: il database PostgreSQL risiede sulla tua infrastruttura.
-- 🥗 **Conta Calorie PURO**: calcolo deterministico basato su fisiologia energetica con protezione per gruppi speciali.
+**HaruKaizen** è una piattaforma self-hosted per il monitoraggio del fitness, della nutrizione e della ricomposizione corporea, concepita per funzionare su server personale, NAS o computer domestico:
+- 🚫 **100% gratuito, nessun paywall**: tutte le funzionalità applicative (motore macro, ricette custom, live gym logger, telemetria biometrica, BYOK AI) sono libere da restrizioni commerciali o pubblicità.
+- 🔒 **Controllo sovrano dei dati**: il database PostgreSQL, Redis e i documenti caricati risiedono sulla tua infrastruttura.
+- 🥗 **Conta Calorie PURO**: calcolo deterministico basato su fisiologia energetica (Mifflin-St Jeor + dispendio ACSM netto) con tutele per gruppi speciali.
+- 🌿 **UI Soft & Zen**: tema Light-first (*Washi & Matcha*) e tema Dark (*Zen Charcoal*) su Web e Mobile.
 
 > [!CAUTION]
 > ### ⚠️ Disclaimer Medico e Sanitario
@@ -26,14 +27,16 @@
 
 ## 📊 Stato del Progetto
 
-Il progetto è attualmente in fase **Beta per il backend/web** e **Alpha per il client mobile**:
+Sul branch `main` (consolidato con l'integrazione Docker/Sync/Security) la piattaforma si presenta nel seguente stato reale:
 
-| Modulo / Applicazione | Canale | Stato Attuale | Note di Maturità |
+| Modulo / Applicazione | Canale | Stato Attuale | Capacità Reali su `main` |
 |---|---|:---:|---|
-| **Backend API (`apps/api`)** | REST NestJS | **Beta** | Motore TDEE, calcolo biomeccanico, gestione ricette e slot pasto, rate limiting Open Food Facts, export dati e cancellazione account. |
-| **Frontend Web (`apps/web`)** | Next.js 16 | **Beta** | Dashboard telemetry, gestione pasti dinamici, modal ricette e quick add, live gym logger. |
-| **App Mobile (`apps/mobile`)** | React Native / Expo | **Alpha** | Scanner barcode (via proxy backend), visualizzazione log, accodamento outbox su `AsyncStorage`. Sincronizzazione solo PUSH verso server (manca PULL). *SQLite locale e query diretta a OFF sono pianificate (vedi ROADMAP.md).* |
-| **Libreria Condivisa (`packages/shared`)** | TypeScript | **Stabile** | Motore deterministico TDEE, ripartizione macronutrienti, formule di bilancio calorico e calcolo ricette. |
+| **Backend API (`apps/api`)** | NestJS 12 / Prisma 7 | **Beta Avanzata** | Motore TDEE & bilancio calorico, dispendio gym ACSM, ricette e slot pasto dinamici, lookup Open Food Facts / USDA, Redis condiviso (cache alimenti + `ThrottlerGuard` distribuito + rotazione/revoca refresh token `auth:rt:${jti}`), `POST /api/v1/sync/batch` + `GET /api/v1/sync/pull`, `PATCH /api/v1/workout/plans/:id`, asset `.md` AI Coach inclusi in `dist/`, seed sicuro per produzione, export GDPR e cancellazione account. |
+| **Frontend Web (`apps/web`)** | Next.js 16.3.8 / React 19 | **Beta Avanzata** | UI Soft & Zen Light/Dark, reverse proxy App Router `/api/v1/[...path]`, `/register` con peso iniziale, dashboard telemetria, diario nutrizionale, modal ricette/quick-add/CoW, `WorkoutPlanBuilderModal` manuale e live gym logger, galleria progressi autenticata (`/progress`), `/insights` BYOK AI Coach & documenti PDF Semi-RAG, import/export CSV/XLSX/JSON. |
+| **App Mobile (`apps/mobile`)** | Expo SDK 58 (`~58.1.1`) / RN `0.88.1` | **Beta Iniziale** | UI Soft & Zen Light/Dark, lookup diretto Open Food Facts con sync delta, coda offline `AsyncStorage` con Push + Pull (`GET /api/v1/sync/pull`), `RecipeEditorModal` nativo, schermata `/insights` Coach AI, scanner barcode, live workout logger e timer di riposo. *(Nota: persistenza `expo-sqlite` + FTS5, modalità Standalone zero-server per Play Store, toggle `Simple ↔ Avanzata` e QR Code Pairing sono **pianificati negli Sprint 1–2**).* |
+| **Libreria Condivisa (`packages/shared`)** | TypeScript | **Stabile** | Motore deterministico TDEE, ripartizione macronutrienti, bilancio calorico, calcolatore ricette, spesa energetica gym ACSM, state machine timer di riposo, regole di idoneità clinica e risoluzione peso a cascata (60/60 test passati). |
+
+> 📌 **Pianificazione completa e tracciamento sprint**: consulta [`docs/full-development-plan-objective.md`](docs/full-development-plan-objective.md), [`docs/sprints/STATUS.md`](docs/sprints/STATUS.md) e [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
@@ -41,32 +44,32 @@ Il progetto è attualmente in fase **Beta per il backend/web** e **Alpha per il 
 1. [Prerequisiti di Sistema](#-1-prerequisiti-di-sistema)
 2. [Installazione e Setup Iniziale](#-2-installazione-e-setup-iniziale)
 3. [Configurazione dell'Ambiente (.env)](#-3-configurazione-dellambiente-env)
-4. [Inizializzazione del Database (Prisma)](#-4-inizializzazione-del-database-prisma)
+4. [Inizializzazione e Manutenzione del Database (Prisma)](#-4-inizializzazione-e-manutenzione-del-database-prisma)
 5. [Guida all'Avvio: Sviluppo Locale](#-5-guida-allavvio-sviluppo-locale)
 6. [Guida al Deployment: Produzione & VPS](#-6-guida-al-deployment-produzione--vps)
-7. [App Mobile (Expo Go & APK)](#-7-app-mobile-expo-go--apk)
+7. [App Mobile (Expo SDK 58)](#-7-app-mobile-expo-sdk-58)
 8. [Verifica e Controllo Qualità](#-8-verifica-e-controllo-qualità)
 9. [Privacy Onesta e Flussi di Rete](#-9-privacy-onesta-e-flussi-di-rete)
-10. [Attribuzioni Dati & Licenze](#-10-attribuzioni-dati--licenze)
+10. [Attribuzioni Dati & Licenza](#-10-attribuzioni-dati--licenza)
 
 ---
 
 ## 🛠️ 1. Prerequisiti di Sistema
 
-- **Node.js**: versione `v22.x LTS` o superiore (con `npm` v10+).
-- **Docker & Docker Compose**: Compose v2 per gestire i container di PostgreSQL e Redis.
-- **Git**: per la clonazione e l'aggiornamento del repository.
+- **Node.js**: versione `v22.x LTS` o superiore (testato su `v22.23.5`, con `npm` v10+). Il file `.npmrc` alla radice imposta `legacy-peer-deps=true` per la compatibilità del monorepo.
+- **Docker & Docker Compose**: Compose v2 per PostgreSQL 17 Alpine, Redis 7 Alpine e lo stack containerizzato.
+- **Git**: per clonazione e aggiornamenti sul branch `main`.
 
 ---
 
 ## 📥 2. Installazione e Setup Iniziale
 
 ```bash
-# 1. Clona il repository
-git clone https://github.com/mix_max111/harukaizen.git
-cd harukaizen
+# 1. Clona il repository ufficiale
+git clone https://github.com/mixmax111/HaruKaizen.git
+cd HaruKaizen
 
-# 2. Installa le dipendenze di tutti i workspace monorepo
+# 2. Installa le dipendenze di tutti i workspace monorepo (esegue anche prisma generate via postinstall)
 npm install
 ```
 
@@ -76,13 +79,20 @@ Il comando `npm install` alla radice collega automaticamente `apps/api`, `apps/w
 
 ## ⚙️ 3. Configurazione dell'Ambiente (.env)
 
-Copia i file di esempio per ciascun workspace:
+Il repository distingue due template principali alla radice:
+- **`.env.example`**: pensato per sviluppo **bare-metal** (`npm run dev`) abbinato ai container di supporto di `docker-compose.yml` (PostgreSQL su `127.0.0.1:5433`, Redis su `127.0.0.1:6379`, Web su `http://localhost:3001`).
+- **`.env.local.example`**: pensato per lo **stack Docker completo** `docker-compose.local.yml` (PostgreSQL su `127.0.0.1:5432`, Redis su `127.0.0.1:6379`, API su `8002`, Web su `http://localhost:3000`, `INTERNAL_API_URL=http://api:8080/api/v1`).
+
+Copia i template adatti al tuo scenario:
 
 ```bash
-# File root (per Docker Compose e CLI Prisma)
-cp .env.local.example .env
+# Per sviluppo bare-metal con docker-compose.yml (PG 5433):
+cp .env.example .env
 
-# File specifici per applicazione
+# Oppure per stack Docker completo con docker-compose.local.yml (PG 5432):
+# cp .env.local.example .env
+
+# File specifici per workspace (se avvii i servizi bare-metal senza root .env completo)
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env
 cp apps/mobile/.env.example apps/mobile/.env
@@ -92,21 +102,25 @@ cp apps/mobile/.env.example apps/mobile/.env
 
 | Variabile | Workspace | Scopo e Descrizione | Valore Consigliato / Esempio |
 |---|---|---|---|
-| `PORT` | API | Porta interna su cui ascolta il server HTTP NestJS. | `8002` (dev) / `8080` (container) |
-| `DATABASE_URL` | Root, API | Stringa di connessione PostgreSQL per Prisma e NestJS. | `postgresql://user:pass@localhost:5432/harukaizen_db?schema=public` |
-| `REDIS_URL` | API | Indirizzo dell'istanza Redis usata per la cache degli alimenti. | `redis://localhost:6379` |
-| `WEB_ORIGIN` | API | URL autorizzato per le chiamate CORS dal frontend web. | `http://localhost:3000` (dev) / `https://tuodominio.it` |
-| `JWT_SECRET` | API | Chiave simmetrica per la firma degli access token (min 32 caratteri). | Generare con `openssl rand -hex 32` |
-| `JWT_REFRESH_SECRET` | API | Chiave per i refresh token (deve essere diversa da `JWT_SECRET`). | Generare con `openssl rand -hex 32` |
-| `ENCRYPTION_KEY` | API | Chiave AES-256-GCM (esattamente 64 caratteri hex = 32 byte) per cifrare a riposo le chiavi API BYOK. | Generare con `openssl rand -hex 32` |
-| `ALTCHA_HMAC_KEY` | API | Segreto HMAC per la verifica dei captcha proof-of-work (min 16 caratteri). | Generare stringa casuale robusta |
-| `OFF_CONTACT_EMAIL` | API | Email inserita nell'header `User-Agent` inviato a Open Food Facts. | `tuaemail@dominio.it` |
-| `OFF_PRODUCT_RATE_LIMIT`| API | Massimo numero di richieste/minuto verso Open Food Facts per lettura prodotti. | `15` (default prudente) |
-| `OFF_SEARCH_RATE_LIMIT` | API | Massimo numero di ricerche/minuto verso Open Food Facts. | `10` (default) |
-| `USDA_API_KEY` | API | *(Opzionale)* Chiave API USDA FoodData Central per fallback cibi USA. | Default `DEMO_KEY` |
-| `COOKIE_SECURE` | API | Imposta il flag `Secure` sui cookie di refresh (abilitare in HTTPS). | `false` (dev locale) / `true` (produzione) |
-| `NEXT_PUBLIC_API_URL` | Web | Endpoint REST esposto al browser per le chiamate API. | `http://localhost:8002/api/v1` |
-| `EXPO_PUBLIC_API_URL` | Mobile | Endpoint REST raggiungibile dallo smartphone (usare IP locale Wi-Fi). | `http://192.168.1.X:8002/api/v1` |
+| `PORT` | API | Porta di ascolto del server HTTP NestJS. | `8002` (dev) / `8080` (container) |
+| `DATABASE_URL` | Root, API | Stringa PostgreSQL per Prisma e NestJS. | `postgresql://harukaizen:...@127.0.0.1:5433/harukaizen_db?schema=public` (`5432` in `local.yml`) |
+| `SHADOW_DATABASE_URL` | Root | *(Opzionale)* DB shadow usato da `prisma migrate diff` / `migrate dev`. | `postgresql://harukaizen:...@127.0.0.1:5433/harukaizen_shadow_db?schema=public` |
+| `REDIS_URL` | API | Istanza Redis usata per **cache alimenti**, **rate limiting distribuito (`ThrottlerGuard`)** e **rotazione/revoca refresh token (`auth:rt:${jti}`)**. | `redis://127.0.0.1:6379` (dev) / `redis://redis:6379` (Docker) |
+| `WEB_ORIGIN` | API | Origine frontend autorizzata per CORS e cookie HTTPS. | `http://localhost:3001` (bare-metal) / `http://localhost:3000` (Docker) / `https://tuodominio.it` |
+| `INTERNAL_API_URL` | Web | URL interno usato dal proxy App Router Next.js (`/api/v1/[...path]`) lato server. | `http://127.0.0.1:8002/api/v1` (bare-metal) / `http://api:8080/api/v1` (Docker) |
+| `NEXT_PUBLIC_API_URL` | Web | Fallback URL REST (porta `8002`). Il browser comunica via `/api/v1`. | `http://localhost:8002/api/v1` |
+| `EXPO_PUBLIC_API_URL` | Mobile | Endpoint REST raggiungibile dallo smartphone (IP LAN o HTTPS). | `http://192.168.1.X:8002/api/v1` |
+| `JWT_SECRET` | API | Chiave simmetrica firma access token (min 32 caratteri). | Generare con `openssl rand -hex 32` |
+| `JWT_REFRESH_SECRET` | API | Chiave per i refresh token (diversa da `JWT_SECRET`, min 32 caratteri). | Generare con `openssl rand -hex 32` |
+| `ENCRYPTION_KEY` | API | Chiave AES-256-GCM (esattamente 64 caratteri hex = 32 byte) per cifrare le chiavi AI BYOK. | Generare con `openssl rand -hex 32` |
+| `ALTCHA_HMAC_KEY` | API | Segreto HMAC per captcha proof-of-work ALTCHA (min 16 caratteri; il fallback dev è rifiutato se `NODE_ENV=production`). | Generare con `openssl rand -hex 32` |
+| `SEED_ADMIN_EMAIL` | Root / API | *(Opzionale in dev; richiesto in prod per creare l'admin)* Email dell'account admin iniziale creato da `prisma/seed.ts`. | `admin@tuodominio.it` |
+| `SEED_ADMIN_PASSWORD` | Root / API | *(Opzionale in dev; obbligatorio >= 12 caratteri con `SEED_ADMIN_EMAIL` in prod)* Password dell'account admin iniziale. | Stringa robusta (>= 12 caratteri) |
+| `OFF_CONTACT_EMAIL` | API | *(Opzionale)* Email inserita nello `User-Agent` verso Open Food Facts. | `support@harukaizen.local` |
+| `OFF_PRODUCT_RATE_LIMIT` | API | *(Opzionale)* Richieste/minuto massime verso OFF per barcode (default `15`). | `15` |
+| `OFF_SEARCH_RATE_LIMIT` | API | *(Opzionale)* Ricerche/minuto massime verso OFF (default `10`). | `10` |
+| `USDA_API_KEY` | API | *(Opzionale)* Chiave USDA FoodData Central (default `DEMO_KEY`). | La tua API Key USDA |
+| `COOKIE_SECURE` | API | *(Opzionale)* Forza flag `Secure` sui cookie di refresh (`true` sotto HTTPS; auto-rilevato anche da `NODE_ENV=production` + `WEB_ORIGIN` HTTPS). | `false` (locale HTTP) / `true` (HTTPS) |
 
 > [!WARNING]
 > ### 🔑 Gestione Critica di `ENCRYPTION_KEY`
@@ -114,253 +128,237 @@ cp apps/mobile/.env.example apps/mobile/.env
 > ```bash
 > openssl rand -hex 32
 > ```
-> **Non modificare né smarrire questo valore dopo il primo avvio**: la perdita di `ENCRYPTION_KEY` rende permanentemente illeggibili tutte le chiavi AI degli utenti salvate a database.
+> **Non modificare né smarrire questo valore dopo il primo avvio**: la perdita di `ENCRYPTION_KEY` rende permanentemente illeggibili tutte le chiavi AI BYOK salvate nel database.
 
 ---
 
 ## 🗄️ 4. Inizializzazione e Manutenzione del Database (Prisma)
 
-HaruKaizen gestisce il versionamento dello schema PostgreSQL tramite migrazioni dichiarative di Prisma (`prisma/migrations/`).
+HaruKaizen utilizza esclusivamente **migrazioni formali Prisma** (`prisma/migrations/`, a partire dalla baseline `0_init` e successive incrementali come `20261118120900_add_calorie_model_v2`).
 
-### A. Installazione Pulita (Fresh Setup)
-Per una nuova istanza (o primo avvio in assoluto su container o database vuoto):
+> [!IMPORTANT]
+> **Utilizzare sempre `npm run db:migrate:deploy`** (in deploy/CI) e `npx prisma migrate dev` (durante lo sviluppo di nuove modifiche a `schema.prisma`).  
+> **NON usare mai `npm run db:push`** su ambienti condivisi, di staging o di produzione, per evitare drift dello schema e perdita della cronologia `_prisma_migrations`.  
+> Nei container Docker (`apps/api/docker-entrypoint.sh`), l'avvio dell'API esegue automaticamente `prisma migrate deploy` seguito da `tsx prisma/seed.ts`.
+
+### A. Installazione Pulita (Fresh Setup bare-metal)
 
 ```bash
 # 1. Genera i tipi TypeScript del client Prisma
 npm run db:generate
 
-# 2. Applica le migrazioni strutturali a partire dalla baseline 0_init
+# 2. Applica le migrazioni strutturali formali
 npm run db:migrate:deploy
 
-# 3. Popola il database con utente admin, catalogo esercizi e alimenti certificati
+# 3. Popola il database in modo idempotente (esercizi, alimenti certificati e admin secondo le regole prod/dev)
 npm run db:seed
 ```
 
-### B. Aggiornamento di un'Istanza Esistente (Update / Deploy di Nuove Release)
+### B. Aggiornamento di un'Istanza Legacy (Transizione da vecchio `db push` a `0_init`)
 
-#### 1. Transizione da ambiente legacy creato con `db push` (Adozione della Baseline `0_init`)
-Se l'istanza di database è stata originariamente inizializzata tramite `prisma db push` o script manuali, l'esecuzione diretta di `prisma migrate dev` o `prisma migrate deploy` fallirà con l'errore:
-> `P3005: The database schema is not empty. Read more about how to baseline an existing production database: https://pris.ly/d/migrate-baseline`
-
-Questo avviene perché Prisma Migrate richiede un registro storico coerente nella tabella `_prisma_migrations` e rileva tabelle già presenti senza traccia di migrazioni applicate. La procedura di baselining certificata risolve questo stato:
+Se un database storico era stato creato prima dell'adozione delle migrazioni formali, `prisma migrate deploy` può restituire `P3005: The database schema is not empty`. In quel caso, esegui il baselining certificato una sola volta:
 
 ```bash
-# 1. Backup preventivo obbligatorio del database
+# 1. Backup preventivo obbligatorio
 pg_dump -U harukaizen -h localhost -d harukaizen_db -Fc -f backup_pre_baseline.dump
 
-# 2. Se l'istanza include l'enum SetType non canonico ('DROP'), applicare lo script SQL dedicato:
-psql -U harukaizen -h localhost -d harukaizen_db -f scripts/migrate-settype.sql
+# 2. Se l'istanza include il vecchio valore enum SetType 'DROP', normalizzarlo con lo script Node dedicato
+#    (si connette a localhost:5432 al database passato come argomento)
+node scripts/migrate-settype.cjs harukaizen_db
 
-# 3. Rimozione MIRATA delle sole migrazioni obsolete di ottobre da _prisma_migrations:
-#    (Necessario SOLO prima della baseline se la tabella contiene i vecchi riferimenti 'add_ai_rag_sandbox' o 'add_offline_sync_idempotency')
-#    ⚠️ ATTENZIONE: Questo comando NON va MAI eseguito su un database già migrato (ad es. dopo aver applicato 0_init o calorie_model_v2)!
+# 3. Rimozione MIRATA di sole vecchie voci di ottobre da _prisma_migrations
+#    ⚠️ NON eseguire MAI su database già baselined/migrati dopo 0_init!
 psql -U harukaizen -h localhost -d harukaizen_db -c "DELETE FROM \"_prisma_migrations\" WHERE \"migration_name\" IN ('20261020225712_add_ai_rag_sandbox', '20261021001500_add_offline_sync_idempotency');"
 
-# 4. Registra la baseline 0_init come già applicata (operazione da eseguire una sola volta):
+# 4. Registra la baseline 0_init come già applicata e deploya le successive
 npx prisma migrate resolve --applied 0_init
-
-# 5. Applica le migrazioni incrementali successive (es. calorie_model_v2):
-npx prisma migrate deploy
-
-# 6. Verifica lo stato di perfetto allineamento:
-npm run db:migrate:status
-# Risultato atteso: "Database schema is up to date!"
-```
-
-#### 2. Deploy ordinario di aggiornamenti successivi
-Una volta adottata la baseline, gli aggiornamenti di release seguono il flusso standard transazionale:
-
-```bash
-# 1. Backup preventivo
-pg_dump -U harukaizen -h localhost -d harukaizen_db -Fc -f backup_release.dump
-
-# 2. Aggiorna dipendenze e genera client Prisma aggiornato
-npm install
-npm run db:generate
-
-# 3. Applica le nuove migrazioni in modo transazionale
 npm run db:migrate:deploy
-
-# 4. Verifica lo stato di allineamento delle migrazioni
 npm run db:migrate:status
 ```
 
-### Seeding Iniziale (`npm run db:seed`)
-Il comando `npm run db:seed` inserisce nel database in modo idempotente:
-- L'utente amministratore predefinito: `admin@harukaizen.local` con password `AdminSecurePass2026!`.
-- Il catalogo di esercizi con categoria e valore MET standard.
-- Alimenti base certificati con composizione nutrizionale di esempio.
-
-> [!CAUTION]
-> **Sicurezza in Produzione**: Se esegui `npm run db:seed` su un server accessibile da terzi, **cambia immediatamente la password dell'amministratore** dal profilo dopo il primo accesso. Non lasciare mai la password di default.
+### Seeding Idempotente (`prisma/seed.ts`)
+`npm run db:seed` (eseguito anche all'avvio del container API) è idempotente e popola:
+- **58 esercizi verificati** con categoria biomeccanica, attrezzatura e valore MET standard.
+- **10 alimenti certificati (`CERTIFIED_SEED`)** con valori per 100 g e barcode univoci.
+- **Account Amministratore (Production-Safe)**:
+  - Con **`NODE_ENV=production`**: **salta** la creazione di qualsiasi utente admin di default a meno che non siano impostate entrambe le variabili `SEED_ADMIN_EMAIL` e `SEED_ADMIN_PASSWORD` (minimo **12 caratteri**). Nessuna password hardcoded viene creata in produzione.
+  - Con **`NODE_ENV !== 'production'`**: crea o verifica l'utente `SEED_ADMIN_EMAIL || admin@harukaizen.local` con `SEED_ADMIN_PASSWORD || AdminSecurePass2026!`.
 
 ---
 
 ## 💻 5. Guida all'Avvio: Sviluppo Locale
 
-### 1. Avvia PostgreSQL e Redis su Docker
-```bash
-docker compose -f docker-compose.local.yml up -d postgres redis
-```
+### Opzione A: Sviluppo Hot-Reload Bare-Metal (`docker-compose.yml`)
 
-### 2. Avvia le applicazioni in modalità sviluppo (Hot-Reload)
-Puoi avviare Backend e Web contemporaneamente:
+Avvia solo PostgreSQL (`127.0.0.1:5433`) e Redis (`127.0.0.1:6379`) in container e lancia le app in locale:
+
 ```bash
+# 1. Avvia infrastruttura dev (PG 5433 + Redis 6379)
+docker compose up -d
+
+# 2. Applica migrazioni e seed
+npm run db:migrate:deploy
+npm run db:seed
+
+# 3. Avvia Backend (8002) e Web (3001) insieme
 npm run dev
 ```
 
-Oppure in finestre di terminale separate:
+Porte locali in modalità hot-reload bare-metal:
+- **Frontend Web**: `http://localhost:3001` (`next dev -p 3001`, imposta `WEB_ORIGIN="http://localhost:3001"` e `INTERNAL_API_URL="http://127.0.0.1:8002/api/v1"`).
+- **Backend API**: `http://localhost:8002/api/v1` (Healthcheck: `http://localhost:8002/api/v1/health`).
+- **Metro Bundler Mobile**: `npm run dev:mobile:clean` (`http://localhost:8081`).
+
+### Opzione B: Stack Locale Tutto in Docker (`docker-compose.local.yml`)
+
 ```bash
-# Terminale 1 — Backend NestJS
-npm run dev:api          # Ascolta su http://localhost:8002
-
-# Terminale 2 — Frontend Web Next.js (Turbopack)
-npm run dev:web          # Ascolta su http://localhost:3000 (o 3001)
-
-# Terminale 3 — Metro Bundler Mobile (Expo)
-npm run dev:mobile:clean # Ascolta su http://localhost:8081
+cp .env.local.example .env
+docker compose -f docker-compose.local.yml up -d --build
 ```
+
+In questa modalità l'intero stack gira in container:
+- **Frontend Web**: `http://localhost:3000` (porta mappata `3000:3000`)
+- **Backend API**: `http://localhost:8002/api/v1` (mappata `8002:8080`, con `prisma migrate deploy` + `seed.ts` automatici all'avvio)
+- **PostgreSQL 17**: `127.0.0.1:5432` (bind esclusivo su loopback)
+- **Redis 7**: `127.0.0.1:6379` (bind esclusivo su loopback)
 
 ---
 
 ## 🌐 6. Guida al Deployment: Produzione & VPS
 
-Per ospitare HaruKaizen su un server cloud o VPS Linux:
+Usa sempre **`docker-compose.prod.yml`** per installazioni esposte su server/VPS/NAS.
 
-### 1. Rete e Sicurezza delle Porte
-- **Non pubblicare le porte di PostgreSQL (`5432`) o Redis (`6379`) sull'indirizzo pubblico (`0.0.0.0`)**: devono rimanere accessibili solo all'interno della rete Docker interna.
-- Nel file compose di produzione, mappa solo le porte dell'applicazione o usa una rete interna `backend-network`.
+### 1. Sicurezza di Rete e Segreti Fail-Fast
+- **Zero porte host per DB/Cache**: `postgres` e `redis` sono raggiungibili esclusivamente dentro la rete interna `backend-network` (nessuna porta `5432` o `6379` pubblicata sull'host).
+- **Variabili obbligatorie fail-fast**: `docker-compose.prod.yml` rifiuta l'avvio se mancano `POSTGRES_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `ENCRYPTION_KEY` o `ALTCHA_HMAC_KEY`.
+- **Entrypoint automatico**: il container API (`nestjs:1001`) esegue automaticamente `prisma migrate deploy` e `tsx prisma/seed.ts` prima di avviare `node apps/api/dist/main.js`.
 
-### 2. Reverse Proxy & HTTPS Obbligatorio
-Tutto il traffico verso `apps/web` e `apps/api` deve essere instradato tramite un reverse proxy (es. Caddy o NGINX) che gestisca i certificati TLS:
-```
-Internet ──HTTPS (443)──> [ Caddy / NGINX ] ────HTTP────> web (:3000)
-                                            └────HTTP────> api (:8080)
-```
-Esempio configurazione Caddy (`Caddyfile`):
+### 2. Reverse Proxy HTTPS
+Esponi `web` (`:3000`) e `api` (`:8002`) dietro un reverse proxy TLS esterno (Caddy o NGINX) verso Internet *(il profilo integrato Caddy `--profile proxy` in `docker-compose.prod.yml` è pianificato nello Sprint 11)*:
+
 ```caddy
 app.tuodominio.it {
-    reverse_proxy localhost:3000
+    reverse_proxy 127.0.0.1:3000
 }
 
 api.tuodominio.it {
-    reverse_proxy localhost:8080
+    reverse_proxy 127.0.0.1:8002
 }
 ```
 
-### 3. Configurazione CORS e Cookie
-Nel file `.env` di produzione:
+Nel file `.env` di produzione imposta:
 ```env
 NODE_ENV=production
 COOKIE_SECURE=true
 WEB_ORIGIN="https://app.tuodominio.it"
+NEXT_PUBLIC_API_URL="https://api.tuodominio.it/api/v1"
 ```
 
-### 4. Strategia di Backup e Ripristino
-Esegui backup giornalieri del database PostgreSQL tramite `pg_dump`:
-```bash
-# Backup
-docker compose exec postgres pg_dump -U harukaizen harukaizen_db | gzip > backup_$(date +%Y%m%d).sql.gz
+### 3. Strategia di Backup Automatico e Ripristino
+`docker-compose.prod.yml` include il container dedicato **`db-backup`** (`postgres:17-alpine`), che esegue automaticamente `pg_dump | gzip` ogni **6 ore** nel volume `postgres_backups_data` conservando gli **ultimi 7 backup**:
 
-# Ripristino
-gunzip < backup_20261117.sql.gz | docker compose exec -T postgres psql -U harukaizen -d harukaizen_db
+```bash
+# Verifica i dump creati dal servizio db-backup
+docker compose -f docker-compose.prod.yml exec db-backup ls -lh /backups
+
+# Backup manuale on-demand
+docker compose -f docker-compose.prod.yml exec postgres pg_dump -U harukaizen harukaizen_db | gzip > backup_$(date +%Y%m%d_%H%M%S).sql.gz
+
+# Ripristino manuale da archivio .sql.gz
+gunzip < backup_20261205.sql.gz | docker compose -f docker-compose.prod.yml exec -T postgres psql -U harukaizen -d harukaizen_db
 ```
+*(Lo script guidato `scripts/restore-db.sh` e la pagina Admin/System sono pianificati nello Sprint 11).*
 
-### 5. Procedura di Aggiornamento
+### 4. Procedura di Aggiornamento su Server
 ```bash
-git pull origin local-edition
+git pull origin main
+docker compose -f docker-compose.prod.yml up -d --build
+```
+Il container API eseguirà automaticamente `prisma migrate deploy` e `prisma/seed.ts` all'avvio. Se esegui un aggiornamento bare-metal fuori container, usa:
+```bash
 npm install
 npm run db:generate
-npm run db:push
-npm run db:dedup-foods
-docker compose build
-docker compose up -d
+npm run db:migrate:deploy
+npm run db:migrate:status
 ```
 
 ---
 
-## 📱 7. App Mobile (Expo Go & APK)
+## 📱 7. App Mobile (Expo SDK 58)
 
-### Test su Smartphone con Expo Go
-1. Connetti lo smartphone alla **stessa rete Wi-Fi** del computer.
-2. In `apps/mobile/.env` imposta l'IP del computer nella LAN (es. `EXPO_PUBLIC_API_URL="http://192.168.1.150:8002/api/v1"`).
-3. Avvia Metro con `npm run dev:mobile:clean` e inquadra il QR code con l'app Expo Go.
+L'app mobile usa **Expo SDK 58 (`~58.1.1`)**, **React Native `0.88.1`** e **React `19.3.0`**.
 
-### Compilazione Pacchetto APK Standalone (Android)
-Il profilo `preview` in `apps/mobile/eas.json` è predisposto per la creazione del file `.apk`:
-```bash
-cd apps/mobile
+### Avvio Sviluppo su Smartphone / Emulatore
+1. Imposta in `apps/mobile/.env` l'indirizzo LAN raggiungibile dallo smartphone (es. `EXPO_PUBLIC_API_URL="http://192.168.1.X:8002/api/v1"`, oppure `http://10.0.2.2:8002/api/v1` su emulatore Android).
+2. Avvia Metro Bundler:
+   ```bash
+   npm run dev:mobile:clean
+   ```
+3. Nella schermata di login è inoltre disponibile il selettore URL server per puntare al proprio backend Docker locale.
 
-# Compilazione su cloud Expo EAS (richiede account gratuito)
-npx eas-cli build -p android --profile preview
-
-# Oppure compilazione locale (richiede Android Studio / Android SDK installati)
-npx eas-cli build -p android --profile preview --local
-```
+### Roadmap Mobile Imminente (Sprint 1–2)
+Su `main` l'app mobile utilizza ancora `AsyncStorage` con autenticazione server e coda offline (`offlineSyncQueue.ts` Push + Pull). Negli **Sprint 1–2** verranno introdotti:
+- Persistenza locale relazionale **`expo-sqlite` + ricerca FTS5** e migrazione token in `expo-secure-store`.
+- Modalità **Standalone 100% locale** (zero PC/server richiesto per utenti Play Store).
+- Toggle UI gratuito **`Simple ↔ Avanzata`** (`experienceMode`) e **QR Code Pairing** Web → Mobile con merge bidirezionale.
+- Configurazione **Expo Dev Build** (`expo-dev-client`) e **`apps/mobile/eas.json`** per build `.apk` e Google Play `.aab`.
 
 ---
 
 ## 🧪 8. Verifica e Controllo Qualità
 
-Comandi di verifica del monorepo:
+Comandi di verifica reali del monorepo (baseline verificata su `main`):
 
 ```bash
-# Esecuzione test unitari della libreria condivisa (@harukaizen/shared)
-npm run test --workspace=@harukaizen/shared
+# 1. Libreria condivisa (@harukaizen/shared): 60 test unitari (4 file) + typecheck
+npm test --workspace=@harukaizen/shared
+npx tsc --noEmit -p packages/shared/tsconfig.json
 
-# Esecuzione test unitari e di integrazione del Backend (Vitest)
-npm run test --workspace=api
+# 2. Regola anti-test disabilitati (.skip / .todo) su tutto il repo (0 errori)
+npm run lint:no-disabled-tests
 
-# Test della coda offline mobile (Vitest)
-npx vitest run apps/mobile/src/services/offlineSyncQueue.spec.ts
+# 3. Backend API: oxlint (0 errori), typecheck build (0 errori) e test
+npm run lint --workspace=api
+npx tsc --noEmit -p apps/api/tsconfig.build.json
+# Suite API: 179 test unitari non-DB (31 file) + 25 test di integrazione su 4 file (richiedono Postgres attivo)
+npm test --workspace=api
 
-# Verifica tipi TypeScript del client mobile
-npx tsc -p apps/mobile/tsconfig.json --noEmit
-
-# Esportazione bundle dell'app mobile Android (Metro)
-npm run build:bundle --workspace=mobile
-
-# Compilazione del frontend web Next.js
+# 4. Frontend Web: typecheck (0 errori) e build Next.js
+npx tsc --noEmit -p apps/web/tsconfig.json
 npm run build --workspace=web
+# Nota: il cleanup dei 75 errori / 8 warning ESLint residui in apps/web è pianificato nello Sprint 3
+
+# 5. App Mobile: typecheck (0 errori) e test coda offline (9/9 test)
+npx tsc --noEmit -p apps/mobile/tsconfig.json
+npx vitest run apps/mobile/src/services/offlineSyncQueue.spec.ts
 ```
 
 ### 🏋️‍♂️ Modello Fisiologico Gym / Live Workout & Calcolo Calorie
-- **Formula Fisiologica**: Stima deterministica biomeccanica basata su formula ACSM: `kcal/min = (MET * 3.5 * pesoKg) / 200` con valori MET derivati dal Compendium of Physical Activities (2024 Adult) modulati su RPE e intensità di carico.
-- **Calorie Nette vs Lorde**: L'interfaccia utente (web e mobile) mostra e memorizza in `caloriesBurned` il dispendio energetico **NETTO** (`MET - 1`), scorporando la componente del metabolismo basale già computata nel TDEE base a riposo (`1 MET = 1.05 kcal/kg/h`). Il valore mostrato a schermo risulta pertanto inferiore e fisiologicamente più accurato rispetto al dispendio lordo precedente. Il valore lordo della sessione è memorizzato nel campo `grossCaloriesBurned`.
-- **Calorie Attive Manuali (`manualCaloriesBurned`)**: Se inserite manualmente dall'utente al termine dell'allenamento, rappresentano le **calorie attive** della sessione e hanno precedenza assoluta, disattivando il calcolo automatico (`calorieModelVersion = 2`).
-- **Risoluzione a Cascata del Peso Corporeo**: Centralizzata nella funzione pura `resolveUserWeightKg` in `packages/shared`:
-  1. Ultima misurazione con `recordedAt <= data allenamento`.
-  2. In assenza, peso attuale a profilo (ultima misurazione in assoluto).
-  3. Altrimenti peso sconosciuto (`null`, nessun fallback fisso arbitrario né target weight).
-  - Se la misurazione ha più di 90 giorni rispetto alla sessione, viene segnalato l'avviso consultivo `peso non aggiornato`.
-- **Tutele Fisiologiche di Blocco**: La stima calorica automatica viene bloccata (`null`) se: data di nascita assente (`birthDate == null`), età minore di 18 anni, peso corporeo sconosciuto, data di nascita futura o età calcolata superiore a 120 anni.
+- **Formula Fisiologica**: Stima deterministica biomeccanica basata su formula ACSM: `kcal/min = (MET * 3.5 * pesoKg) / 200` con valori MET derivati dal *Compendium of Physical Activities (2024 Adult)* modulati su RPE e intensità di carico.
+- **Calorie Nette vs Lorde**: L'interfaccia mostra e salva in `caloriesBurned` il dispendio energetico **NETTO** (`MET - 1`), scorporando la componente del metabolismo basale già computata nel TDEE base (`1 MET = 1.05 kcal/kg/h`). Il valore lordo è conservato in `grossCaloriesBurned`.
+- **Calorie Attive Manuali (`manualCaloriesBurned`)**: Se inserite manualmente al termine dell'allenamento, hanno precedenza assoluta disattivando il calcolo automatico (`calorieModelVersion = 2`).
+- **Risoluzione a Cascata del Peso Corporeo**: Centralizzata in `resolveUserWeightKg` (`packages/shared`): ultima misurazione con `recordedAt <= data allenamento`, altrimenti ultima misurazione disponibile, altrimenti `null` (nessun fallback arbitrario). Se la misurazione supera i 90 giorni viene mostrato un avviso consultivo.
+- **Tutele Fisiologiche di Blocco**: La stima calorica automatica viene bloccata (`null`) se: `birthDate == null`, età `< 18` anni, peso sconosciuto, data futura o età `> 120` anni.
 
 ---
 
 ## 🛡️ 9. Privacy Onesta e Flussi di Rete
 
-HaruKaizen non raccoglie telemetria proprietaria né condivide dati biometrici con terze parti non autorizzate. Tuttavia, **non è un'applicazione air-gapped**: per funzionare integra servizi esterni che comportano flussi di rete specifici.
-
-### Mappa dei Dati in Uscita verso Provider Esterni
+HaruKaizen non raccoglie telemetria proprietaria né vende dati biometrici. Tuttavia, alcune funzioni interrogano provider esterni quando attivate dall'utente:
 
 | Destinazione | Quando avviene la chiamata | Dati Trasmessi | Nota di Riservatezza |
 |---|---|---|---|
-| **Open Food Facts** (`world.openfoodfacts.org`) | Scansione barcode o ricerca testuale alimento | Barcode numerico o termine cercato (es. `"avena"`), IP pubblico del server/dispositivo, User-Agent. | Nessun dato personale o identificativo utente viene inviato. |
-| **USDA FoodData Central** (`api.nal.usda.gov`) | Ricerca alimenti USA se non trovati su OFF | Termine cercato, API Key USDA, IP chiamante. | Nessun dato utente inviato. |
-| **Provider AI (OpenAI / Anthropic / Gemini)** | Solo se l'utente attiva funzioni AI inserendo la propria chiave (BYOK) | Testo descrittivo del pasto o immagine (con **metadati EXIF preventivamente rimossi**), prompt di calcolo macro. | I dati clinici (peso, anamnesi, gravidanza) non vengono inclusi nei prompt. Le immagini dei pasti vengono trasmesse ai server del provider scelto. |
+| **Open Food Facts** (`world.openfoodfacts.org`) | Scansione barcode o ricerca testuale alimento (dal backend o direttamente dal client mobile) | Barcode numerico o termine cercato, IP chiamante, User-Agent (`HaruKaizen/...`). | Nessun dato personale o identificativo utente viene trasmesso. |
+| **USDA FoodData Central** (`api.nal.usda.gov`) | Fallback server-side per alimenti non trovati su OFF | Termine cercato, API Key USDA, IP server. | Nessun dato utente trasmesso. |
+| **Provider AI (OpenAI / Anthropic / Gemini / Custom)** | Solo se l'utente attiva funzioni AI inserendo la propria chiave (BYOK) | Testo pasto o immagine (con **metadati EXIF rimossi**), prompt/contesto configurato dall'utente. | Dati clinici sensibili (es. gravidanza/allattamento) esclusi dai prompt nutrizionali. |
 
-### Responsabilità di chi Ospita l'Istanza (Self-Hosting per Terzi)
-Chi ospita un'istanza accessibile a utenti terzi è legalmente responsabile di:
-1. Fornire un'adeguata informativa sulla privacy e gestire il consenso al trattamento dei dati sanitari (Art. 9 GDPR).
-2. Verificare il consenso genitoriale per utenti minorenni (il software non include un sistema di verifica d'identità dei genitori).
-3. Gestire la retention dei file di backup del database (cancellazione periodica o anonimizzazione).
-4. Informare gli utenti che la cancellazione dell'account (`DELETE /api/v1/users/account`) elimina immediatamente i dati attivi nel database, ma i backup storici già archiviati sul server restano soggetti al ciclo di rotazione impostato dall'amministratore.
+Chi ospita un'istanza accessibile a terzi è responsabile di fornire informativa privacy (Art. 9 GDPR), gestire il consenso per eventuali minori e regolare la retention dei backup storici oltre `DELETE /api/v1/users/account`.
 
 ---
 
-## 📚 10. Attribuzioni Dati & Licenze
+## 📚 10. Attribuzioni Dati & Licenza
 
-- **Open Food Facts**: I dati nutrizionali dei prodotti con codice a barre provengono dal database collaborativo [Open Food Facts](https://world.openfoodfacts.org/), concesso sotto licenza [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
-- **USDA FoodData Central**: Dati sulle tabelle nutrizionali statunitensi forniti dall'[U.S. Department of Agriculture](https://fdc.nal.usda.gov/), di pubblico dominio.
-- **Compendium of Physical Activities**: I valori MET associati agli esercizi derivano dalle tabelle standardizzate pubblicate da Ainsworth BE et al. (*Medicine & Science in Sports & Exercise*).
-- **Licenza del Software HaruKaizen**: *In fase di formalizzazione da parte del proprietario del progetto. Per consultare le opzioni in valutazione, fare riferimento a [docs/license-options.md](/docs/license-options.md).*
+- **Open Food Facts**: dati nutrizionali sotto licenza [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
+- **USDA FoodData Central**: tabelle nutrizionali statunitensi di pubblico dominio ([USDA](https://fdc.nal.usda.gov/)).
+- **Compendium of Physical Activities**: valori MET derivati da Ainsworth BE et al. (*Medicine & Science in Sports & Exercise*).
+- **Licenza del Software HaruKaizen**: **`UNLICENSED` (All Rights Reserved)** — per decisione del proprietario il repository non adotta al momento una licenza open-source né include un file `LICENSE` (le opzioni precedentemente analizzate restano archiviate solo come riferimento in [docs/license-options.md](docs/license-options.md)).

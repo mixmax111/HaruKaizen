@@ -16,11 +16,14 @@ Grazie per l'interesse nel contribuire a **HaruKaizen**! Questa guida descrive g
 
 ## 2. Configurazione dell'Ambiente Locale
 ```bash
-git clone https://github.com/mix_max111/harukaizen.git
-cd harukaizen
+git clone https://github.com/mixmax111/HaruKaizen.git
+cd HaruKaizen
 npm install
 npm run db:generate
 ```
+
+> [!NOTE]
+> Per le modifiche allo schema PostgreSQL (`schema.prisma`), utilizzare sempre migrazioni formali (`npx prisma migrate dev` in locale e `npm run db:migrate:deploy` in deploy/CI). Non usare mai `npm run db:push` su ambienti condivisi o di produzione.
 
 ---
 
@@ -28,17 +31,26 @@ npm run db:generate
 Prima di aprire una Pull Request, assicurati che tutti i controlli superino con successo:
 
 ```bash
-# 1. Test unitari e di integrazione del Backend
-npm run test --workspace=api
+# 1. Libreria condivisa (@harukaizen/shared): test unitari e typecheck
+npm test --workspace=@harukaizen/shared
+npx tsc --noEmit -p packages/shared/tsconfig.json
 
-# 2. Compilazione del Frontend Web (Next.js 16 Turbopack)
+# 2. Verifica assenza di test disabilitati (.skip/.todo)
+npm run lint:no-disabled-tests
+
+# 3. Backend API: linting, build typecheck e test
+# (Nota: 4 suite di integrazione DB richiedono PostgreSQL attivo tramite docker compose up -d)
+npm run lint --workspace=api
+npx tsc --noEmit -p apps/api/tsconfig.build.json
+npm test --workspace=api
+
+# 4. Frontend Web (Next.js 16): typecheck e build (cleanup ESLint programmato in Sprint 3)
+npx tsc --noEmit -p apps/web/tsconfig.json
 npm run build --workspace=web
 
-# 3. Controllo tipi TypeScript dell'App Mobile (Expo)
-npx tsc -p apps/mobile/tsconfig.json --noEmit
-
-# 4. Formattazione e linting
-npm run lint --workspace=api
+# 5. App Mobile (Expo SDK 58): typecheck e test offline queue
+npx tsc --noEmit -p apps/mobile/tsconfig.json
+npx vitest run apps/mobile/src/services/offlineSyncQueue.spec.ts
 ```
 
 ---
