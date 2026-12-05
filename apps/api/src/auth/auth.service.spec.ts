@@ -160,11 +160,147 @@ describe('AuthService (Unit & Security Spec)', () => {
         role: 'USER',
       });
 
-      expect(res).toEqual({ accessToken: 'mocked.jwt.token' });
+      expect(res).toEqual({
+        accessToken: 'mocked.jwt.token',
+        refreshToken: 'mocked.jwt.token',
+      });
       expect(mockJwtService.signAsync).toHaveBeenCalledWith(
         { sub: 'user-1', email: 'updated@harukaizen.dev', role: 'ADMIN' },
         expect.any(Object),
       );
+      expect(mockJwtService.signAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sub: 'user-1',
+          email: 'updated@harukaizen.dev',
+          role: 'ADMIN',
+          jti: expect.any(String),
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  describe('Redis Refresh Token Session Store & Revocation', () => {
+    it('persists auth:rt:${jti} -> userId with 604800s TTL on login and register when Redis is connected', async () => {
+      const mockRedis = {
+        ensureReady: vi.fn().mockResolvedValue(true),
+        isConnected: vi.fn().mockReturnValue(true),
+        get: vi.fn(),
+        set: vi.fn().mockResolvedValue(undefined),
+        del: vi.fn().mockResolvedValue(undefined),
+      };
+      const serviceWithRedis = new AuthService(
+        mockPrismaService as any,
+        { ...mockJwtService, verifyAsync: vi.fn() } as any,
+        mockConfigService as any,
+        mockRedis as any,
+      );
+
+      mockPrismaService.user.findUnique.mockResolvedValueOnce(null);
+      mockPrismaService.user.create.mockResolvedValueOnce({
+        id: 'user-redis-1',
+        email: 'redis@harukaizen.dev',
+        role: 'USER',
+      });
+
+      await serviceWithRedis.register({
+        email: 'redis@harukaizen.dev',
+        password: 'Password123!',
+      });
+
+      expect(mockRedis.set).toHaveBeenCalledWith(
+        expect.stringMatching(/^auth:rt:[0-9a-f-]{36}$/),
+        'user-redis-1',
+        604800,
+      );
+    });
+
+    it('rotates refresh token once on valid jti and rejects revoked/reused jti with UnauthorizedException', async () => {
+      const mockRedis = {
+        ensureReady: vi.fn().mockResolvedValue(true),
+        isConnected: vi.fn().mockReturnValue(true),
+        get: vi.fn(),
+        set: vi.fn().mockResolvedValue(undefined),
+        del: vi.fn().mockResolvedValue(undefined),
+      };
+      const serviceWithRedis = new AuthService(
+        mockPrismaService as any,
+        { ...mockJwtService, verifyAsync: vi.fn() } as any,
+        mockConfigService as any,
+        mockRedis as any,
+      );
+
+      mockPrismaService.user.findUnique.mockResolvedValue({
+        id: 'user-redis-2',
+        email: 'u2@harukaizen.dev',
+        role: 'USER',
+        deletedAt: null,
+      });
+
+      mockRedis.get.mockResolvedValueOnce('user-redis-2');
+      const rotated = await serviceWithRedis.refreshTokens({
+        sub: 'user-redis-2',
+        email: 'u2@harukaizen.dev',
+        role: 'USER',
+        jti: 'old-jti-123',
+      });
+
+      expect(rotated.accessToken).toBe('mocked.jwt.token');
+      expect(rotated.refreshToken).toBe('mocked.jwt.token');
+      expect(mockRedis.del).toHaveBeenCalledWith('auth:rt:old-jti-123');
+      expect(mockRedis.set).toHaveBeenCalledWith(
+        expect.stringMatching(/^auth:rt:[0-9a-f-]{36}$/),
+        'user-redis-2',
+        604800,
+      );
+
+      // Reusing old-jti-123 (now missing/null in Redis) must reject
+      mockRedis.get.mockResolvedValueOnce(null);
+      await expect(
+        serviceWithRedis.refreshTokens({
+          sub: 'user-redis-2',
+          email: 'u2@harukaizen.dev',
+          role: 'USER',
+          jti: 'old-jti-123',
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('deletes auth:rt:${jti} from Redis on logout when refresh token is valid', async () => {
+      const mockRedis = {
+        ensureReady: vi.fn().mockResolvedValue(true),
+        isConnected: vi.fn().mockReturnValue(true),
+        get: vi.fn(),
+        set: vi.fn(),
+        del: vi.fn().mockResolvedValue(undefined),
+      };
+      const mockJwtWithVerify = {
+        ...mockJwtService,
+        verifyAsync: vi.fn().mockResolvedValue({
+          sub: 'user-redis-3',
+          email: 'u3@harukaizen.dev',
+          role: 'USER',
+          jti: 'logout-jti-999',
+        }),
+      };
+      const serviceWithRedis = new AuthService(
+        mockPrismaService as any,
+        mockJwtWithVerify as any,
+        mockConfigService as any,
+        mockRedis as any,
+      );
+
+      await serviceWithRedis.logout('valid.refresh.jwt');
+      expect(mockJwtWithVerify.verifyAsync).toHaveBeenCalledWith('valid.refresh.jwt', {
+        secret: 'test_refresh_secret_at_least_32_chars',
+        ignoreExpiration: true,
+      });
+      expect(mockRedis.del).toHaveBeenCalledWith('auth:rt:logout-jti-999');
+
+      // Invalid/forged token does not throw or delete
+      mockJwtWithVerify.verifyAsync.mockRejectedValueOnce(new Error('invalid signature'));
+      await expect(serviceWithRedis.logout('forged.jwt')).resolves.toBeUndefined();
+      expect(mockRedis.del).toHaveBeenCalledTimes(1);
     });
   });
 });

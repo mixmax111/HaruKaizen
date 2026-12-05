@@ -28,11 +28,8 @@ out
 .cache
 
 # Mobile specific
-apps/mobile/android
-apps/mobile/ios
-# Ignora l'applicazione mobile (non necessaria nei container Web & API)
-apps/mobile
 apps/mobile/**
+!apps/mobile/package.json
 
 # Version control
 # Ignora file di controllo versione e documentazione pesante
@@ -44,6 +41,7 @@ html/**
 sviluppo doc
 sviluppo doc/**
 *.md
+!apps/api/src/ai/knowledge/*.md
 
 # Environment variables
 # Ignora cartelle di upload locali e backup DB

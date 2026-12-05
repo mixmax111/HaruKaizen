@@ -1,4 +1,4 @@
-﻿import { Injectable, LoggerService } from '@nestjs/common';
+import { Injectable, LoggerService } from '@nestjs/common';
 import pino from 'pino';
 
 @Injectable()
@@ -26,23 +26,37 @@ export class StructuredLogger implements LoggerService {
     });
   }
 
+  private formatMessage(message: unknown): string {
+    if (message instanceof Error) {
+      return message.stack || message.message;
+    }
+    if (typeof message === 'string') {
+      return message;
+    }
+    if (message !== null && typeof message === 'object') {
+      return JSON.stringify(message);
+    }
+    return String(message);
+  }
+
   log(message: any, context?: string) {
-    this.logger.info({ context }, typeof message === 'object' ? JSON.stringify(message) : message);
+    this.logger.info({ context }, this.formatMessage(message));
   }
 
   error(message: any, trace?: string, context?: string) {
-    this.logger.error({ context, trace }, typeof message === 'object' ? JSON.stringify(message) : message);
+    const resolvedTrace = trace ?? (message instanceof Error ? message.stack : undefined);
+    this.logger.error({ context, trace: resolvedTrace }, this.formatMessage(message));
   }
 
   warn(message: any, context?: string) {
-    this.logger.warn({ context }, typeof message === 'object' ? JSON.stringify(message) : message);
+    this.logger.warn({ context }, this.formatMessage(message));
   }
 
   debug(message: any, context?: string) {
-    this.logger.debug({ context }, typeof message === 'object' ? JSON.stringify(message) : message);
+    this.logger.debug({ context }, this.formatMessage(message));
   }
 
   verbose(message: any, context?: string) {
-    this.logger.trace({ context }, typeof message === 'object' ? JSON.stringify(message) : message);
+    this.logger.trace({ context }, this.formatMessage(message));
   }
 }

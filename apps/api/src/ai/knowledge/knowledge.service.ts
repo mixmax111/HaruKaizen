@@ -19,10 +19,12 @@ export class KnowledgeService implements OnModuleInit {
     try {
       // Risoluzione directory knowledge compatibile sia con esecuzione da TypeScript sia da dist/ compilato
       const currentDir = path.dirname(fileURLToPath(import.meta.url));
-      
-      // Prova il path locale o di fallback rispetto alla root apps/api
+
+      // Prova il path locale o di fallback rispetto alla root monorepo / apps/api
       const possibleDirs = [
         currentDir,
+        path.resolve(process.cwd(), 'apps/api/dist/ai/knowledge'),
+        path.resolve(process.cwd(), 'dist/ai/knowledge'),
         path.resolve(process.cwd(), 'apps/api/src/ai/knowledge'),
         path.resolve(process.cwd(), 'src/ai/knowledge'),
       ];
@@ -38,11 +40,28 @@ export class KnowledgeService implements OnModuleInit {
         }
       }
 
-      const [hypertrophy, nutrition, bloodwork] = await Promise.all([
-        fs.readFile(path.join(resolvedDir, 'hypertrophy-guidelines.md'), 'utf-8').catch(() => ''),
-        fs.readFile(path.join(resolvedDir, 'nutrition-tdee-rules.md'), 'utf-8').catch(() => ''),
-        fs.readFile(path.join(resolvedDir, 'bloodwork-safety.md'), 'utf-8').catch(() => ''),
-      ]);
+      const requiredFiles = [
+        'hypertrophy-guidelines.md',
+        'nutrition-tdee-rules.md',
+        'bloodwork-safety.md',
+      ] as const;
+
+      const missingFiles: string[] = [];
+      const [hypertrophy, nutrition, bloodwork] = await Promise.all(
+        requiredFiles.map(async (filename) => {
+          const fullPath = path.join(resolvedDir, filename);
+          try {
+            const content = await fs.readFile(fullPath, 'utf-8');
+            if (!content.trim()) {
+              missingFiles.push(`${filename} (vuoto)`);
+            }
+            return content;
+          } catch {
+            missingFiles.push(filename);
+            return '';
+          }
+        }),
+      );
 
       this.hypertrophyGuidelines = hypertrophy.trim();
       this.nutritionTdeeRules = nutrition.trim();
@@ -58,7 +77,15 @@ export class KnowledgeService implements OnModuleInit {
         this.bloodworkSafety,
       ].join('\n\n');
 
-      this.logger.log(`KnowledgeService inizializzato con successo (${this.combinedKnowledge.length} caratteri caricati in RAM).`);
+      if (missingFiles.length > 0) {
+        this.logger.warn(
+          `KnowledgeService: file di knowledge mancanti o vuoti in "${resolvedDir}": ${missingFiles.join(', ')}`,
+        );
+      } else {
+        this.logger.log(
+          `KnowledgeService inizializzato con successo da "${resolvedDir}" (${this.combinedKnowledge.length} caratteri caricati in RAM).`,
+        );
+      }
     } catch (err: any) {
       this.logger.error(`Impossibile caricare i file di knowledge statico: ${err.message}`, err.stack);
     }

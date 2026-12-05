@@ -12,8 +12,10 @@ import Svg, { Path } from 'react-native-svg';
 import { apiClient } from '../services/api';
 import { hapticFeedback } from '../utils/haptics';
 import { ThemeColors, useThemeColors } from '../stores/themeStore';
+import { fetchProductByBarcodeDirect } from '../services/openFoodFactsDirect';
 
 export interface ScannedFoodResult {
+  id?: string;
   code: string;
   name: string;
   brand?: string;
@@ -21,6 +23,9 @@ export interface ScannedFoodResult {
   proteins: number;
   carbs: number;
   fats: number;
+  fiberPer100g?: number;
+  source?: string;
+  externalId?: string;
 }
 
 interface BarcodeScannerProps {
@@ -103,19 +108,46 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
     const rawBarcode = result.data;
 
     try {
-      // 3. Chiamata all'endpoint HaruKaizen backend (OpenFoodFacts v3 aggregator con fallback e cache)
+      // 3. Query diretta a Open Food Facts dal dispositivo mobile (zero traffico proxy sul backend)
+      const directFood = await fetchProductByBarcodeDirect(rawBarcode);
+      if (!isMountedRef.current) return;
+
+      if (directFood) {
+        onFoodFound({
+          code: directFood.barcode || rawBarcode,
+          name: directFood.name,
+          brand: directFood.brand || '',
+          calories: directFood.kcalPer100g,
+          proteins: directFood.proteinPer100g,
+          carbs: directFood.carbsPer100g,
+          fats: directFood.fatPer100g,
+          fiberPer100g: directFood.fiberPer100g,
+          source: directFood.source,
+          externalId: directFood.externalId || rawBarcode,
+        });
+        return;
+      }
+
+      // 4. Fallback all'endpoint HaruKaizen backend se OFF diretto non risponde o non trova il codice
       const res = await apiClient.get(`/nutrition/food/barcode/${encodeURIComponent(rawBarcode)}`);
       if (!isMountedRef.current) return;
       const data = res.data?.data || res.data;
 
       const parsedFood: ScannedFoodResult = {
+        id: data.id,
         code: rawBarcode,
         name: data.name || data.product_name || 'Alimento scansionato',
         brand: data.brand || data.brands || '',
-        calories: Number(data.kcalPer100g ?? data.calories ?? data.nutriments?.energy_kcal ?? 0),
-        proteins: Number(data.proteinPer100g ?? data.proteins ?? data.nutriments?.proteins ?? 0),
-        carbs: Number(data.carbsPer100g ?? data.carbs ?? data.nutriments?.carbohydrates ?? 0),
-        fats: Number(data.fatPer100g ?? data.fats ?? data.nutriments?.fat ?? 0),
+        calories: Number(data.kcalPer100g ?? data.calories100g ?? data.calories ?? data.nutriments?.energy_kcal ?? 0),
+        proteins: Number(data.proteinPer100g ?? data.protein100g ?? data.proteins ?? data.nutriments?.proteins ?? 0),
+        carbs: Number(data.carbsPer100g ?? data.carbs100g ?? data.carbs ?? data.nutriments?.carbohydrates ?? 0),
+        fats: Number(data.fatPer100g ?? data.fat100g ?? data.fats ?? data.nutriments?.fat ?? 0),
+        fiberPer100g:
+          data.fiberPer100g !== undefined || data.fiber100g !== undefined
+            ? Number(data.fiberPer100g ?? data.fiber100g)
+            : undefined,
+        source: data.source,
+        externalId: data.externalId || data.barcode || rawBarcode,
       };
 
       onFoodFound(parsedFood);

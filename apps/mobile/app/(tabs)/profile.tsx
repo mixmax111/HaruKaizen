@@ -22,7 +22,7 @@ import { apiClient, clearAuthTokens, getAccessToken } from '../../src/services/a
 import { offlineSyncService } from '../../src/services/offlineSyncQueue';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { ThemeColors, useThemeColors, useThemeStore } from '../../src/stores/themeStore';
-import { MoonIcon, SunIcon, UserIcon } from '../../src/components/ZenIcons';
+import { MoonIcon, SparklesIcon, SunIcon, UserIcon } from '../../src/components/ZenIcons';
 
 export default function MobileProfileScreen() {
   const router = useRouter();
@@ -536,6 +536,31 @@ export default function MobileProfileScreen() {
             </View>
           </View>
         </View>
+
+        {/* Collegamento rapido Coach AI & Insights */}
+        <TouchableOpacity
+          style={styles.coachShortcutCard}
+          onPress={() => {
+            hapticFeedback.light();
+            router.push('/insights' as any);
+          }}
+          activeOpacity={0.85}
+        >
+          <View style={styles.coachShortcutLeft}>
+            <View style={styles.coachShortcutIconWrap}>
+              <SparklesIcon size={18} color={colors.primary} />
+            </View>
+            <View style={styles.coachShortcutTextWrap}>
+              <Text style={styles.coachShortcutTitle}>Coach AI e Insights</Text>
+              <Text style={styles.coachShortcutSub}>
+                Report settimanali, analisi e bozze piani AI
+              </Text>
+            </View>
+          </View>
+          <View style={styles.coachShortcutPill}>
+            <Text style={styles.coachShortcutPillText}>Apri</Text>
+          </View>
+        </TouchableOpacity>
 
         {/* Assistente AI Personale */}
         <View style={[styles.card, { marginTop: 16 }]}>
@@ -1165,5 +1190,60 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textMuted,
       fontSize: 12,
       fontWeight: '600',
+    },
+    coachShortcutCard: {
+      marginTop: 16,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.cardBorderGlow,
+      borderRadius: 18,
+      padding: 15,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: colors.isDark ? 0.25 : 0.8,
+      shadowRadius: 8,
+      elevation: 1,
+    },
+    coachShortcutLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    coachShortcutIconWrap: {
+      width: 40,
+      height: 40,
+      borderRadius: 13,
+      backgroundColor: colors.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    coachShortcutTextWrap: {
+      flex: 1,
+    },
+    coachShortcutTitle: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    coachShortcutSub: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    coachShortcutPill: {
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    coachShortcutPillText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '700',
     },
   });

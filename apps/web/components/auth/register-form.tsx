@@ -8,7 +8,32 @@ import { apiClient, setAccessToken } from '../../lib/api';
 import { AuthCard } from './auth-card';
 import { AltchaChallenge } from './altcha-challenge';
 import { AuthSplashScreen } from './auth-splash-screen';
-import { AlertCircle, Lock, Mail, ArrowRight, Loader2, Ruler, Calendar } from 'lucide-react';
+import { AlertCircle, Lock, Mail, ArrowRight, Loader2, Ruler, Calendar, Scale } from 'lucide-react';
+
+function sanitizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/[^0-9.,]/g, '');
+  let seenSep = false;
+  let out = '';
+  for (const ch of cleaned) {
+    if (ch === '.' || ch === ',') {
+      if (!seenSep) {
+        seenSep = true;
+        out += ch;
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function getTodayLocalIso(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 function extractErrorMessage(err: unknown, fallback: string): string {
   const errObj = err as {
@@ -29,6 +54,7 @@ export function RegisterForm() {
 
   // Profilo fisico opzionale
   const [heightCm, setHeightCm] = useState('');
+  const [weightKg, setWeightKg] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [sex, setSex] = useState<'M' | 'F'>('M');
   const [lifestyleMultiplier, setLifestyleMultiplier] = useState('1.55');
@@ -66,6 +92,23 @@ export function RegisterForm() {
       return;
     }
 
+    const trimmedWeight = weightKg.trim();
+    let parsedWeight: number | null = null;
+    if (trimmedWeight.length > 0) {
+      const normalizedWeight = trimmedWeight.replace(',', '.');
+      const numericWeight = Number(normalizedWeight);
+      if (
+        !/^\d+(?:\.\d+)?$/.test(normalizedWeight) ||
+        !Number.isFinite(numericWeight) ||
+        numericWeight < 30 ||
+        numericWeight > 300
+      ) {
+        setError('Inserisci un peso valido compreso tra 30 e 300 kg (es. 72,5).');
+        return;
+      }
+      parsedWeight = Math.round(numericWeight * 100) / 100;
+    }
+
     setError('');
     setSubmitting(true);
 
@@ -97,6 +140,20 @@ export function RegisterForm() {
           await apiClient.patch('/users/me', patchData);
         } catch (err) {
           console.warn('Errore salvataggio profilo iniziale:', err);
+        }
+      }
+
+      // 2b. Salvataggio peso iniziale opzionale (best-effort)
+      if (parsedWeight !== null) {
+        try {
+          const todayIso = getTodayLocalIso();
+          await apiClient.post(
+            '/measurements',
+            { weightKg: parsedWeight, recordedAt: todayIso },
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+        } catch (err) {
+          console.warn('Errore salvataggio peso iniziale:', err);
         }
       }
 
@@ -268,6 +325,32 @@ export function RegisterForm() {
 
             <div>
               <label
+                htmlFor="register-weight"
+                className="text-xs font-semibold text-on-surface block mb-1.5"
+              >
+                Peso attuale (kg)
+              </label>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
+                  <Scale className="w-4 h-4" />
+                </div>
+                <input
+                  id="register-weight"
+                  type="text"
+                  inputMode="decimal"
+                  value={weightKg}
+                  onChange={(e) => setWeightKg(sanitizeDecimalInput(e.target.value))}
+                  placeholder="es. 72,5"
+                  disabled={submitting}
+                  className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-3.5 py-2.5 text-sm font-label-data-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
                 htmlFor="register-birthdate"
                 className="text-xs font-semibold text-on-surface block mb-1.5"
               >
@@ -287,9 +370,7 @@ export function RegisterForm() {
                 />
               </div>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <span className="text-xs font-semibold text-on-surface block mb-1.5">
                 Sesso
@@ -321,27 +402,27 @@ export function RegisterForm() {
                 </button>
               </div>
             </div>
+          </div>
 
-            <div>
-              <label
-                htmlFor="register-activity"
-                className="text-xs font-semibold text-on-surface block mb-1.5"
-              >
-                Livello di attività
-              </label>
-              <select
-                id="register-activity"
-                value={lifestyleMultiplier}
-                onChange={(e) => setLifestyleMultiplier(e.target.value)}
-                disabled={submitting}
-                className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 pr-8 py-2.5 text-sm text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
-              >
-                <option value="1.2">Sedentario</option>
-                <option value="1.375">Leggero (1–3 / sett.)</option>
-                <option value="1.55">Moderato (3–5 / sett.)</option>
-                <option value="1.725">Intenso (6–7 / sett.)</option>
-              </select>
-            </div>
+          <div>
+            <label
+              htmlFor="register-activity"
+              className="text-xs font-semibold text-on-surface block mb-1.5"
+            >
+              Livello di attività
+            </label>
+            <select
+              id="register-activity"
+              value={lifestyleMultiplier}
+              onChange={(e) => setLifestyleMultiplier(e.target.value)}
+              disabled={submitting}
+              className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 pr-8 py-2.5 text-sm text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
+            >
+              <option value="1.2">Sedentario</option>
+              <option value="1.375">Leggero (1–3 / sett.)</option>
+              <option value="1.55">Moderato (3–5 / sett.)</option>
+              <option value="1.725">Intenso (6–7 / sett.)</option>
+            </select>
           </div>
         </div>
 

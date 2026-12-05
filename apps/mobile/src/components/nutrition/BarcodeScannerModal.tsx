@@ -14,10 +14,15 @@ import { apiClient } from '../../services/api';
 import { hapticFeedback } from '../../utils/haptics';
 import { useOfflineSyncStore } from '../../services/offlineSyncQueue';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
+import {
+  fetchProductByBarcodeDirect,
+  syncOffFoodDeltaToBackend,
+} from '../../services/openFoodFactsDirect';
 
 const SCAN_AREA_SIZE = 260;
 
 export interface ScannedProduct {
+  id?: string;
   code: string;
   name: string;
   brand?: string;
@@ -25,6 +30,9 @@ export interface ScannedProduct {
   proteins: number;
   carbs: number;
   fats: number;
+  fiberPer100g?: number;
+  source?: string;
+  externalId?: string;
 }
 
 export type ScannedFoodResult = ScannedProduct;
@@ -153,19 +161,48 @@ export function BarcodeScannerModal({
     const barcode = result.data;
 
     try {
-      const res = await apiClient.get(`/nutrition/food/barcode/${encodeURIComponent(barcode)}`);
+      // 1. Query diretta a Open Food Facts dal dispositivo mobile (zero traffico proxy sul backend)
+      const directFood = await fetchProductByBarcodeDirect(barcode);
       if (!isMountedRef.current) return;
-      const item = res.data?.data || res.data;
 
-      const product: ScannedProduct = {
-        code: barcode,
-        name: item.name || item.product_name || 'Alimento scansionato',
-        brand: item.brand || item.brands || '',
-        calories: Number(item.kcalPer100g ?? item.calories ?? item.nutriments?.energy_kcal ?? 0),
-        proteins: Number(item.proteinPer100g ?? item.proteins ?? item.nutriments?.proteins ?? 0),
-        carbs: Number(item.carbsPer100g ?? item.carbs ?? item.nutriments?.carbohydrates ?? 0),
-        fats: Number(item.fatPer100g ?? item.fats ?? item.nutriments?.fat ?? 0),
-      };
+      let product: ScannedProduct | null = null;
+
+      if (directFood) {
+        product = {
+          code: directFood.barcode || barcode,
+          name: directFood.name,
+          brand: directFood.brand || '',
+          calories: directFood.kcalPer100g,
+          proteins: directFood.proteinPer100g,
+          carbs: directFood.carbsPer100g,
+          fats: directFood.fatPer100g,
+          fiberPer100g: directFood.fiberPer100g,
+          source: directFood.source,
+          externalId: directFood.externalId || barcode,
+        };
+      } else {
+        // 2. Fallback sul backend se Open Food Facts diretto non trova il prodotto o va in timeout
+        const res = await apiClient.get(`/nutrition/food/barcode/${encodeURIComponent(barcode)}`);
+        if (!isMountedRef.current) return;
+        const item = res.data?.data || res.data;
+
+        product = {
+          id: item.id,
+          code: barcode,
+          name: item.name || item.product_name || 'Alimento scansionato',
+          brand: item.brand || item.brands || '',
+          calories: Number(item.kcalPer100g ?? item.calories100g ?? item.calories ?? item.nutriments?.energy_kcal ?? 0),
+          proteins: Number(item.proteinPer100g ?? item.protein100g ?? item.proteins ?? item.nutriments?.proteins ?? 0),
+          carbs: Number(item.carbsPer100g ?? item.carbs100g ?? item.carbs ?? item.nutriments?.carbohydrates ?? 0),
+          fats: Number(item.fatPer100g ?? item.fat100g ?? item.fats ?? item.nutriments?.fat ?? 0),
+          fiberPer100g:
+            item.fiberPer100g !== undefined || item.fiber100g !== undefined
+              ? Number(item.fiberPer100g ?? item.fiber100g)
+              : undefined,
+          source: item.source,
+          externalId: item.externalId || item.barcode || barcode,
+        };
+      }
 
       setScannedProduct(product);
       setQuantityG('100');
@@ -174,7 +211,7 @@ export function BarcodeScannerModal({
       }
     } catch (err: any) {
       if (!isMountedRef.current) return;
-      setErrorStatus(err.response?.data?.message || err.message || 'Prodotto non trovato');
+      setErrorStatus(err.response?.data?.error?.message || err.response?.data?.message || err.message || 'Prodotto non trovato');
       setIsScanning(true);
       scanLockRef.current = false;
     } finally {
@@ -198,11 +235,42 @@ export function BarcodeScannerModal({
     const finalProteins = +(scannedProduct.proteins * factor).toFixed(1);
     const finalCarbs = +(scannedProduct.carbs * factor).toFixed(1);
     const finalFats = +(scannedProduct.fats * factor).toFixed(1);
+    const finalFiber =
+      scannedProduct.fiberPer100g !== undefined
+        ? +(scannedProduct.fiberPer100g * factor).toFixed(1)
+        : undefined;
 
     const clientSideId = `nutri_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const nowIso = new Date().toISOString();
 
-    const serverPayload = {
+    let resolvedFoodItemId = scannedProduct.id;
+    let offlineFoodClientSideId: string | undefined;
+
+    if (!resolvedFoodItemId && scannedProduct.source === 'OPEN_FOOD_FACTS') {
+      try {
+        const deltaResult = await syncOffFoodDeltaToBackend({
+          source: scannedProduct.source,
+          externalId: scannedProduct.externalId || scannedProduct.code,
+          barcode: scannedProduct.code,
+          name: scannedProduct.name,
+          brand: scannedProduct.brand,
+          kcalPer100g: scannedProduct.calories,
+          proteinPer100g: scannedProduct.proteins,
+          carbsPer100g: scannedProduct.carbs,
+          fatPer100g: scannedProduct.fats,
+          fiberPer100g: scannedProduct.fiberPer100g,
+        });
+        if (deltaResult.foodItemId) {
+          resolvedFoodItemId = deltaResult.foodItemId;
+        } else if (deltaResult.queuedOffline) {
+          offlineFoodClientSideId = deltaResult.clientSideId;
+        }
+      } catch {
+        // Fallback sicuro su log custom se la persistenza alimento non è riuscita
+      }
+    }
+
+    const serverPayload: Record<string, any> = {
       clientSideId,
       clientUpdatedAt: nowIso,
       loggedAt: nowIso,
@@ -214,6 +282,14 @@ export function BarcodeScannerModal({
       carbsConsumed: finalCarbs,
       fatConsumed: finalFats,
     };
+
+    if (finalFiber !== undefined) {
+      serverPayload.fiberConsumed = finalFiber;
+    }
+    if (resolvedFoodItemId) {
+      serverPayload.foodItemId = resolvedFoodItemId;
+      serverPayload.entryType = 'FOOD_ITEM';
+    }
 
     try {
       let savedOnServer = false;
@@ -230,9 +306,12 @@ export function BarcodeScannerModal({
 
       if (!savedOnServer) {
         // Fallback automatico offline idempotente con serverPayload (*Consumed) e stesso clientSideId
+        const offlinePayload = offlineFoodClientSideId
+          ? { ...serverPayload, foodItemClientSideId: offlineFoodClientSideId }
+          : serverPayload;
         await useOfflineSyncStore
           .getState()
-          .enqueueMutation('CREATE_NUTRITION_LOG', serverPayload, clientSideId);
+          .enqueueMutation('CREATE_NUTRITION_LOG', offlinePayload, clientSideId);
       }
 
       await hapticFeedback.success();

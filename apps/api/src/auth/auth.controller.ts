@@ -3,13 +3,15 @@ import {
   Post,
   Get,
   Body,
+  Req,
   Res,
   HttpCode,
   HttpStatus,
   UseGuards,
   BadRequestException,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service.js';
 import { AltchaService } from './altcha.service.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -36,6 +38,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
@@ -52,6 +55,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
@@ -68,32 +72,61 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @UseGuards(AuthGuard('jwt-refresh'))
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(@CurrentUser() user: JwtPayload) {
-    return this.authService.refreshTokens(user);
+  async refresh(@CurrentUser() user: JwtPayload, @Res({ passthrough: true }) res: Response) {
+    const tokens = await this.authService.refreshTokens(user);
+    this.setRefreshCookie(res, tokens.refreshToken);
+    return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
   }
 
   @Public()
   @Post('logout')
   @HttpCode(HttpStatus.OK)
-  logout(@Res({ passthrough: true }) res: Response) {
-    res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/v1/auth' });
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const headerToken = req.headers?.['x-refresh-token'];
+    const bodyToken =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>).refreshToken : undefined;
+
+    const refreshToken =
+      (req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined) ||
+      (typeof headerToken === 'string' ? headerToken : undefined) ||
+      (typeof bodyToken === 'string' ? bodyToken : undefined);
+
+    await this.authService.logout(refreshToken);
+    this.clearRefreshCookie(res);
     return { message: 'Logout eseguito con successo.' };
   }
 
-  private setRefreshCookie(res: Response, token: string): void {
-    const isHttps =
+  private isHttpsCookie(): boolean {
+    return (
       process.env.COOKIE_SECURE === 'true' ||
       (process.env.NODE_ENV === 'production' &&
-        Boolean(process.env.WEB_ORIGIN && !process.env.WEB_ORIGIN.startsWith('http://')));
+        Boolean(process.env.WEB_ORIGIN && !process.env.WEB_ORIGIN.startsWith('http://')))
+    );
+  }
+
+  private setRefreshCookie(res: Response, token: string): void {
+    const isHttps = this.isHttpsCookie();
 
     res.cookie(REFRESH_COOKIE_NAME, token, {
       httpOnly: true,
       secure:   isHttps,
       sameSite: isHttps ? 'strict' : 'lax',
       maxAge:   REFRESH_COOKIE_MAX_AGE,
+      path:     '/api/v1/auth',
+    });
+  }
+
+  private clearRefreshCookie(res: Response): void {
+    const isHttps = this.isHttpsCookie();
+
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+      httpOnly: true,
+      secure:   isHttps,
+      sameSite: isHttps ? 'strict' : 'lax',
       path:     '/api/v1/auth',
     });
   }

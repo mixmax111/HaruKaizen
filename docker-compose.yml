@@ -1,50 +1,42 @@
 services:
-  # ─────────────────────────────────────────
-  # 1. REVERSE PROXY (TRAEFIK)
-  # ─────────────────────────────────────────
-  traefik:
-    image: traefik:v3.0
-    container_name: traefik-proxy
-    command:
-      - "--api.insecure=true"
-      - "--providers.docker=true"
-      - "--providers.docker.exposedbydefault=false"
-      - "--entrypoints.web.address=:80"
-    ports:
-      - "80:80"     # HTTP
-      - "8080:8080" # Dashboard Traefik
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-
-  # ─────────────────────────────────────────
-  # 2. DATABASE (PostgreSQL)
-  # ─────────────────────────────────────────
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 1. DATABASE LOCALE DI SVILUPPO (PostgreSQL 17 Alpine — solo 127.0.0.1)
+  # ─────────────────────────────────────────────────────────────────────────────
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     container_name: harukaizen-db
     restart: unless-stopped
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     environment:
-      POSTGRES_USER: haru_admin
-      POSTGRES_PASSWORD: super_secret_password
-      POSTGRES_DB: harukaizen
+      POSTGRES_USER: ${POSTGRES_USER:-harukaizen}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-harukaizen_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-harukaizen_db}
     volumes:
       - harukaizen-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-harukaizen} -d $${POSTGRES_DB:-harukaizen_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
-  # ─────────────────────────────────────────
-  # 3. CACHE (Redis)
-  # Production Parity: stesso Redis in dev e prod
-  # ─────────────────────────────────────────
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 2. CACHE & RATE LIMITING (Redis 7 Alpine — solo 127.0.0.1)
+  # ─────────────────────────────────────────────────────────────────────────────
   redis:
     image: redis:7-alpine
     container_name: harukaizen-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     command: redis-server --appendonly yes
     volumes:
       - harukaizen-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
 volumes:
   harukaizen-db-data:

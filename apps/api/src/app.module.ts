@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -18,6 +19,9 @@ import { DocumentsModule } from './documents/documents.module.js';
 import { PortabilityModule } from './portability/portability.module.js';
 import { SyncModule } from './sync/sync.module.js';
 import { HealthModule } from './common/health/health.module.js';
+import { RedisModule } from './common/redis/redis.module.js';
+import { RedisService } from './common/redis/redis.service.js';
+import { ThrottlerStorageRedisService } from './common/throttler/throttler-storage-redis.service.js';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
 
 @Module({
@@ -28,8 +32,23 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
       validate: validateEnv,
     }),
     PrismaModule,    // Database (globale)
+    RedisModule,     // Redis (globale)
     CryptoModule,    // AES-256-GCM (usato da SettingsModule)
     HealthModule,    // Health probes (/api/v1/health)
+    ThrottlerModule.forRootAsync({
+      imports: [RedisModule],
+      inject: [RedisService],
+      useFactory: (redis: RedisService) => ({
+        throttlers: [
+          {
+            name: 'default',
+            ttl: 60000,
+            limit: 120,
+          },
+        ],
+        storage: new ThrottlerStorageRedisService(redis),
+      }),
+    }),
 
     // ── Sprint 1 — Auth & Core ──────────────────────────────────────────
     AuthModule,
@@ -59,6 +78,10 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
   controllers: [AppController],
   providers: [
     AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

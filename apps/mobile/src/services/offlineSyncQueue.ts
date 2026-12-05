@@ -6,6 +6,8 @@ import { apiClient, getAccessToken } from './api';
 export const OFFLINE_OUTBOX_STORAGE_KEY = '@harukaizen:offline_outbox_v1';
 export const AUTH_TOKEN_KEY = '@harukaizen:auth_token';
 export const WINNER_RECORDS_STORAGE_KEY = '@harukaizen:synced_winner_records_v1';
+export const SYNC_PULL_CURSOR_KEY = '@harukaizen:sync_pull_cursor';
+export const PULLED_SNAPSHOT_STORAGE_KEY = '@harukaizen:pulled_snapshot';
 
 export type WinnerRecordSubscriber = (type: OfflineMutationType, clientSideId: string, winner: any) => void;
 const winnerSubscribers = new Set<WinnerRecordSubscriber>();
@@ -79,11 +81,139 @@ export interface BatchSyncResponse {
   syncedAt: string;
 }
 
+export interface PulledSnapshot {
+  measurements: any[];
+  workoutPlans: any[];
+  workoutLogs: any[];
+  mealSlots: any[];
+  foodItems: any[];
+  recipes: any[];
+  nutritionLogs: any[];
+  settings: Record<string, any> | null;
+}
+
+export interface PullSyncChangesPayload {
+  measurements?: any[];
+  workoutPlans?: any[];
+  workoutLogs?: any[];
+  mealSlots?: any[];
+  foodItems?: any[];
+  recipes?: any[];
+  nutritionLogs?: any[];
+  settings?: Record<string, any> | null;
+}
+
+export interface PullSyncResponse {
+  serverTimestamp: string;
+  changes: PullSyncChangesPayload;
+}
+
+export interface PullSyncResult {
+  updated: number;
+  deleted: number;
+  serverTimestamp: string | null;
+}
+
+export interface SyncAllResult {
+  push: { synced: number; failed: number };
+  pull: PullSyncResult;
+}
+
+export const EMPTY_PULLED_SNAPSHOT: PulledSnapshot = {
+  measurements: [],
+  workoutPlans: [],
+  workoutLogs: [],
+  mealSlots: [],
+  foodItems: [],
+  recipes: [],
+  nutritionLogs: [],
+  settings: null,
+};
+
+function createEmptySnapshot(): PulledSnapshot {
+  return {
+    measurements: [],
+    workoutPlans: [],
+    workoutLogs: [],
+    mealSlots: [],
+    foodItems: [],
+    recipes: [],
+    nutritionLogs: [],
+    settings: null,
+  };
+}
+
+function getRecordKey(item: any): string | null {
+  if (!item || typeof item !== 'object') return null;
+  if (item.id !== undefined && item.id !== null && String(item.id).trim() !== '') {
+    return `id:${String(item.id)}`;
+  }
+  if (item.clientSideId !== undefined && item.clientSideId !== null && String(item.clientSideId).trim() !== '') {
+    return `cid:${String(item.clientSideId)}`;
+  }
+  return null;
+}
+
+function mergeSnapshotCollection(
+  existing: any[],
+  incoming: any[],
+  isInitialPull: boolean
+): { items: any[]; updated: number; deleted: number } {
+  const map = new Map<string, any>();
+
+  if (!isInitialPull && Array.isArray(existing)) {
+    for (const item of existing) {
+      const key = getRecordKey(item);
+      if (key) {
+        map.set(key, item);
+      }
+    }
+  }
+
+  let updated = 0;
+  let deleted = 0;
+
+  if (Array.isArray(incoming)) {
+    for (const item of incoming) {
+      const key = getRecordKey(item);
+      if (!key) continue;
+
+      // Controlla anche eventuale corrispondenza per clientSideId se arriva un id server nuovo
+      let matchedKey = key;
+      if (!map.has(matchedKey) && item.clientSideId) {
+        const cidKey = `cid:${String(item.clientSideId)}`;
+        if (map.has(cidKey)) {
+          map.delete(cidKey);
+        }
+      }
+
+      if (item.deletedAt !== null && item.deletedAt !== undefined) {
+        if (map.has(matchedKey)) {
+          map.delete(matchedKey);
+        }
+        deleted++;
+      } else {
+        map.set(matchedKey, item);
+        updated++;
+      }
+    }
+  }
+
+  return {
+    items: Array.from(map.values()),
+    updated,
+    deleted,
+  };
+}
+
 export interface OfflineSyncState {
   queue: OfflineMutation[];
   isSyncing: boolean;
   lastSyncAt: string | null;
   lastSyncError: string | null;
+  lastPulledAt: string | null;
+  isPulling: boolean;
+  pulledSnapshot: PulledSnapshot;
 
   // Actions
   initializeQueue: () => Promise<void>;
@@ -93,6 +223,8 @@ export interface OfflineSyncState {
     id?: string
   ) => Promise<string>;
   flushQueue: () => Promise<{ synced: number; failed: number }>;
+  pullSyncChanges: () => Promise<PullSyncResult>;
+  syncAll: () => Promise<SyncAllResult>;
   removeMutation: (id: string) => Promise<void>;
   clearQueue: () => Promise<void>;
 }
@@ -113,15 +245,43 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
   isSyncing: false,
   lastSyncAt: null,
   lastSyncError: null,
+  lastPulledAt: null,
+  isPulling: false,
+  pulledSnapshot: createEmptySnapshot(),
 
   initializeQueue: async () => {
     try {
-      const stored = await AsyncStorage.getItem(OFFLINE_OUTBOX_STORAGE_KEY);
-      if (stored) {
-        const parsed: OfflineMutation[] = JSON.parse(stored);
+      const [storedQueue, storedCursor, storedSnapshot] = await Promise.all([
+        AsyncStorage.getItem(OFFLINE_OUTBOX_STORAGE_KEY),
+        AsyncStorage.getItem(SYNC_PULL_CURSOR_KEY),
+        AsyncStorage.getItem(PULLED_SNAPSHOT_STORAGE_KEY),
+      ]);
+
+      const nextState: Partial<OfflineSyncState> = {};
+
+      if (storedQueue) {
+        const parsed: OfflineMutation[] = JSON.parse(storedQueue);
         if (Array.isArray(parsed)) {
-          set({ queue: parsed });
+          nextState.queue = parsed;
         }
+      }
+
+      if (storedCursor && storedCursor.trim() !== '') {
+        nextState.lastPulledAt = storedCursor;
+      }
+
+      if (storedSnapshot) {
+        const parsedSnapshot = JSON.parse(storedSnapshot);
+        if (parsedSnapshot && typeof parsedSnapshot === 'object') {
+          nextState.pulledSnapshot = {
+            ...createEmptySnapshot(),
+            ...parsedSnapshot,
+          };
+        }
+      }
+
+      if (Object.keys(nextState).length > 0) {
+        set(nextState);
       }
     } catch (err: any) {
       console.warn('[OfflineSyncQueue] Errore inizializzazione store:', err.message);
@@ -279,6 +439,166 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
     }
   },
 
+  pullSyncChanges: async (): Promise<PullSyncResult> => {
+    const state = get();
+    if (state.isPulling) {
+      return { updated: 0, deleted: 0, serverTimestamp: state.lastPulledAt };
+    }
+
+    set({ isPulling: true, lastSyncError: null });
+
+    try {
+      const token = await getAccessToken();
+      if (!token) {
+        set({
+          isPulling: false,
+          lastSyncError: 'Autenticazione richiesta per scaricare gli aggiornamenti',
+        });
+        return { updated: 0, deleted: 0, serverTimestamp: get().lastPulledAt };
+      }
+
+      const cursor = get().lastPulledAt;
+      const isInitialPull = !cursor;
+
+      const res = cursor
+        ? await apiClient.get('/sync/pull', { params: { since: cursor } })
+        : await apiClient.get('/sync/pull');
+
+      const raw = res?.data;
+      const data: PullSyncResponse =
+        raw && typeof raw === 'object' && raw.data && (raw.data.serverTimestamp || raw.data.changes)
+          ? raw.data
+          : raw;
+
+      const changes: PullSyncChangesPayload = data?.changes || {};
+      const nextCursor = data?.serverTimestamp || new Date().toISOString();
+
+      let totalUpdated = 0;
+      let totalDeleted = 0;
+      let nextSnapshot = createEmptySnapshot();
+
+      set((currentState) => {
+        const prev = currentState.pulledSnapshot || createEmptySnapshot();
+
+        const measurementsRes = mergeSnapshotCollection(
+          prev.measurements,
+          changes.measurements || [],
+          isInitialPull
+        );
+        const workoutPlansRes = mergeSnapshotCollection(
+          prev.workoutPlans,
+          changes.workoutPlans || [],
+          isInitialPull
+        );
+        const workoutLogsRes = mergeSnapshotCollection(
+          prev.workoutLogs,
+          changes.workoutLogs || [],
+          isInitialPull
+        );
+        const mealSlotsRes = mergeSnapshotCollection(
+          prev.mealSlots,
+          changes.mealSlots || [],
+          isInitialPull
+        );
+        const foodItemsRes = mergeSnapshotCollection(
+          prev.foodItems,
+          changes.foodItems || [],
+          isInitialPull
+        );
+        const recipesRes = mergeSnapshotCollection(
+          prev.recipes,
+          changes.recipes || [],
+          isInitialPull
+        );
+        const nutritionLogsRes = mergeSnapshotCollection(
+          prev.nutritionLogs,
+          changes.nutritionLogs || [],
+          isInitialPull
+        );
+
+        let nextSettings = isInitialPull ? null : prev.settings;
+        if (changes.settings !== undefined) {
+          if (changes.settings && typeof changes.settings === 'object') {
+            if ((changes.settings as any).deletedAt) {
+              nextSettings = null;
+              totalDeleted++;
+            } else {
+              nextSettings = changes.settings;
+              totalUpdated++;
+            }
+          } else if (isInitialPull && changes.settings === null) {
+            nextSettings = null;
+          }
+        }
+
+        totalUpdated +=
+          measurementsRes.updated +
+          workoutPlansRes.updated +
+          workoutLogsRes.updated +
+          mealSlotsRes.updated +
+          foodItemsRes.updated +
+          recipesRes.updated +
+          nutritionLogsRes.updated;
+
+        totalDeleted +=
+          measurementsRes.deleted +
+          workoutPlansRes.deleted +
+          workoutLogsRes.deleted +
+          mealSlotsRes.deleted +
+          foodItemsRes.deleted +
+          recipesRes.deleted +
+          nutritionLogsRes.deleted;
+
+        nextSnapshot = {
+          measurements: measurementsRes.items,
+          workoutPlans: workoutPlansRes.items,
+          workoutLogs: workoutLogsRes.items,
+          mealSlots: mealSlotsRes.items,
+          foodItems: foodItemsRes.items,
+          recipes: recipesRes.items,
+          nutritionLogs: nutritionLogsRes.items,
+          settings: nextSettings,
+        };
+
+        return {
+          pulledSnapshot: nextSnapshot,
+          lastPulledAt: nextCursor,
+          isPulling: false,
+          lastSyncAt: new Date().toISOString(),
+        };
+      });
+
+      await Promise.all([
+        AsyncStorage.setItem(SYNC_PULL_CURSOR_KEY, nextCursor),
+        AsyncStorage.setItem(PULLED_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextSnapshot)),
+      ]);
+
+      return {
+        updated: totalUpdated,
+        deleted: totalDeleted,
+        serverTimestamp: nextCursor,
+      };
+    } catch (err: any) {
+      const errorMsg =
+        err?.response?.data?.error?.message ||
+        err?.response?.data?.message ||
+        err?.message ||
+        'Errore di rete durante il download degli aggiornamenti';
+      console.warn('[OfflineSyncQueue] Errore durante pullSyncChanges:', errorMsg);
+      set({
+        isPulling: false,
+        lastSyncError: errorMsg,
+      });
+      return { updated: 0, deleted: 0, serverTimestamp: get().lastPulledAt };
+    }
+  },
+
+  syncAll: async (): Promise<SyncAllResult> => {
+    const push = await get().flushQueue();
+    const pull = await get().pullSyncChanges();
+    return { push, pull };
+  },
+
   removeMutation: async (id: string) => {
     let updated: OfflineMutation[] = [];
     set((currentState) => {
@@ -298,6 +618,9 @@ export const offlineSyncService = {
   enqueue: (type: OfflineMutationType, payload: Record<string, any>, id?: string) =>
     useOfflineSyncStore.getState().enqueueMutation(type, payload, id),
   flush: () => useOfflineSyncStore.getState().flushQueue(),
+  pull: () => useOfflineSyncStore.getState().pullSyncChanges(),
+  syncAll: () => useOfflineSyncStore.getState().syncAll(),
+  getSnapshot: () => useOfflineSyncStore.getState().pulledSnapshot,
   getQueue: () => useOfflineSyncStore.getState().queue,
   clear: () => useOfflineSyncStore.getState().clearQueue(),
 };

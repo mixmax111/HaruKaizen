@@ -108,6 +108,24 @@ export default function RootLayout() {
       >
         <TypedStack.Screen name="(auth)" options={{ headerShown: false }} />
         <TypedStack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <TypedStack.Screen
+          name="insights"
+          options={{
+            headerShown: true,
+            title: 'Coach AI',
+            headerBackTitle: 'Indietro',
+            headerShadowVisible: false,
+            headerStyle: {
+              backgroundColor: colors.card,
+            },
+            headerTintColor: colors.text,
+            headerTitleStyle: {
+              color: colors.text,
+              fontWeight: '700',
+              fontSize: 17,
+            },
+          }}
+        />
       </TypedStack>
     </View>
   );
