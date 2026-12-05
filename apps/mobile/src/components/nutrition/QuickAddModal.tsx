@@ -17,6 +17,7 @@ import { useOfflineSyncStore, generateClientSideId } from '../../services/offlin
 import { apiClient } from '../../services/api';
 import { hapticFeedback } from '../../utils/haptics';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
+import { useExperienceModeStore } from '../../stores/experienceModeStore';
 import { FlameIcon } from '../ZenIcons';
 
 export interface QuickAddModalProps {
@@ -55,6 +56,7 @@ export function QuickAddModal({
   defaultMealType = 'LUNCH',
 }: QuickAddModalProps) {
   const colors = useThemeColors();
+  const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [name, setName] = useState('');
@@ -112,7 +114,7 @@ export function QuickAddModal({
     if (fatsNum === undefined) return;
 
     let fiberNum: number | null = null;
-    const normalizedFiber = fiber.trim().replace(',', '.');
+    const normalizedFiber = isAdvanced ? fiber.trim().replace(',', '.') : '';
     if (normalizedFiber) {
       const parsedFiber = Number(normalizedFiber);
       if (!Number.isFinite(parsedFiber) || parsedFiber < 0) {
@@ -299,17 +301,19 @@ export function QuickAddModal({
             </View>
 
             {/* Fibre Opzionali */}
-            <View style={[styles.macroCol, { marginTop: 12 }]}>
-              <Text style={styles.macroLabel}>Fibre (opzionale)</Text>
-              <TextInput
-                style={styles.macroInput}
-                placeholder="Opzionale"
-                placeholderTextColor={colors.textDim}
-                keyboardType="numeric"
-                value={fiber}
-                onChangeText={setFiber}
-              />
-            </View>
+            {isAdvanced && (
+              <View style={[styles.macroCol, { marginTop: 12 }]}>
+                <Text style={styles.macroLabel}>Fibre (opzionale)</Text>
+                <TextInput
+                  style={styles.macroInput}
+                  placeholder="Opzionale"
+                  placeholderTextColor={colors.textDim}
+                  keyboardType="numeric"
+                  value={fiber}
+                  onChangeText={setFiber}
+                />
+              </View>
+            )}
 
             {/* Pulsanti Azione */}
             <View style={styles.actionsRow}>

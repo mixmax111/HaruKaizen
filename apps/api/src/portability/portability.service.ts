@@ -663,6 +663,7 @@ export class PortabilityService {
               targetWeightKg: true,
               coachTone: true,
               isDarkMode: true,
+              experienceMode: true,
             },
           }),
           this.prisma.measurement.findMany({

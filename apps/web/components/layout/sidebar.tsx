@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { ThemeToggle } from './theme-toggle';
+import { ExperienceModeToggle } from './experience-mode-toggle';
 
 interface SidebarProps {
   isOpen?: boolean;
@@ -171,8 +172,9 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
           </div>
         </div>
 
-        {/* Footer Controls: Theme Toggle & User Card */}
-        <div className="flex flex-col gap-3 pt-4 border-t border-outline-variant/70">
+        {/* Footer Controls: Experience Mode, Theme Toggle & User Card */}
+        <div className="flex flex-col gap-2.5 pt-4 border-t border-outline-variant/70">
+          <ExperienceModeToggle variant="sidebar" />
           <ThemeToggle variant="sidebar" />
 
           <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-surface-container border border-outline-variant/70">

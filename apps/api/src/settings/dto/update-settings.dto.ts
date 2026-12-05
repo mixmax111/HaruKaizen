@@ -1,4 +1,5 @@
-import { IsOptional, IsString, IsNumber, IsBoolean, IsPositive, IsIn, Min, Max } from 'class-validator';
+import { IsOptional, IsString, IsNumber, IsBoolean, IsPositive, IsIn, IsDateString, Min, Max } from 'class-validator';
+import { EXPERIENCE_MODE_VALUES, ExperienceMode } from '@harukaizen/shared';
 
 export class UpdateSettingsDto {
   @IsOptional()
@@ -119,4 +120,12 @@ export class UpdateSettingsDto {
   @Min(1)
   @Max(100)
   aiDailyRequestLimit?: number;
+
+  @IsOptional()
+  @IsIn(EXPERIENCE_MODE_VALUES)
+  experienceMode?: ExperienceMode;
+
+  @IsOptional()
+  @IsDateString()
+  clientUpdatedAt?: string;
 }

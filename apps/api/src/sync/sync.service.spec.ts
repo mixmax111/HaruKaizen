@@ -23,6 +23,7 @@ describe('SyncService', () => {
       userSettings: {
         findUnique: vi.fn().mockResolvedValue(null),
         findFirst: vi.fn().mockResolvedValue(null),
+        upsert: vi.fn(),
       },
       workoutPlan: {
         findMany: vi.fn().mockResolvedValue([]),
@@ -494,6 +495,7 @@ describe('SyncService', () => {
         llmApiKey: 'encrypted_secret_cipher',
         coachTone: 'KAIZEN',
         isDarkMode: false,
+        experienceMode: 'ADVANCED',
       });
 
       const res = await service.pullChanges('user-1');
@@ -512,6 +514,7 @@ describe('SyncService', () => {
         userId: 'user-1',
         coachTone: 'KAIZEN',
         isDarkMode: false,
+        experienceMode: 'ADVANCED',
         hasApiKey: true,
       });
       expect(res.changes.settings?.llmApiKey).toBeUndefined();
@@ -600,6 +603,156 @@ describe('SyncService', () => {
       await expect(service.pullChanges('user-1', 'not-a-date')).rejects.toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  describe('UPDATE_SETTINGS (ExperienceMode & LWW)', () => {
+    it('syncs whitelisted settings fields and strips immutable/sensitive keys', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        experienceMode: 'SIMPLE',
+        clientUpdatedAt: new Date('2026-12-05T10:00:00.000Z'),
+      });
+      mockPrisma.userSettings.upsert.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        experienceMode: 'ADVANCED',
+      });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-settings-1',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-05T11:00:00.000Z',
+          payload: {
+            experienceMode: 'ADVANCED',
+            isDarkMode: false,
+            id: 'evil-id',
+            userId: 'other-user',
+            llmApiKey: 'plaintext-injection',
+            aiDailyRequestLimit: 99999,
+          },
+        },
+      ]);
+
+      expect(res.results[0]).toEqual({
+        id: 'mut-settings-1',
+        status: 'SYNCED',
+        serverId: 'set-1',
+      });
+      const upsertCall = mockPrisma.userSettings.upsert.mock.calls[0][0];
+      expect(upsertCall.update).toEqual({
+        experienceMode: 'ADVANCED',
+        isDarkMode: false,
+        clientUpdatedAt: new Date('2026-12-05T11:00:00.000Z'),
+      });
+      expect(upsertCall.update.llmApiKey).toBeUndefined();
+      expect(upsertCall.update.aiDailyRequestLimit).toBeUndefined();
+      expect(upsertCall.update.id).toBeUndefined();
+      expect(upsertCall.update.userId).toBeUndefined();
+    });
+
+    it('returns REJECTED_STALE with sanitized winner (no llmApiKey) when mutation timestamp is older', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: 'aes-gcm-secret-cipher',
+        experienceMode: 'ADVANCED',
+        isDarkMode: true,
+        clientUpdatedAt: new Date('2026-12-05T12:00:00.000Z'),
+      });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-settings-stale',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-05T10:00:00.000Z',
+          payload: { experienceMode: 'SIMPLE' },
+        },
+      ]);
+
+      expect(res.results[0].status).toBe('REJECTED_STALE');
+      expect(res.results[0].winner).toEqual({
+        id: 'set-1',
+        userId: 'user-1',
+        experienceMode: 'ADVANCED',
+        isDarkMode: true,
+        clientUpdatedAt: new Date('2026-12-05T12:00:00.000Z'),
+        hasApiKey: true,
+      });
+      expect(res.results[0].winner.llmApiKey).toBeUndefined();
+      expect(mockPrisma.userSettings.upsert).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid experienceMode cleanly as FAILED', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce(null);
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-settings-bad-mode',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-05T11:00:00.000Z',
+          payload: { experienceMode: 'PRO_MAX' },
+        },
+      ]);
+
+      expect(res.results[0].status).toBe('FAILED');
+      expect(res.results[0].error).toContain('experienceMode');
+      expect(mockPrisma.userSettings.upsert).not.toHaveBeenCalled();
+    });
+
+    it('rejects payload containing only disallowed fields cleanly as FAILED', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce(null);
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-settings-disallowed',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-05T11:00:00.000Z',
+          payload: { llmApiKey: 'hack', aiDailyRequestLimit: 999 },
+        },
+      ]);
+
+      expect(res.results[0].status).toBe('FAILED');
+      expect(mockPrisma.userSettings.upsert).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-numeric coercion values ("", false, null, []) on burnedCalorieRecoveryPct while allowing 0', async () => {
+      const invalidValues: unknown[] = ['', '   ', false, null, []];
+
+      for (let i = 0; i < invalidValues.length; i++) {
+        mockPrisma.userSettings.findUnique.mockResolvedValueOnce(null);
+        const res = await service.processBatchSync('user-1', [
+          {
+            id: `mut-settings-bad-num-${i}`,
+            type: MutationType.UPDATE_SETTINGS,
+            timestamp: '2026-12-05T11:00:00.000Z',
+            payload: { burnedCalorieRecoveryPct: invalidValues[i] },
+          },
+        ]);
+        expect(res.results[0].status).toBe('FAILED');
+        expect(res.results[0].error).toContain('burnedCalorieRecoveryPct');
+      }
+      expect(mockPrisma.userSettings.upsert).not.toHaveBeenCalled();
+
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.userSettings.upsert.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        burnedCalorieRecoveryPct: 0,
+      });
+
+      const validZero = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-settings-valid-zero',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-05T11:00:00.000Z',
+          payload: { burnedCalorieRecoveryPct: 0 },
+        },
+      ]);
+      expect(validZero.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.userSettings.upsert).toHaveBeenCalledTimes(1);
     });
   });
 });

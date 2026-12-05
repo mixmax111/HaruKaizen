@@ -40,6 +40,7 @@ export class UsersService {
             isPregnant: true,
             isLactating: true,
             aiDailyRequestLimit: true,
+            experienceMode: true,
           },
         },
       },
@@ -164,6 +165,7 @@ export class UsersService {
           aiDailyRequestLimit: true,
           isDarkMode: true,
           coachTone: true,
+          experienceMode: true,
         },
       }),
       this.prisma.measurement.findMany({

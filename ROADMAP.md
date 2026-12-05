@@ -5,6 +5,7 @@ Questo documento riallinea le priorità storiche dell'audit iniziale con lo stat
 - 📘 **Piano Completo e Obiettivo Finale v1.0**: [`docs/full-development-plan-objective.md`](docs/full-development-plan-objective.md)
 - 📊 **Tracker Stato Live & Backlog**: [`docs/sprints/STATUS.md`](docs/sprints/STATUS.md)
 - 📝 **Log Sprint 0 (Prep & Consolidamento)**: [`docs/sprints/sprint-00.md`](docs/sprints/sprint-00.md)
+- 📝 **Log Sprint 1 (`Simple ↔ Avanzata`, SQLite/FTS5 & Dev Build)**: [`docs/sprints/sprint-01.md`](docs/sprints/sprint-01.md)
 
 ---
 
@@ -16,7 +17,7 @@ Questo documento riallinea le priorità storiche dell'audit iniziale con lo stat
 | **1.2** | **Produzione: Hardening Rete & Credenziali** | **DONE (`bf8ff84` / `25c7c46`)** | Creato `docker-compose.prod.yml` (zero porte host PG/Redis, rete isolata `backend-network`, daemon `db-backup` ogni 6h, segreti fail-fast `:?`) e `prisma/seed.ts` sicuro in `NODE_ENV=production` (`SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD >= 12`). |
 | **1.3** | **Decisione Legale sulla Licenza** | **SETTLED (`UNLICENSED`)** | Per decisione del proprietario il repository resta **`UNLICENSED` (All Rights Reserved)** senza file `LICENSE`. Riferimento storico opzioni: [`docs/license-options.md`](docs/license-options.md). |
 | **1.4** | **Rate Limiting Distribuito su Redis** | **DONE (`bf8ff84` / `25c7c46`)** | Implementati `RedisService`, `ThrottlerStorageRedisService` (`APP_GUARD` globale) e rotazione/revoca refresh token `auth:rt:${jti}` su Redis. |
-| **2.1** | **Mobile: SQLite (`expo-sqlite`) + FTS5** | **PLANNED (Sprint 1–2)** | Specificato nel blocco 1 (`F-01-02` / `F-02-01`) con schema completo relazionale + FTS5 + `expo-secure-store` (estensione di [`docs/mobile_persistence_architecture.md`](docs/mobile_persistence_architecture.md)). |
+| **2.1** | **Mobile: SQLite (`expo-sqlite`) + FTS5** | **CORE DONE (Sprint 1) / UI (Sprint 2)** | Core `expo-sqlite` + FTS5 (`18` tabelle, trigger, seed parity, migrazione AsyncStorage + `expo-secure-store`) completato in Sprint 1 (`F-01-02`); cablaggio completo tab standalone in Sprint 2 (`F-02-01`). Riferimento storico: [`docs/mobile_persistence_architecture.md`](docs/mobile_persistence_architecture.md). |
 | **2.2** | **Sincronizzazione PULL Bidirezionale Reale** | **DONE (`bf8ff84` / `25c7c46`)** | Implementato `GET /api/v1/sync/pull?since=` + client mobile in `offlineSyncQueue.ts`. Estensione merge standalone → paired in Sprint 2 (`F-02-03`). |
 | **2.3** | **UI Gestione Ricette su Mobile** | **DONE (`bf8ff84` / `25c7c46`)** | Implementato `apps/mobile/src/components/nutrition/RecipeEditorModal.tsx` integrato in `apps/mobile/app/(tabs)/nutrition.tsx`. |
 | **2.4** | **CI/CD Minima & Migrazioni Prisma Formali** | **DONE (`bf8ff84` / `25c7c46`)** | Workflow `.github/workflows/ci.yml` e migrazioni SQL (`prisma/migrations/0_init` + `20261118120900_add_calorie_model_v2`) presenti. **Nota aperta**: la pipeline CI fallisce attualmente su `prisma migrate diff` (`P1001` per `SHADOW_DATABASE_URL` mancante su porta `5433`) — **fix programmato nello Sprint 3**. |
@@ -35,7 +36,7 @@ Il ciclo di sviluppo completo alterna **2 Sprint di Sviluppo + 1 Sprint di Debug
 | Blocco | Sprint | Obiettivo Principale | Stato |
 |---|---|---|---|
 | **Prep** | **Sprint 0** | Consolidamento Git (`feat/docker-sync-parity` → `main`), aggiornamento `README*`/`ROADMAP`, piano completo `docs/full-development-plan-objective.md` e tracker `docs/sprints/` | **DONE** |
-| **Blocco 1** | **Sprint 1** | Toggle UX gratuito `Simple ↔ Avanzata` (`experienceMode`), core `expo-sqlite` + FTS5, Expo Dev Build & `eas.json` | `PLANNED` |
+| **Blocco 1** | **Sprint 1** | Toggle UX gratuito `Simple ↔ Avanzata` (`experienceMode`), core `expo-sqlite` + FTS5 + `expo-secure-store`, Expo Dev Build & `eas.json` | **DONE** |
 | **Blocco 1** | **Sprint 2** | Modalità Mobile Standalone 100% zero-server (Play Store) + QR Code Pairing Web → Mobile + merge bidirezionale | `PLANNED` |
 | **Blocco 1** | **Sprint 3** | **Debug & Verify #1** — Zero ESLint Web (`75E/8W` → `0`), chiusura `BUGS/` residui + `NEW-01..03`, fix CI `SHADOW_DATABASE_URL`, suite SQLite/Sync, API E2E & Playwright E2E → **Checkpoint #1** | `PLANNED` |
 | **Blocco 2** | **Sprint 4** | Nutrition V2 (logging rapido in 2s) + Adaptive TDEE V2 + target Workout/Rest V3 | `PLANNED` |

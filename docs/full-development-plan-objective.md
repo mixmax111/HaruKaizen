@@ -122,7 +122,7 @@ HaruKaizen v1.0 unifies three categories—adaptive evidence-based nutrition (**
 
 > **Cadence Rule**: Every **2 Development Sprints** are immediately followed by **1 Debug, E2E & Verification Sprint** (Sprints **3, 6, 9, 12**).
 
-### Prep — Sprint 0: Git Consolidation & Living Docs (`M0` — ACTIVE)
+### Prep — Sprint 0: Git Consolidation & Living Docs (`M0` — DONE)
 - **Goal**: Consolidate PR #1 (`feat/docker-sync-parity` -> `main`), bring all root documentation into strict alignment with codebase reality, author this master development plan, and initialize sprint tracking.
 - **Deliverables**: `F-00-01` Git fast-forward & verification; `F-00-02` updated `README.md`, `README.en.md`, `ROADMAP.md`, `CONTRIBUTING.md`, `.gitignore` (`UNLICENSED`, no `LICENSE` file); `F-00-03` `docs/full-development-plan-objective.md`; `F-00-04` `docs/sprints/STATUS.md` & `docs/sprints/sprint-00.md`.
 - **Schema / Docker Impact**: None.
@@ -132,12 +132,12 @@ HaruKaizen v1.0 unifies three categories—adaptive evidence-based nutrition (**
 
 ### Block 1 (Sprints 1–3 -> User Checkpoint #1 — ACTIVE SCOPE)
 
-#### Sprint 1 (Dev — `M1`): `Simple ↔ Avanzata` UX Mode, `expo-sqlite` FTS5 Core & Expo Dev Build
+#### Sprint 1 (Dev — `M1` — DONE): `Simple ↔ Avanzata` UX Mode, `expo-sqlite` FTS5 Core & Expo Dev Build
 - **Goal**: Introduce the free `experienceMode` UX complexity switch across all layers and establish the on-device `expo-sqlite` + FTS5 + `expo-secure-store` + Expo Dev Build / EAS foundation in `apps/mobile`.
 - **Deliverables**:
   - **`F-01-01` `experienceMode: SIMPLE | ADVANCED` (`Simple ↔ Avanzata`)**: `ExperienceMode` enum in `@harukaizen/shared`; `UserSettings.experienceMode` (`@default("SIMPLE")`) in API (`settings`, `users`, `sync` `UPDATE_SETTINGS` with LWW); Web `ExperienceModeContext` + Sidebar/Header toggle + progressive disclosure across `/workouts/live`, `/nutrition`, `/insights`; Mobile SQLite `local_settings` + 1-tap toggle. Downgrading `ADVANCED` -> `SIMPLE` never deletes/mutates user data.
   - **`F-01-02` Mobile `expo-sqlite` + FTS5 Core**: Install `expo-sqlite ~58.0.18`, `expo-secure-store ~58.0.3`, `expo-crypto ~58.0.8`; build `apps/mobile/src/db/` (WAL + FK pragmas, `PRAGMA user_version` migrations, full standalone relational tables + `food_search_fts` / `exercises_fts` triggers + sanitized prefix query); one-shot AsyncStorage -> SQLite/SecureStore migration; replace `Math.random()` UUID with `Crypto.randomUUID()`.
-  - **`F-01-03` Expo Dev Build & EAS Config**: Install `expo-dev-client ~58.0.21`; create `apps/mobile/eas.json` (`development`, `preview` APK, `production` AAB); align `apps/mobile/app.json` (`expo-sqlite`, `expo-secure-store`, `expo-notifications` plugins, `userInterfaceStyle: "automatic"`, prune unused `RECORD_AUDIO`/legacy storage permissions).
+  - **`F-01-03` Expo Dev Build & EAS Config**: Install `expo-dev-client ~58.0.21`; align `apps/mobile/eas.json` (`development`, `preview` APK, `production` AAB); align `apps/mobile/app.json` (`expo-sqlite`, `expo-secure-store`, `expo-notifications` plugins, `userInterfaceStyle: "automatic"`, prune unused `RECORD_AUDIO`/legacy storage permissions).
 - **Schema / Docker Impact**: Formal Prisma migration `add_experience_mode` on `UserSettings` (verified via `prisma migrate deploy` in Docker).
 - **DoD**: `ExperienceMode` round-trips cleanly across Shared/API/Web/Mobile; SQLite WAL + FTS5 + migrations pass unit tests; `apps/mobile` TypeScript and Metro export bundle succeed with zero errors.
 

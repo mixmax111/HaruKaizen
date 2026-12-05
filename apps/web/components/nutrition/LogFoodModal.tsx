@@ -11,6 +11,7 @@ import {
   Apple,
 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 
 interface LogFoodModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ export function LogFoodModal({
   defaultMealSlotId,
   onSuccess,
 }: LogFoodModalProps) {
+  const { isAdvanced } = useExperienceMode();
   const [activeTab, setActiveTab] = useState<'FOOD' | 'RECIPES'>('FOOD');
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -173,7 +175,7 @@ export function LogFoodModal({
           mealSlotId: selectedSlotId || undefined,
           portionType,
           portionValue: Number(portionValue),
-          mode: recipeMode,
+          mode: isAdvanced ? recipeMode : 'SINGLE_ITEM',
           loggedAt: new Date().toISOString(),
         });
       }
@@ -371,7 +373,11 @@ export function LogFoodModal({
                 <span className="text-[11px] font-semibold text-on-tertiary-container block">
                   Modifica nutrienti (crea una copia personale dell&apos;alimento)
                 </span>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                <div
+                  className={`grid grid-cols-2 ${
+                    isAdvanced ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+                  } gap-2 text-[11px]`}
+                >
                   <div>
                     <label className="text-on-surface-variant block mb-1">Kcal</label>
                     <input
@@ -408,15 +414,17 @@ export function LogFoodModal({
                       className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
                   </div>
-                  <div>
-                    <label className="text-on-surface-variant block mb-1">Fibre</label>
-                    <input
-                      type="number"
-                      value={editFiber}
-                      onChange={(e) => setEditFiber(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
-                    />
-                  </div>
+                  {isAdvanced && (
+                    <div>
+                      <label className="text-on-surface-variant block mb-1">Fibre</label>
+                      <input
+                        type="number"
+                        value={editFiber}
+                        onChange={(e) => setEditFiber(e.target.value === '' ? '' : Number(e.target.value))}
+                        className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -475,18 +483,24 @@ export function LogFoodModal({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-on-surface-variant mb-1 font-medium">Modalità di registrazione</label>
-                <select
-                  value={recipeMode}
-                  onChange={(e) => setRecipeMode(e.target.value as any)}
-                  className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface focus:outline-none focus:border-primary"
-                >
-                  <option value="SINGLE_ITEM">Porzione singola</option>
-                  <option value="EXPLODED">Esplosa (singoli ingredienti)</option>
-                </select>
-              </div>
+            <div
+              className={`grid grid-cols-1 ${
+                isAdvanced ? 'sm:grid-cols-2' : ''
+              } gap-3`}
+            >
+              {isAdvanced && (
+                <div>
+                  <label className="block text-on-surface-variant mb-1 font-medium">Modalità di registrazione</label>
+                  <select
+                    value={recipeMode}
+                    onChange={(e) => setRecipeMode(e.target.value as 'SINGLE_ITEM' | 'EXPLODED')}
+                    className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface focus:outline-none focus:border-primary"
+                  >
+                    <option value="SINGLE_ITEM">Porzione singola</option>
+                    <option value="EXPLODED">Esplosa (singoli ingredienti)</option>
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block text-on-surface-variant mb-1 font-medium">Tipo Quantità</label>

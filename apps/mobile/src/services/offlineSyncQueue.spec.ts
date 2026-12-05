@@ -33,12 +33,24 @@ vi.mock('@react-native-community/netinfo', () => ({
   },
 }));
 
+vi.mock('expo-crypto', () => ({
+  randomUUID: () => globalThis.crypto.randomUUID(),
+}));
+
+vi.mock('expo-sqlite', () => ({
+  openDatabaseSync: vi.fn(),
+}));
+
 vi.mock('./api', () => ({
+  AUTH_TOKEN_KEY: 'harukaizen.auth_token',
+  REFRESH_TOKEN_KEY: 'harukaizen.refresh_token',
   apiClient: {
     post: vi.fn(),
     get: vi.fn(),
   },
-  getAccessToken: vi.fn(async () => mockStorage['@harukaizen:auth_token'] || null),
+  getAccessToken: vi.fn(
+    async () => mockStorage['harukaizen.auth_token'] || mockStorage['@harukaizen:auth_token'] || null,
+  ),
 }));
 
 import {

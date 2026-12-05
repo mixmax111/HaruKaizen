@@ -10,12 +10,12 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "harukaizen",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#09090b"
+      "backgroundColor": "#F7F5F0"
     },
     "ios": {
       "supportsTablet": true,
@@ -24,19 +24,16 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#09090b"
+        "backgroundColor": "#F7F5F0"
       },
       "package": "com.harukaizen.sovereign",
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.VIBRATE",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.WAKE_LOCK",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.WAKE_LOCK"
       ]
     },
     "plugins": [
@@ -44,7 +41,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Consenti ad HaruKaizen di accedere alla fotocamera per lo scanner barcode e le foto comparative dei progressi fisici."
+          "cameraPermission": "Consenti ad HaruKaizen di accedere alla fotocamera per lo scanner barcode e le foto comparative dei progressi fisici.",
+          "recordAudioAndroid": false
         }
       ],
       "expo-asset",
@@ -56,7 +54,22 @@
           }
         }
       ],
-      "expo-image"
+      "expo-image",
+      [
+        "expo-sqlite",
+        {
+          "enableFTS": true
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#4F7A65",
+          "defaultChannel": "default"
+        }
+      ],
+      "expo-dev-client"
     ],
     "experiments": {
       "typedRoutes": true

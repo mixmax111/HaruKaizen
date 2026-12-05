@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '../../lib/api';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Cpu,
   Key,
@@ -56,6 +57,7 @@ const MODEL_PRESETS: Record<
 };
 
 export function ByokModelCard() {
+  const { isAdvanced } = useExperienceMode();
   const [provider, setProvider] = useState<string>('gemini');
   const [modelType, setModelType] = useState<'fast' | 'reasoning' | 'vision' | 'custom'>('fast');
   const [customModelId, setCustomModelId] = useState<string>('');
@@ -122,11 +124,17 @@ export function ByokModelCard() {
         finalModel = presets[modelType];
       }
 
-      const payload: Record<string, any> = {
+      const payload: Record<string, unknown> = {
         preferredLlmProvider: provider,
-        preferredLlmModel: finalModel,
-        customLlmBaseUrl: customBaseUrl.trim() || null,
       };
+
+      if (isAdvanced || modelType !== 'custom') {
+        payload.preferredLlmModel = finalModel;
+      }
+
+      if (isAdvanced) {
+        payload.customLlmBaseUrl = customBaseUrl.trim() || null;
+      }
 
       if (apiKey.trim()) {
         payload.llmApiKey = apiKey.trim();
@@ -197,7 +205,9 @@ export function ByokModelCard() {
             <option value="openai">OpenAI (GPT-4o / o3-mini)</option>
             <option value="anthropic">Anthropic (Claude 3.5 / 3.7)</option>
             <option value="openrouter">OpenRouter (Multi-modello)</option>
-            <option value="local_custom">100% Locale (Ollama / LM Studio / vLLM)</option>
+            {(isAdvanced || provider === 'local_custom') && (
+              <option value="local_custom">100% Locale (Ollama / LM Studio / vLLM)</option>
+            )}
           </select>
         </div>
 
@@ -206,7 +216,11 @@ export function ByokModelCard() {
           <label className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
             <Zap size={14} className="text-on-surface-variant" /> Profilo Modello
           </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-surface-container p-1 rounded-xl border border-outline-variant">
+          <div
+            className={`grid ${
+              isAdvanced ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'
+            } gap-1 bg-surface-container p-1 rounded-xl border border-outline-variant`}
+          >
             <button
               type="button"
               onClick={() => setModelType('fast')}
@@ -229,34 +243,38 @@ export function ByokModelCard() {
             >
               Analisi
             </button>
-            <button
-              type="button"
-              onClick={() => setModelType('vision')}
-              className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                modelType === 'vision'
-                  ? 'bg-primary text-on-primary shadow-sm'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Visione
-            </button>
-            <button
-              type="button"
-              onClick={() => setModelType('custom')}
-              className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                modelType === 'custom'
-                  ? 'bg-primary text-on-primary shadow-sm'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Personalizzato
-            </button>
+            {isAdvanced && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setModelType('vision')}
+                  className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    modelType === 'vision'
+                      ? 'bg-primary text-on-primary shadow-sm'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Visione
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModelType('custom')}
+                  className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    modelType === 'custom'
+                      ? 'bg-primary text-on-primary shadow-sm'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Personalizzato
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Input ID Modello Personalizzato (se custom) */}
-      {modelType === 'custom' && (
+      {/* Input ID Modello Personalizzato (se custom in Avanzata) */}
+      {isAdvanced && modelType === 'custom' && (
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-semibold text-on-surface">
             Identificativo modello personalizzato
@@ -271,7 +289,7 @@ export function ByokModelCard() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className={`grid grid-cols-1 ${isAdvanced ? 'md:grid-cols-2' : ''} gap-4`}>
         {/* Chiave API Mascherata */}
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-semibold text-on-surface flex flex-wrap items-center justify-between gap-2">
@@ -307,58 +325,62 @@ export function ByokModelCard() {
           </div>
         </div>
 
-        {/* Custom Base URL */}
-        <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
-            <Server size={14} className="text-on-surface-variant" /> Indirizzo Server Personalizzato (opzionale)
-          </label>
-          <input
-            type="text"
-            placeholder={
-              provider === 'local_custom'
-                ? 'http://localhost:11434/v1 (Ollama) o http://localhost:1234/v1'
-                : 'Endpoint ufficiale predefinito'
-            }
-            value={customBaseUrl}
-            onChange={(e) => setCustomBaseUrl(e.target.value)}
-            className="w-full bg-surface-container border border-outline-variant text-on-surface placeholder:text-outline text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
-          />
-        </div>
-      </div>
-
-      {/* Guida Local LLM Collapsible */}
-      <div className="border border-outline-variant rounded-xl overflow-hidden bg-surface-container/60">
-        <button
-          type="button"
-          onClick={() => setShowGuide(!showGuide)}
-          className="w-full p-3.5 flex items-center justify-between gap-2 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-2 text-left">
-            <HelpCircle size={16} className="text-primary shrink-0" />
-            <span>Guida alla configurazione 100% locale (Ollama / LM Studio)</span>
-          </span>
-          {showGuide ? <ChevronUp size={16} className="shrink-0" /> : <ChevronDown size={16} className="shrink-0" />}
-        </button>
-
-        {showGuide && (
-          <div className="p-4 pt-2 text-xs text-on-surface-variant border-t border-outline-variant flex flex-col gap-3">
-            <p className="leading-relaxed">
-              Per mantenere i tuoi dati esclusivamente sul tuo computer o server locale, puoi collegare un modello eseguito con Ollama o LM Studio:
-            </p>
-            <div className="bg-surface-container-lowest p-3 rounded-xl border border-outline-variant font-mono text-[11px] text-on-surface space-y-1 overflow-x-auto">
-              <p className="text-primary"># 1. Avvia Ollama consentendo richieste da HaruKaizen:</p>
-              <p>OLLAMA_ORIGINS=&quot;*&quot; ollama run llama3.3:70b</p>
-              <p className="text-on-surface-variant mt-2"># 2. In HaruKaizen imposta:</p>
-              <p>Fornitore: 100% Locale</p>
-              <p>Indirizzo: http://localhost:11434/v1</p>
-            </div>
-            <p className="text-[11px] text-on-surface-variant">
-              Con LM Studio, attiva il server locale sulla porta <span className="tabular-nums">1234</span> e imposta{' '}
-              <code className="text-primary font-mono">http://localhost:1234/v1</code>.
-            </p>
+        {/* Custom Base URL (Avanzata) */}
+        {isAdvanced && (
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
+              <Server size={14} className="text-on-surface-variant" /> Indirizzo Server Personalizzato (opzionale)
+            </label>
+            <input
+              type="text"
+              placeholder={
+                provider === 'local_custom'
+                  ? 'http://localhost:11434/v1 (Ollama) o http://localhost:1234/v1'
+                  : 'Endpoint ufficiale predefinito'
+              }
+              value={customBaseUrl}
+              onChange={(e) => setCustomBaseUrl(e.target.value)}
+              className="w-full bg-surface-container border border-outline-variant text-on-surface placeholder:text-outline text-xs rounded-xl p-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
+            />
           </div>
         )}
       </div>
+
+      {/* Guida Local LLM Collapsible (Avanzata) */}
+      {isAdvanced && (
+        <div className="border border-outline-variant rounded-xl overflow-hidden bg-surface-container/60">
+          <button
+            type="button"
+            onClick={() => setShowGuide(!showGuide)}
+            className="w-full p-3.5 flex items-center justify-between gap-2 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2 text-left">
+              <HelpCircle size={16} className="text-primary shrink-0" />
+              <span>Guida alla configurazione 100% locale (Ollama / LM Studio)</span>
+            </span>
+            {showGuide ? <ChevronUp size={16} className="shrink-0" /> : <ChevronDown size={16} className="shrink-0" />}
+          </button>
+
+          {showGuide && (
+            <div className="p-4 pt-2 text-xs text-on-surface-variant border-t border-outline-variant flex flex-col gap-3">
+              <p className="leading-relaxed">
+                Per mantenere i tuoi dati esclusivamente sul tuo computer o server locale, puoi collegare un modello eseguito con Ollama o LM Studio:
+              </p>
+              <div className="bg-surface-container-lowest p-3 rounded-xl border border-outline-variant font-mono text-[11px] text-on-surface space-y-1 overflow-x-auto">
+                <p className="text-primary"># 1. Avvia Ollama consentendo richieste da HaruKaizen:</p>
+                <p>OLLAMA_ORIGINS=&quot;*&quot; ollama run llama3.3:70b</p>
+                <p className="text-on-surface-variant mt-2"># 2. In HaruKaizen imposta:</p>
+                <p>Fornitore: 100% Locale</p>
+                <p>Indirizzo: http://localhost:11434/v1</p>
+              </div>
+              <p className="text-[11px] text-on-surface-variant">
+                Con LM Studio, attiva il server locale sulla porta <span className="tabular-nums">1234</span> e imposta{' '}
+                <code className="text-primary font-mono">http://localhost:1234/v1</code>.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="flex justify-end pt-1">
         <button

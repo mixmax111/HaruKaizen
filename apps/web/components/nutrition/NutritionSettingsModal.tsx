@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Sliders, Check, Loader2 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 
 interface NutritionSettingsModalProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ export function NutritionSettingsModal({
   onClose,
   onSuccess,
 }: NutritionSettingsModalProps) {
+  const { isAdvanced } = useExperienceMode();
   const [targetMode, setTargetMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
   const [goalType, setGoalType] = useState<'CUT' | 'MAINTENANCE' | 'BULK'>('MAINTENANCE');
   const [deficitPct, setDeficitPct] = useState<number>(15);
@@ -114,20 +116,26 @@ export function NutritionSettingsModal({
     setError(null);
 
     try {
-      const payload: any = {
-        targetMode,
-        goalType,
-        deficitPct: Number(deficitPct),
-        surplusPct: Number(surplusPct),
-        proteinPerKg: Number(proteinPerKg),
-        fatPct: Number(fatPct),
-        calorieBalanceMode,
-        burnedCalorieRecoveryPct: Number(burnedCalorieRecoveryPct),
-        isPregnant,
-        isLactating,
-      };
+      const payload: Record<string, unknown> = isAdvanced
+        ? {
+            targetMode,
+            goalType,
+            deficitPct: Number(deficitPct),
+            surplusPct: Number(surplusPct),
+            proteinPerKg: Number(proteinPerKg),
+            fatPct: Number(fatPct),
+            calorieBalanceMode,
+            burnedCalorieRecoveryPct: Number(burnedCalorieRecoveryPct),
+            isPregnant,
+            isLactating,
+          }
+        : {
+            goalType,
+            isPregnant,
+            isLactating,
+          };
 
-      if (targetMode === 'MANUAL') {
+      if (isAdvanced && targetMode === 'MANUAL') {
         if (targetCalories) payload.targetCalories = Number(targetCalories);
         if (targetProteinG) payload.targetProteinG = Number(targetProteinG);
         if (targetCarbsG) payload.targetCarbsG = Number(targetCarbsG);
@@ -138,8 +146,9 @@ export function NutritionSettingsModal({
       await apiClient.patch('/settings', payload);
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Errore salvataggio impostazioni.');
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      setError(apiErr?.response?.data?.message || 'Errore salvataggio impostazioni.');
     } finally {
       setIsSubmitting(false);
     }
@@ -186,43 +195,45 @@ export function NutritionSettingsModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-            {/* Modalità Target: AUTO vs MANUAL */}
-            <div>
-              <label className="block text-on-surface font-medium mb-1.5">Modalità Target Nutrizionali</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTargetMode('AUTO')}
-                  className={`p-2.5 rounded-xl border text-center transition-colors font-semibold cursor-pointer ${
-                    targetMode === 'AUTO'
-                      ? 'bg-primary/10 border-primary text-primary'
-                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  Automatico (Calcolo guidato)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTargetMode('MANUAL')}
-                  className={`p-2.5 rounded-xl border text-center transition-colors font-semibold cursor-pointer ${
-                    targetMode === 'MANUAL'
-                      ? 'bg-primary/10 border-primary text-primary'
-                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  Manuale (Target fissi)
-                </button>
+            {/* Modalità Target: AUTO vs MANUAL (solo Avanzata) */}
+            {isAdvanced && (
+              <div>
+                <label className="block text-on-surface font-medium mb-1.5">Modalità Target Nutrizionali</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTargetMode('AUTO')}
+                    className={`p-2.5 rounded-xl border text-center transition-colors font-semibold cursor-pointer ${
+                      targetMode === 'AUTO'
+                        ? 'bg-primary/10 border-primary text-primary'
+                        : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    Automatico (Calcolo guidato)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTargetMode('MANUAL')}
+                    className={`p-2.5 rounded-xl border text-center transition-colors font-semibold cursor-pointer ${
+                      targetMode === 'MANUAL'
+                        ? 'bg-primary/10 border-primary text-primary'
+                        : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    Manuale (Target fissi)
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Impostazioni Modalità AUTOMATICA */}
-            {targetMode === 'AUTO' ? (
+            {/* Impostazioni Modalità AUTOMATICA (o preset goalType in Semplice) */}
+            {(!isAdvanced || targetMode === 'AUTO') ? (
               <div className="space-y-3 bg-surface-container-low border border-outline-variant p-3.5 rounded-xl">
                 <div>
                   <label className="block text-on-surface-variant mb-1.5 font-medium">Obiettivo Fisiologico</label>
                   <select
                     value={goalType}
-                    onChange={(e) => setGoalType(e.target.value as any)}
+                    onChange={(e) => setGoalType(e.target.value as 'CUT' | 'MAINTENANCE' | 'BULK')}
                     className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface focus:outline-none focus:border-primary"
                   >
                     <option value="MAINTENANCE">Mantenimento (Equilibrio)</option>
@@ -231,7 +242,13 @@ export function NutritionSettingsModal({
                   </select>
                 </div>
 
-                {goalType === 'CUT' && (
+                {!isAdvanced && targetMode === 'MANUAL' && (
+                  <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                    I tuoi target manuali personalizzati restano attivi e invariati (modificabili in modalità Avanzata).
+                  </p>
+                )}
+
+                {isAdvanced && goalType === 'CUT' && (
                   <div>
                     <div className="flex justify-between text-on-surface-variant mb-1">
                       <span>Percentuale di Deficit</span>
@@ -251,7 +268,7 @@ export function NutritionSettingsModal({
                   </div>
                 )}
 
-                {goalType === 'BULK' && (
+                {isAdvanced && goalType === 'BULK' && (
                   <div>
                     <div className="flex justify-between text-on-surface-variant mb-1">
                       <span>Percentuale di Surplus</span>
@@ -271,33 +288,35 @@ export function NutritionSettingsModal({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <label className="block text-on-surface-variant mb-1">Proteine (g / kg)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="1.6"
-                      max="2.2"
-                      value={proteinPerKg}
-                      onChange={(e) => setProteinPerKg(Number(e.target.value))}
-                      className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums focus:outline-none focus:border-primary"
-                    />
-                    <span className="text-[11px] text-on-surface-variant tabular-nums">1.6 - 2.2 g/kg peso</span>
+                {isAdvanced && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-on-surface-variant mb-1">Proteine (g / kg)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="1.6"
+                        max="2.2"
+                        value={proteinPerKg}
+                        onChange={(e) => setProteinPerKg(Number(e.target.value))}
+                        className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      />
+                      <span className="text-[11px] text-on-surface-variant tabular-nums">1.6 - 2.2 g/kg peso</span>
+                    </div>
+                    <div>
+                      <label className="block text-on-surface-variant mb-1">Grassi (% kcal)</label>
+                      <input
+                        type="number"
+                        min="20"
+                        max="35"
+                        value={fatPct}
+                        onChange={(e) => setFatPct(Number(e.target.value))}
+                        className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      />
+                      <span className="text-[11px] text-on-surface-variant tabular-nums">20% - 35% calorie totali</span>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-on-surface-variant mb-1">Grassi (% kcal)</label>
-                    <input
-                      type="number"
-                      min="20"
-                      max="35"
-                      value={fatPct}
-                      onChange={(e) => setFatPct(Number(e.target.value))}
-                      className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums focus:outline-none focus:border-primary"
-                    />
-                    <span className="text-[11px] text-on-surface-variant tabular-nums">20% - 35% calorie totali</span>
-                  </div>
-                </div>
+                )}
               </div>
             ) : (
               /* Impostazioni Modalità MANUALE */
@@ -356,61 +375,63 @@ export function NutritionSettingsModal({
               </div>
             )}
 
-            {/* Modalità Bilancio Energetico: SIMPLE vs ACTIVE */}
-            <div className="space-y-2">
-              <label className="block text-on-surface font-medium">Modalità Bilancio Energetico</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCalorieBalanceMode('SIMPLE')}
-                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                    calorieBalanceMode === 'SIMPLE'
-                      ? 'bg-primary/10 border-primary text-primary'
-                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  <p className="font-semibold text-xs">Semplice (Consigliata)</p>
-                  <p className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
-                    Gli allenamenti non modificano il target giornaliero per evitare doppi conteggi.
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCalorieBalanceMode('ACTIVE')}
-                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                    calorieBalanceMode === 'ACTIVE'
-                      ? 'bg-primary/10 border-primary text-primary'
-                      : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  <p className="font-semibold text-xs">Attiva (Sportivi)</p>
-                  <p className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
-                    Recupera una quota delle calorie bruciate durante gli allenamenti nel target del giorno.
-                  </p>
-                </button>
-              </div>
-
-              {calorieBalanceMode === 'ACTIVE' && (
-                <div className="bg-surface-container-low border border-outline-variant p-3 rounded-xl mt-2">
-                  <div className="flex justify-between text-on-surface-variant mb-1">
-                    <span>Percentuale recupero calorie bruciate:</span>
-                    <span className="font-semibold text-tertiary tabular-nums">{burnedCalorieRecoveryPct}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="5"
-                    value={burnedCalorieRecoveryPct}
-                    onChange={(e) => setBurnedCalorieRecoveryPct(Number(e.target.value))}
-                    className="w-full accent-primary"
-                  />
-                  <span className="text-[11px] text-on-surface-variant tabular-nums">
-                    Target effettivo = Target base + (Bruciate × {burnedCalorieRecoveryPct}%)
-                  </span>
+            {/* Modalità Bilancio Energetico: SIMPLE vs ACTIVE (solo Avanzata) */}
+            {isAdvanced && (
+              <div className="space-y-2">
+                <label className="block text-on-surface font-medium">Modalità Bilancio Energetico</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCalorieBalanceMode('SIMPLE')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      calorieBalanceMode === 'SIMPLE'
+                        ? 'bg-primary/10 border-primary text-primary'
+                        : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <p className="font-semibold text-xs">Semplice (Consigliata)</p>
+                    <p className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
+                      Gli allenamenti non modificano il target giornaliero per evitare doppi conteggi.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalorieBalanceMode('ACTIVE')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      calorieBalanceMode === 'ACTIVE'
+                        ? 'bg-primary/10 border-primary text-primary'
+                        : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <p className="font-semibold text-xs">Attiva (Sportivi)</p>
+                    <p className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
+                      Recupera una quota delle calorie bruciate durante gli allenamenti nel target del giorno.
+                    </p>
+                  </button>
                 </div>
-              )}
-            </div>
+
+                {calorieBalanceMode === 'ACTIVE' && (
+                  <div className="bg-surface-container-low border border-outline-variant p-3 rounded-xl mt-2">
+                    <div className="flex justify-between text-on-surface-variant mb-1">
+                      <span>Percentuale recupero calorie bruciate:</span>
+                      <span className="font-semibold text-tertiary tabular-nums">{burnedCalorieRecoveryPct}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={burnedCalorieRecoveryPct}
+                      onChange={(e) => setBurnedCalorieRecoveryPct(Number(e.target.value))}
+                      className="w-full accent-primary"
+                    />
+                    <span className="text-[11px] text-on-surface-variant tabular-nums">
+                      Target effettivo = Target base + (Bruciate × {burnedCalorieRecoveryPct}%)
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Condizioni Fisiologiche Speciali */}
             <div className="space-y-2 pt-2 border-t border-outline-variant">

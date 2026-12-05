@@ -1,10 +1,24 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import type { ExperienceMode } from '@harukaizen/shared';
 import { apiClient, refreshAccessToken, setAccessToken } from '../lib/api';
 import { useRouter } from 'next/navigation';
 
-interface User {
+export interface UserSettingsSummary {
+  experienceMode?: ExperienceMode | string;
+  isDarkMode?: boolean;
+  calorieBalanceMode?: 'SIMPLE' | 'ACTIVE';
+  targetMode?: 'AUTO' | 'MANUAL';
+  goalType?: 'CUT' | 'MAINTENANCE' | 'BULK';
+  preferredLlmProvider?: string | null;
+  preferredLlmModel?: string | null;
+  timezone?: string;
+  locale?: string;
+  targetWeightKg?: number | null;
+}
+
+export interface User {
   id: string;
   email: string;
   role: string;
@@ -12,6 +26,7 @@ interface User {
   birthDate?: string;
   sex?: string;
   lifestyleMultiplier?: number;
+  userSettings?: UserSettingsSummary | null;
 }
 
 interface AuthContextType {

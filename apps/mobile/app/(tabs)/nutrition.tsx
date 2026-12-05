@@ -22,6 +22,7 @@ import { hapticFeedback } from '../../src/utils/haptics';
 import { scheduleMealReminder } from '../../src/services/notificationService';
 import { searchFoodsDirect, syncOffFoodDeltaToBackend } from '../../src/services/openFoodFactsDirect';
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
+import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
 import { CameraIcon, FlameIcon } from '../../src/components/ZenIcons';
 
 const RECENT_FOODS_KEY = '@harukaizen:recent_scanned_foods';
@@ -114,6 +115,7 @@ function matchMealSlotId(
 
 export default function NutritionScreen() {
   const colors = useThemeColors();
+  const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [activeSegment, setActiveSegment] = useState<'DIARY' | 'RECIPES'>('DIARY');
@@ -364,7 +366,7 @@ export default function NutritionScreen() {
         ? +(pendingFood.fiberPer100g * factor).toFixed(1)
         : undefined;
 
-    const clientSyncId = `nutri_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const clientSyncId = generateClientSideId();
     const nowIso = new Date().toISOString();
 
     // Persiste il delta dell'alimento OFF sul backend SOLO al momento della registrazione effettiva
@@ -981,7 +983,7 @@ export default function NutritionScreen() {
                       <Text style={[styles.recipeMacroChip, { color: colors.tertiary }]}>
                         G {perServing.fat ?? 0}g
                       </Text>
-                      {per100g ? (
+                      {isAdvanced && per100g ? (
                         <Text style={styles.recipePer100Hint}>
                           ({per100g.calories} kcal/100g)
                         </Text>

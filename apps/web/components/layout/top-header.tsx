@@ -17,6 +17,7 @@ import { useAuth } from '../../lib/auth-context';
 import { ProfileSettingsModal } from '../profile/ProfileSettingsModal';
 import { AdvancedFastCaptureModal } from '../nutrition/AdvancedFastCaptureModal';
 import { ThemeToggle } from './theme-toggle';
+import { ExperienceModeToggle } from './experience-mode-toggle';
 
 interface TopHeaderProps {
   breadcrumbs?: string[];
@@ -182,8 +183,9 @@ export function TopHeader({
           </nav>
         </div>
 
-        {/* Right: Theme Toggle, Quick Log, Notifications & Profile */}
+        {/* Right: Mode Toggle, Theme Toggle, Quick Log, Notifications & Profile */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <ExperienceModeToggle variant="compact" />
           <ThemeToggle variant="compact" />
 
           {/* Quick Log Action Dropdown */}

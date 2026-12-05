@@ -20,6 +20,8 @@ import { useRestTimer } from '../../src/hooks/useRestTimer';
 import { CollapsibleExerciseCard } from '../../src/components/CollapsibleExerciseCard';
 import { RestTimerBanner } from '../../src/components/workout/RestTimerBanner';
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
+import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
+import { generateUuid } from '../../src/utils/uuid';
 import { DumbbellIcon, FlameIcon } from '../../src/components/ZenIcons';
 import {
   calculateWorkoutExpenditure,
@@ -63,6 +65,7 @@ function cloneDefaultFreeExercises(): LocalWorkoutExercise[] {
 
 export default function WorkoutScreen() {
   const colors = useThemeColors();
+  const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   // 1. Schermo sempre attivo per tutta la sessione di palestra
@@ -309,12 +312,12 @@ export default function WorkoutScreen() {
         if (ei !== exIdx) return ex;
         const last = ex.sets[ex.sets.length - 1];
         const newSet: LocalWorkoutSet = {
-          id: `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: generateUuid(),
           setNumber: ex.sets.length + 1,
-          setType: 'WORKING',
+          setType: isAdvanced && last?.setType ? last.setType : 'WORKING',
           weightKg: last ? last.weightKg : 50,
           repsCompleted: last ? last.repsCompleted : 10,
-          rpe: last ? last.rpe : 8,
+          rpe: isAdvanced && last ? last.rpe : 8,
           completed: false,
         };
         return {
@@ -505,7 +508,7 @@ export default function WorkoutScreen() {
                 <Text style={styles.statValueSecondary}>
                   {estimatedCalories !== null ? `~${estimatedCalories} kcal` : '— kcal'}
                 </Text>
-                <Text style={styles.statSubHint}>Al netto del basale</Text>
+                {isAdvanced && <Text style={styles.statSubHint}>Al netto del basale</Text>}
                 {estimatedCalories === null && eligibilityMessage ? (
                   <Text style={styles.statWarningHint}>{eligibilityMessage}</Text>
                 ) : weightWarning ? (
@@ -582,6 +585,7 @@ export default function WorkoutScreen() {
           <CollapsibleExerciseCard
             exercise={item}
             exerciseIndex={index}
+            isAdvanced={isAdvanced}
             onToggleSet={handleToggleSet}
             onUpdateWeight={handleUpdateWeight}
             onUpdateReps={handleUpdateReps}

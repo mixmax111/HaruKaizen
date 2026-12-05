@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { apiClient } from '../src/services/api';
 import { ThemeColors, useThemeColors } from '../src/stores/themeStore';
+import { useExperienceModeStore } from '../src/stores/experienceModeStore';
 import { hapticFeedback } from '../src/utils/haptics';
 import {
   DumbbellIcon,
@@ -121,6 +122,7 @@ function extractApiErrorMessage(err: any, fallback: string): string {
 export default function InsightsScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [reports, setReports] = useState<InsightReportItem[]>([]);
@@ -211,7 +213,7 @@ export default function InsightsScreen() {
 
     try {
       const res = await apiClient.post('/ai/insights/generate', {
-        includeProgressPhotos,
+        includeProgressPhotos: isAdvanced ? includeProgressPhotos : false,
       });
       const generated = res.data?.data ?? res.data;
       await loadInsightsData(true);
@@ -357,23 +359,25 @@ export default function InsightsScreen() {
             </View>
           ) : null}
 
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1, paddingRight: 10 }}>
-              <Text style={styles.switchTitle}>Includi foto progressi</Text>
-              <Text style={styles.switchSub}>
-                Analisi visiva opzionale delle ultime foto caricate
-              </Text>
+          {isAdvanced && (
+            <View style={styles.switchRow}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.switchTitle}>Includi foto progressi</Text>
+                <Text style={styles.switchSub}>
+                  Analisi visiva opzionale delle ultime foto caricate
+                </Text>
+              </View>
+              <Switch
+                value={includeProgressPhotos}
+                onValueChange={(val) => {
+                  hapticFeedback.light();
+                  setIncludeProgressPhotos(val);
+                }}
+                trackColor={{ false: colors.cardContainer, true: colors.primarySoft }}
+                thumbColor={includeProgressPhotos ? colors.primary : colors.textDim}
+              />
             </View>
-            <Switch
-              value={includeProgressPhotos}
-              onValueChange={(val) => {
-                hapticFeedback.light();
-                setIncludeProgressPhotos(val);
-              }}
-              trackColor={{ false: colors.cardContainer, true: colors.primarySoft }}
-              thumbColor={includeProgressPhotos ? colors.primary : colors.textDim}
-            />
-          </View>
+          )}
 
           <TouchableOpacity
             style={[styles.btnGenerate, isGenerating && styles.btnDisabled]}
@@ -520,73 +524,145 @@ export default function InsightsScreen() {
         </View>
 
         {/* Bozze piani AI */}
-        <View style={styles.sectionBlock}>
-          <Text style={styles.sectionHeader}>Bozze piani AI</Text>
-          <Text style={styles.sectionSub}>
-            Le proposte AI restano isolate in bozza finché non scegli di attivarle
-          </Text>
+        {isAdvanced && (
+          <View style={styles.sectionBlock}>
+            <Text style={styles.sectionHeader}>Bozze piani AI</Text>
+            <Text style={styles.sectionSub}>
+              Le proposte AI restano isolate in bozza finché non scegli di attivarle
+            </Text>
 
-          <View style={styles.draftSegmentWrap}>
-            <TouchableOpacity
-              style={[
-                styles.draftSegmentBtn,
-                draftTab === 'workout' && styles.draftSegmentBtnActive,
-              ]}
-              onPress={() => {
-                hapticFeedback.light();
-                setDraftTab('workout');
-              }}
-              activeOpacity={0.85}
-            >
-              <DumbbellIcon
-                size={15}
-                color={draftTab === 'workout' ? colors.onPrimary : colors.textMuted}
-              />
-              <Text
+            <View style={styles.draftSegmentWrap}>
+              <TouchableOpacity
                 style={[
-                  styles.draftSegmentText,
-                  draftTab === 'workout' && styles.draftSegmentTextActive,
+                  styles.draftSegmentBtn,
+                  draftTab === 'workout' && styles.draftSegmentBtnActive,
                 ]}
+                onPress={() => {
+                  hapticFeedback.light();
+                  setDraftTab('workout');
+                }}
+                activeOpacity={0.85}
               >
-                Allenamento ({workoutDrafts.length})
-              </Text>
-            </TouchableOpacity>
+                <DumbbellIcon
+                  size={15}
+                  color={draftTab === 'workout' ? colors.onPrimary : colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.draftSegmentText,
+                    draftTab === 'workout' && styles.draftSegmentTextActive,
+                  ]}
+                >
+                  Allenamento ({workoutDrafts.length})
+                </Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[
-                styles.draftSegmentBtn,
-                draftTab === 'diet' && styles.draftSegmentBtnActive,
-              ]}
-              onPress={() => {
-                hapticFeedback.light();
-                setDraftTab('diet');
-              }}
-              activeOpacity={0.85}
-            >
-              <LeafIcon
-                size={15}
-                color={draftTab === 'diet' ? colors.onPrimary : colors.textMuted}
-              />
-              <Text
+              <TouchableOpacity
                 style={[
-                  styles.draftSegmentText,
-                  draftTab === 'diet' && styles.draftSegmentTextActive,
+                  styles.draftSegmentBtn,
+                  draftTab === 'diet' && styles.draftSegmentBtnActive,
                 ]}
+                onPress={() => {
+                  hapticFeedback.light();
+                  setDraftTab('diet');
+                }}
+                activeOpacity={0.85}
               >
-                Dieta ({dietDrafts.length})
-              </Text>
-            </TouchableOpacity>
-          </View>
+                <LeafIcon
+                  size={15}
+                  color={draftTab === 'diet' ? colors.onPrimary : colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.draftSegmentText,
+                    draftTab === 'diet' && styles.draftSegmentTextActive,
+                  ]}
+                >
+                  Dieta ({dietDrafts.length})
+                </Text>
+              </TouchableOpacity>
+            </View>
 
-          {draftTab === 'workout' ? (
-            workoutDrafts.length === 0 ? (
+            {draftTab === 'workout' ? (
+              workoutDrafts.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.emptyText}>
+                    Nessuna bozza di allenamento in attesa di attivazione.
+                  </Text>
+                </View>
+              ) : (
+                workoutDrafts.map((draft) => (
+                  <View key={draft.id} style={styles.draftCard}>
+                    <View style={styles.draftHeader}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={styles.draftTitle}>{draft.name}</Text>
+                        <Text style={styles.draftDate}>
+                          Creata il {new Date(draft.createdAt).toLocaleDateString('it-IT')}
+                        </Text>
+                      </View>
+                      <View style={styles.draftBadge}>
+                        <Text style={styles.draftBadgeText}>In bozza</Text>
+                      </View>
+                    </View>
+
+                    {draft.clinicalWarning ? (
+                      <View style={styles.warningBox}>
+                        <ShieldCheckIcon size={16} color={colors.danger} />
+                        <Text style={styles.warningText}>{draft.clinicalWarning}</Text>
+                      </View>
+                    ) : null}
+
+                    {draft.aiReasoning ? (
+                      <View style={styles.reasoningBox}>
+                        <Text style={styles.reasoningLabel}>Motivazione del Coach</Text>
+                        <Text style={styles.reasoningText}>{draft.aiReasoning}</Text>
+                      </View>
+                    ) : null}
+
+                    <View style={styles.daysList}>
+                      {draft.workoutDays?.map((day) => (
+                        <View key={day.id} style={styles.dayMiniCard}>
+                          <Text style={styles.dayMiniTitle}>
+                            Giorno {day.orderIndex}: {day.name}
+                          </Text>
+                          {day.exercises?.slice(0, 5).map((ex) => (
+                            <Text key={ex.id} style={styles.dayMiniLine}>
+                              • {ex.exercise?.name || 'Esercizio'} · {ex.sets}×{ex.repsTarget} (
+                              {ex.restSeconds}s)
+                            </Text>
+                          ))}
+                          {(day.exercises?.length || 0) > 5 ? (
+                            <Text style={styles.dayMoreText}>
+                              + altri {day.exercises.length - 5} esercizi
+                            </Text>
+                          ) : null}
+                        </View>
+                      ))}
+                    </View>
+
+                    <TouchableOpacity
+                      style={[styles.btnPromote, promotingId === draft.id && styles.btnDisabled]}
+                      onPress={() => handlePromoteWorkout(draft)}
+                      disabled={promotingId === draft.id}
+                      activeOpacity={0.85}
+                    >
+                      {promotingId === draft.id ? (
+                        <ActivityIndicator size="small" color={colors.onPrimary} />
+                      ) : (
+                        <Text style={styles.btnPromoteText}>Attiva piano</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )
+            ) : dietDrafts.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Text style={styles.emptyText}>
-                  Nessuna bozza di allenamento in attesa di attivazione.
+                  Nessuna bozza nutrizionale in attesa di attivazione.
                 </Text>
               </View>
             ) : (
-              workoutDrafts.map((draft) => (
+              dietDrafts.map((draft) => (
                 <View key={draft.id} style={styles.draftCard}>
                   <View style={styles.draftHeader}>
                     <View style={{ flex: 1, paddingRight: 10 }}>
@@ -609,26 +685,28 @@ export default function InsightsScreen() {
 
                   {draft.aiReasoning ? (
                     <View style={styles.reasoningBox}>
-                      <Text style={styles.reasoningLabel}>Motivazione del Coach</Text>
+                      <Text style={styles.reasoningLabel}>Strategia del Coach</Text>
                       <Text style={styles.reasoningText}>{draft.aiReasoning}</Text>
                     </View>
                   ) : null}
 
                   <View style={styles.daysList}>
-                    {draft.workoutDays?.map((day) => (
+                    {draft.dietDays?.map((day) => (
                       <View key={day.id} style={styles.dayMiniCard}>
-                        <Text style={styles.dayMiniTitle}>
-                          Giorno {day.orderIndex}: {day.name}
-                        </Text>
-                        {day.exercises?.slice(0, 5).map((ex) => (
-                          <Text key={ex.id} style={styles.dayMiniLine}>
-                            • {ex.exercise?.name || 'Esercizio'} · {ex.sets}×{ex.repsTarget} (
-                            {ex.restSeconds}s)
-                          </Text>
-                        ))}
-                        {(day.exercises?.length || 0) > 5 ? (
+                        <Text style={styles.dayMiniTitle}>{day.name}</Text>
+                        {day.dietDayItems?.slice(0, 5).map((item) => {
+                          const kcal = Math.round(
+                            ((item.foodItem?.calories100g || 0) * item.quantityG) / 100
+                          );
+                          return (
+                            <Text key={item.id} style={styles.dayMiniLine}>
+                              • {item.foodItem?.name || 'Alimento'} ({item.quantityG}g · {kcal} kcal)
+                            </Text>
+                          );
+                        })}
+                        {(day.dietDayItems?.length || 0) > 5 ? (
                           <Text style={styles.dayMoreText}>
-                            + altri {day.exercises.length - 5} esercizi
+                            + altri {day.dietDayItems.length - 5} alimenti
                           </Text>
                         ) : null}
                       </View>
@@ -637,7 +715,7 @@ export default function InsightsScreen() {
 
                   <TouchableOpacity
                     style={[styles.btnPromote, promotingId === draft.id && styles.btnDisabled]}
-                    onPress={() => handlePromoteWorkout(draft)}
+                    onPress={() => handlePromoteDiet(draft)}
                     disabled={promotingId === draft.id}
                     activeOpacity={0.85}
                   >
@@ -649,81 +727,9 @@ export default function InsightsScreen() {
                   </TouchableOpacity>
                 </View>
               ))
-            )
-          ) : dietDrafts.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>
-                Nessuna bozza nutrizionale in attesa di attivazione.
-              </Text>
-            </View>
-          ) : (
-            dietDrafts.map((draft) => (
-              <View key={draft.id} style={styles.draftCard}>
-                <View style={styles.draftHeader}>
-                  <View style={{ flex: 1, paddingRight: 10 }}>
-                    <Text style={styles.draftTitle}>{draft.name}</Text>
-                    <Text style={styles.draftDate}>
-                      Creata il {new Date(draft.createdAt).toLocaleDateString('it-IT')}
-                    </Text>
-                  </View>
-                  <View style={styles.draftBadge}>
-                    <Text style={styles.draftBadgeText}>In bozza</Text>
-                  </View>
-                </View>
-
-                {draft.clinicalWarning ? (
-                  <View style={styles.warningBox}>
-                    <ShieldCheckIcon size={16} color={colors.danger} />
-                    <Text style={styles.warningText}>{draft.clinicalWarning}</Text>
-                  </View>
-                ) : null}
-
-                {draft.aiReasoning ? (
-                  <View style={styles.reasoningBox}>
-                    <Text style={styles.reasoningLabel}>Strategia del Coach</Text>
-                    <Text style={styles.reasoningText}>{draft.aiReasoning}</Text>
-                  </View>
-                ) : null}
-
-                <View style={styles.daysList}>
-                  {draft.dietDays?.map((day) => (
-                    <View key={day.id} style={styles.dayMiniCard}>
-                      <Text style={styles.dayMiniTitle}>{day.name}</Text>
-                      {day.dietDayItems?.slice(0, 5).map((item) => {
-                        const kcal = Math.round(
-                          ((item.foodItem?.calories100g || 0) * item.quantityG) / 100
-                        );
-                        return (
-                          <Text key={item.id} style={styles.dayMiniLine}>
-                            • {item.foodItem?.name || 'Alimento'} ({item.quantityG}g · {kcal} kcal)
-                          </Text>
-                        );
-                      })}
-                      {(day.dietDayItems?.length || 0) > 5 ? (
-                        <Text style={styles.dayMoreText}>
-                          + altri {day.dietDayItems.length - 5} alimenti
-                        </Text>
-                      ) : null}
-                    </View>
-                  ))}
-                </View>
-
-                <TouchableOpacity
-                  style={[styles.btnPromote, promotingId === draft.id && styles.btnDisabled]}
-                  onPress={() => handlePromoteDiet(draft)}
-                  disabled={promotingId === draft.id}
-                  activeOpacity={0.85}
-                >
-                  {promotingId === draft.id ? (
-                    <ActivityIndicator size="small" color={colors.onPrimary} />
-                  ) : (
-                    <Text style={styles.btnPromoteText}>Attiva piano</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            ))
-          )}
-        </View>
+            )}
+          </View>
+        )}
       </ScrollView>
     </View>
   );

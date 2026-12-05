@@ -12,7 +12,12 @@ import {
   Loader2,
   AlertCircle,
 } from 'lucide-react';
+import {
+  EXPERIENCE_MODE_METADATA,
+  ExperienceMode,
+} from '@harukaizen/shared';
 import { useAuth } from '../../lib/auth-context';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 import { apiClient } from '../../lib/api';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -75,6 +80,8 @@ function ProfileSettingsDialog({
   initialWeight?: number;
 }) {
   const { user, refreshProfile } = useAuth();
+  const { experienceMode, setExperienceMode, isUpdating: isUpdatingMode } =
+    useExperienceMode();
   const queryClient = useQueryClient();
 
   const [weightKg, setWeightKg] = useState<string>(
@@ -362,6 +369,47 @@ function ProfileSettingsDialog({
                 1.90 - Estremamente attivo (Atleta agonista / lavoro manuale pesante)
               </option>
             </select>
+          </div>
+
+          {/* Modalità Esperienza UI (100% gratuita, cambio istantaneo) */}
+          <div className="p-3.5 rounded-xl bg-surface-container border border-outline-variant space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sans text-xs font-semibold text-on-surface">
+                Modalità interfaccia
+              </span>
+              <span className="text-[11px] font-medium text-primary">
+                Sempre gratuita
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isUpdatingMode}
+                onClick={() => void setExperienceMode(ExperienceMode.SIMPLE)}
+                className={`py-2 px-3 rounded-xl font-sans text-xs font-semibold border transition-colors cursor-pointer ${
+                  experienceMode === ExperienceMode.SIMPLE
+                    ? 'bg-primary/15 border-primary text-primary'
+                    : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {EXPERIENCE_MODE_METADATA[ExperienceMode.SIMPLE].label}
+              </button>
+              <button
+                type="button"
+                disabled={isUpdatingMode}
+                onClick={() => void setExperienceMode(ExperienceMode.ADVANCED)}
+                className={`py-2 px-3 rounded-xl font-sans text-xs font-semibold border transition-colors cursor-pointer ${
+                  experienceMode === ExperienceMode.ADVANCED
+                    ? 'bg-primary/15 border-primary text-primary'
+                    : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {EXPERIENCE_MODE_METADATA[ExperienceMode.ADVANCED].label}
+              </button>
+            </div>
+            <p className="font-sans text-[11px] text-on-surface-variant leading-relaxed">
+              {EXPERIENCE_MODE_METADATA[experienceMode].description}
+            </p>
           </div>
 
           {/* Footer Actions */}

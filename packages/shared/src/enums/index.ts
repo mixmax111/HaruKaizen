@@ -102,3 +102,17 @@ export enum CoachTone {
   EMPATHETIC = 'EMPATHETIC',
   KAIZEN     = 'KAIZEN',
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// UX MODE (PROGRESSIVE DISCLOSURE)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Livello di complessità dell'interfaccia utente (100% gratuito, senza paywall):
+ * - SIMPLE:   Esperienza calma ed essenziale (default).
+ * - ADVANCED: Sblocca tutti gli strumenti pro (RPE, SetType, macro manuali, AI Sandbox, CSV/JSON).
+ */
+export enum ExperienceMode {
+  SIMPLE   = 'SIMPLE',
+  ADVANCED = 'ADVANCED',
+}

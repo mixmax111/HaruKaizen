@@ -13,6 +13,7 @@ import { GhostingCameraModal } from '../../src/components/progress/GhostingCamer
 import { useSyncStore } from '../../src/stores/syncStore';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
+import { generateUuid } from '../../src/utils/uuid';
 import { CameraIcon, ScaleIcon } from '../../src/components/ZenIcons';
 
 interface ProgressPhotoItem {
@@ -69,7 +70,7 @@ export default function ProgressScreen() {
   const handlePhotoCaptured = async (persistentLocalUri: string, weightKg?: number) => {
     setIsCameraOpen(false);
 
-    const clientSyncId = `photo_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const clientSyncId = generateUuid();
     const clientCapturedAt = new Date().toISOString();
 
     // REGOLA FERREA: invia alla coda SOLO l'URI locale del file e il peso (Zero Base64!)

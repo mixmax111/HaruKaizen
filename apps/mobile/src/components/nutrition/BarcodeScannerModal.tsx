@@ -14,6 +14,7 @@ import { apiClient } from '../../services/api';
 import { hapticFeedback } from '../../utils/haptics';
 import { useOfflineSyncStore } from '../../services/offlineSyncQueue';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
+import { generateUuid } from '../../utils/uuid';
 import {
   fetchProductByBarcodeDirect,
   syncOffFoodDeltaToBackend,
@@ -240,7 +241,7 @@ export function BarcodeScannerModal({
         ? +(scannedProduct.fiberPer100g * factor).toFixed(1)
         : undefined;
 
-    const clientSideId = `nutri_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const clientSideId = generateUuid();
     const nowIso = new Date().toISOString();
 
     let resolvedFoodItemId = scannedProduct.id;

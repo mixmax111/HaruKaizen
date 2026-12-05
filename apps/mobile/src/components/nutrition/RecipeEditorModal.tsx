@@ -18,6 +18,7 @@ import { apiClient } from '../../services/api';
 import { generateClientSideId, useOfflineSyncStore } from '../../services/offlineSyncQueue';
 import { searchFoodsDirect, syncOffFoodDeltaToBackend } from '../../services/openFoodFactsDirect';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
+import { useExperienceModeStore } from '../../stores/experienceModeStore';
 import { hapticFeedback } from '../../utils/haptics';
 
 export interface RecipeEditorModalProps {
@@ -155,6 +156,7 @@ export function RecipeEditorModal({
   onSaved,
 }: RecipeEditorModalProps) {
   const colors = useThemeColors();
+  const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [name, setName] = useState('');
@@ -631,17 +633,19 @@ export function RecipeEditorModal({
                 />
               </View>
 
-              <View style={styles.colField}>
-                <Text style={styles.fieldLabel}>Peso cotto (g, opz.)</Text>
-                <TextInput
-                  style={[styles.input, styles.numInput]}
-                  keyboardType="decimal-pad"
-                  value={cookedWeightG}
-                  onChangeText={setCookedWeightG}
-                  placeholder="Es. 450"
-                  placeholderTextColor={colors.textDim}
-                />
-              </View>
+              {isAdvanced && (
+                <View style={styles.colField}>
+                  <Text style={styles.fieldLabel}>Peso cotto (g, opz.)</Text>
+                  <TextInput
+                    style={[styles.input, styles.numInput]}
+                    keyboardType="decimal-pad"
+                    value={cookedWeightG}
+                    onChangeText={setCookedWeightG}
+                    placeholder="Es. 450"
+                    placeholderTextColor={colors.textDim}
+                  />
+                </View>
+              )}
             </View>
 
             {/* Anteprima Macro Live per Porzione */}
@@ -682,10 +686,12 @@ export function RecipeEditorModal({
                 </View>
               </View>
 
-              <Text style={styles.previewPer100Text}>
-                Per 100g: {liveCalculation.per100g.calories} kcal · P {liveCalculation.per100g.protein}g · C{' '}
-                {liveCalculation.per100g.carbs}g · G {liveCalculation.per100g.fat}g
-              </Text>
+              {isAdvanced && (
+                <Text style={styles.previewPer100Text}>
+                  Per 100g: {liveCalculation.per100g.calories} kcal · P {liveCalculation.per100g.protein}g · C{' '}
+                  {liveCalculation.per100g.carbs}g · G {liveCalculation.per100g.fat}g
+                </Text>
+              )}
             </View>
 
             {/* Sezione Ricerca Ingredienti */}

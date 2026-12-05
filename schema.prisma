@@ -105,6 +105,7 @@ model UserSettings {
   isPregnant                Boolean   @default(false) @map("is_pregnant")
   isLactating               Boolean   @default(false) @map("is_lactating")
   aiDailyRequestLimit       Int       @default(20) @map("ai_daily_request_limit")
+  experienceMode            String    @default("SIMPLE") @map("experience_mode")
   clientUpdatedAt           DateTime? @map("client_updated_at")
 
   updatedAt            DateTime @updatedAt @map("updated_at")

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { AppLayout } from '../../../components/layout/app-layout';
 import { apiClient } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth-context';
+import { useExperienceMode } from '../../../lib/experience-mode-context';
 import {
   calculateWorkoutExpenditure,
   getCalorieEstimateEligibility,
@@ -127,6 +128,7 @@ export default function LiveGymLoggerPage() {
 
   // Auth & Profile state
   const { user } = useAuth();
+  const { isAdvanced } = useExperienceMode();
   const [measurements, setMeasurements] = useState<any[]>([]);
 
   // Session Finish Modal
@@ -504,10 +506,10 @@ export default function LiveGymLoggerPage() {
       const newSet: SetRowState = {
         clientSideId: crypto.randomUUID(),
         setOrder: targetEx.sets.length + 1,
-        setType: prevSet ? prevSet.setType : 'WORKING',
+        setType: isAdvanced && prevSet ? prevSet.setType : 'WORKING',
         weightKg: prevSet ? prevSet.weightKg : 0,
         repsCompleted: prevSet ? prevSet.repsCompleted : 10,
-        rpe: prevSet ? prevSet.rpe : 8,
+        rpe: isAdvanced && prevSet ? prevSet.rpe : 8,
         isSaved: false,
       };
 
@@ -823,19 +825,30 @@ export default function LiveGymLoggerPage() {
 
                 <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant">
                   <span
-                    className="text-[11px] font-medium text-on-surface-variant block cursor-help"
-                    title="Valore stimato al netto del metabolismo basale (formula ACSM)"
+                    className={`text-[11px] font-medium text-on-surface-variant block ${
+                      isAdvanced ? 'cursor-help' : ''
+                    }`}
+                    title={
+                      isAdvanced
+                        ? 'Valore stimato al netto del metabolismo basale (formula ACSM)'
+                        : undefined
+                    }
                   >
-                    Calorie attive (stima) ⓘ
+                    {isAdvanced ? 'Calorie attive (stima) ⓘ' : 'Calorie attive'}
                   </span>
                   <span className="text-lg font-bold text-on-secondary-container tabular-nums">
                     {finishSummary.caloriesBurned !== null
                       ? `~${finishSummary.caloriesBurned} kcal`
                       : '— kcal'}
                   </span>
-                  <span className="text-[10px] text-on-surface-variant block mt-0.5">
-                    Al netto del metabolismo basale
-                  </span>
+                  {isAdvanced && (
+                    <span className="text-[10px] text-on-surface-variant block mt-0.5">
+                      Al netto del metabolismo basale
+                      {liveExpenditure.grossCaloriesBurned !== null
+                        ? ` · Lordo ~${liveExpenditure.grossCaloriesBurned} kcal`
+                        : ''}
+                    </span>
+                  )}
                   {finishSummary.caloriesBurned === null && liveExpenditure.eligibilityMessage && (
                     <span className="text-[10px] text-on-tertiary-container block mt-0.5">
                       {liveExpenditure.eligibilityMessage}
@@ -897,19 +910,30 @@ export default function LiveGymLoggerPage() {
                   <span>
                     Calorie attive:{' '}
                     <strong
-                      className="text-on-secondary-container font-semibold cursor-help"
-                      title="Valore stimato al netto del metabolismo basale (formula ACSM)"
+                      className={`text-on-secondary-container font-semibold ${
+                        isAdvanced ? 'cursor-help' : ''
+                      }`}
+                      title={
+                        isAdvanced
+                          ? 'Valore stimato al netto del metabolismo basale (formula ACSM)'
+                          : undefined
+                      }
                     >
                       {liveExpenditure.caloriesBurned !== null
                         ? `~${liveExpenditure.caloriesBurned} kcal`
                         : '— kcal'}
                     </strong>
+                    {isAdvanced && liveExpenditure.grossCaloriesBurned !== null && (
+                      <span className="text-[11px] text-on-surface-variant ml-1">
+                        (lordo ~{liveExpenditure.grossCaloriesBurned} kcal · {liveExpenditure.effectiveDurationMinutes}m attivi)
+                      </span>
+                    )}
                     {liveExpenditure.caloriesBurned === null && liveExpenditure.eligibilityMessage && (
                       <span className="text-[11px] text-on-tertiary-container ml-1">
                         ({liveExpenditure.eligibilityMessage})
                       </span>
                     )}
-                    {liveExpenditure.weightWarning && (
+                    {isAdvanced && liveExpenditure.weightWarning && (
                       <span className="text-[11px] text-on-tertiary-container ml-1">
                         ({liveExpenditure.weightWarning})
                       </span>
@@ -1048,14 +1072,18 @@ export default function LiveGymLoggerPage() {
 
                     {/* Set Execution Matrix (Table) */}
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[520px] text-left text-xs border-collapse">
+                      <table
+                        className={`w-full ${
+                          isAdvanced ? 'min-w-[520px]' : 'min-w-[340px]'
+                        } text-left text-xs border-collapse`}
+                      >
                         <thead>
                           <tr className="border-b border-outline-variant text-[11px] text-on-surface-variant uppercase font-semibold">
                             <th className="py-2 px-2 w-12 text-center">Set</th>
-                            <th className="py-2 px-2 w-32">Tipo</th>
+                            {isAdvanced && <th className="py-2 px-2 w-32">Tipo</th>}
                             <th className="py-2 px-2 w-24">Kg</th>
                             <th className="py-2 px-2 w-20">Reps</th>
-                            <th className="py-2 px-2 w-16">RPE</th>
+                            {isAdvanced && <th className="py-2 px-2 w-16">RPE</th>}
                             <th className="py-2 px-2 w-20 text-center">Fatto</th>
                           </tr>
                         </thead>
@@ -1074,26 +1102,28 @@ export default function LiveGymLoggerPage() {
                                 #{set.setOrder}
                               </td>
 
-                              {/* Set Type Dropdown */}
-                              <td className="py-2.5 px-2">
-                                <select
-                                  value={set.setType}
-                                  onChange={(e) =>
-                                    handleUpdateSetField(
-                                      exIdx,
-                                      setIdx,
-                                      'setType',
-                                      e.target.value as SetType
-                                    )
-                                  }
-                                  className="w-full min-w-[105px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface focus:outline-none focus:border-primary"
-                                >
-                                  <option value="WORKING">Serie Allenante</option>
-                                  <option value="WARMUP">Riscaldamento</option>
-                                  <option value="DROPSET">Dropset</option>
-                                  <option value="FAILURE">Cedimento</option>
-                                </select>
-                              </td>
+                              {/* Set Type Dropdown (Avanzata) */}
+                              {isAdvanced && (
+                                <td className="py-2.5 px-2">
+                                  <select
+                                    value={set.setType}
+                                    onChange={(e) =>
+                                      handleUpdateSetField(
+                                        exIdx,
+                                        setIdx,
+                                        'setType',
+                                        e.target.value as SetType
+                                      )
+                                    }
+                                    className="w-full min-w-[105px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface focus:outline-none focus:border-primary"
+                                  >
+                                    <option value="WORKING">Serie Allenante</option>
+                                    <option value="WARMUP">Riscaldamento</option>
+                                    <option value="DROPSET">Dropset</option>
+                                    <option value="FAILURE">Cedimento</option>
+                                  </select>
+                                </td>
+                              )}
 
                               {/* Weight Input */}
                               <td className="py-2.5 px-2">
@@ -1135,26 +1165,28 @@ export default function LiveGymLoggerPage() {
                                 />
                               </td>
 
-                              {/* RPE Input */}
-                              <td className="py-2.5 px-2">
-                                <input
-                                  type="number"
-                                  step="0.5"
-                                  min="5"
-                                  max="10"
-                                  value={set.rpe || ''}
-                                  placeholder="8"
-                                  onChange={(e) =>
-                                    handleUpdateSetField(
-                                      exIdx,
-                                      setIdx,
-                                      'rpe',
-                                      parseFloat(e.target.value) || undefined
-                                    )
-                                  }
-                                  className="w-full min-w-[54px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-medium text-on-surface focus:outline-none focus:border-primary tabular-nums"
-                                />
-                              </td>
+                              {/* RPE Input (Avanzata) */}
+                              {isAdvanced && (
+                                <td className="py-2.5 px-2">
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    min="5"
+                                    max="10"
+                                    value={set.rpe || ''}
+                                    placeholder="8"
+                                    onChange={(e) =>
+                                      handleUpdateSetField(
+                                        exIdx,
+                                        setIdx,
+                                        'rpe',
+                                        parseFloat(e.target.value) || undefined
+                                      )
+                                    }
+                                    className="w-full min-w-[54px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-medium text-on-surface focus:outline-none focus:border-primary tabular-nums"
+                                  />
+                                </td>
+                              )}
 
                               {/* Done Button / Status Checkbox */}
                               <td className="py-2.5 px-2 text-center">

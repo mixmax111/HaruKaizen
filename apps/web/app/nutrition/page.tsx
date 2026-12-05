@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
 import { apiClient } from '../../lib/api';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Apple,
   Plus,
@@ -28,6 +29,7 @@ import { NutritionSettingsModal } from '../../components/nutrition/NutritionSett
 import { CsvPortabilityModal } from '../../components/portability/CsvPortabilityModal';
 
 export default function NutritionPage() {
+  const { isAdvanced } = useExperienceMode();
   const [selectedDate, setSelectedDate] = useState<string>(
     new Date().toISOString().split('T')[0]
   );
@@ -207,14 +209,16 @@ export default function NutritionPage() {
               <ChefHat size={14} className="text-tertiary" /> Ricetta
             </button>
 
-            <button
-              type="button"
-              onClick={() => setIsPortabilityModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
-              title="Importa o Esporta CSV"
-            >
-              <UploadCloud size={14} className="text-primary" /> Importa / Esporta
-            </button>
+            {isAdvanced && (
+              <button
+                type="button"
+                onClick={() => setIsPortabilityModalOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
+                title="Importa o Esporta CSV"
+              >
+                <UploadCloud size={14} className="text-primary" /> Importa / Esporta
+              </button>
+            )}
           </div>
         </div>
 
@@ -361,9 +365,10 @@ export default function NutritionPage() {
                               </span>
                               <p className="text-[11px] text-on-surface-variant">
                                 P: {log.proteinConsumed}g • C: {log.carbsConsumed}g • G: {log.fatConsumed}g
-                                {log.fiberConsumed !== null && log.fiberConsumed !== undefined
-                                  ? ` • Fib: ${log.fiberConsumed}g`
-                                  : ' • Fib: n.d.'}
+                                {isAdvanced &&
+                                  (log.fiberConsumed !== null && log.fiberConsumed !== undefined
+                                    ? ` • Fib: ${log.fiberConsumed}g`
+                                    : ' • Fib: n.d.')}
                               </p>
                             </div>
 
@@ -465,12 +470,14 @@ export default function NutritionPage() {
           onSuccess={fetchNutrition}
         />
 
-        <CsvPortabilityModal
-          isOpen={isPortabilityModalOpen}
-          onClose={() => setIsPortabilityModalOpen(false)}
-          initialTarget="NUTRITION_LOGS"
-          onSuccess={fetchNutrition}
-        />
+        {isAdvanced && (
+          <CsvPortabilityModal
+            isOpen={isPortabilityModalOpen}
+            onClose={() => setIsPortabilityModalOpen(false)}
+            initialTarget="NUTRITION_LOGS"
+            onSuccess={fetchNutrition}
+          />
+        )}
       </div>
     </AppLayout>
   );

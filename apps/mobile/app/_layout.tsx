@@ -8,7 +8,9 @@ import {
   syncPushTokenWithBackend,
 } from '../src/services/notificationService';
 import { initApiBaseUrl } from '../src/config';
+import { initializeDatabase } from '../src/db';
 import { useAuthStore } from '../src/stores/authStore';
+import { useExperienceModeStore } from '../src/stores/experienceModeStore';
 import { ThemeColors, useThemeColors, useThemeStore } from '../src/stores/themeStore';
 
 const TypedStack: any = Stack;
@@ -24,10 +26,16 @@ export default function RootLayout() {
   useEffect(() => {
     let mounted = true;
 
-    // 1. Inizializza tema salvato, endpoint API e stato autenticazione prima di sbloccare la UI
+    // 1. Inizializza database locale, modalità esperienza, tema, endpoint API e stato autenticazione
     (async () => {
+      try {
+        await initializeDatabase();
+      } catch (err) {
+        console.warn('[DB] Inizializzazione SQLite non riuscita al boot:', err);
+      }
       await Promise.all([
         useThemeStore.getState().initTheme(),
+        useExperienceModeStore.getState().initExperienceMode(),
         initApiBaseUrl(),
       ]);
       const hasToken = await initializeAuth();

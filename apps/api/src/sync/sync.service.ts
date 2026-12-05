@@ -1,7 +1,14 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MutationType, OfflineMutationDto } from './dto/batch-sync.dto.js';
-import { DocumentCategory, getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
+import {
+  CoachTone,
+  DocumentCategory,
+  getCalorieEstimateEligibility,
+  isEligibleForCalorieEstimate,
+  isExperienceMode,
+  resolveUserWeightKg,
+} from '@harukaizen/shared';
 import {
   calculateWorkoutExpenditure,
   BiomechanicalSetInput,
@@ -155,14 +162,9 @@ export class SyncService {
           }),
     ]);
 
-    let settings: Record<string, any> | null = null;
-    if (rawSettings) {
-      const { llmApiKey, ...safeSettings } = rawSettings as Record<string, any>;
-      settings = {
-        ...safeSettings,
-        hasApiKey: Boolean(llmApiKey),
-      };
-    }
+    const settings = rawSettings
+      ? this.sanitizeSettings(rawSettings as Record<string, any>)
+      : null;
 
     return {
       serverTimestamp,
@@ -192,8 +194,208 @@ export class SyncService {
     return parsed.getTime() > maxFuture.getTime() ? maxFuture : parsed;
   }
 
+  private sanitizeSettings(rawSettings: Record<string, any>): Record<string, any> {
+    const { llmApiKey, ...safeSettings } = rawSettings;
+    return {
+      ...safeSettings,
+      hasApiKey: Boolean(llmApiKey),
+    };
+  }
+
+  private buildValidatedSettingsPatch(payload: unknown): Record<string, unknown> {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new BadRequestException('Payload impostazioni non valido.');
+    }
+
+    const p = payload as Record<string, unknown>;
+    const data: Record<string, unknown> = {};
+
+    const expectFiniteRange = (
+      key: string,
+      value: unknown,
+      min: number,
+      max: number,
+      nullable = false,
+    ): number | null | undefined => {
+      if (value === undefined) return undefined;
+      if (value === null && nullable) return null;
+      if (
+        value === null ||
+        (typeof value === 'string' && value.trim() === '') ||
+        typeof value === 'boolean' ||
+        Array.isArray(value)
+      ) {
+        throw new BadRequestException(`${key} fuori intervallo valido (${min}–${max}).`);
+      }
+      const num = typeof value === 'number' ? value : Number(value);
+      if (!Number.isFinite(num) || num < min || num > max) {
+        throw new BadRequestException(`${key} fuori intervallo valido (${min}–${max}).`);
+      }
+      return num;
+    };
+
+    if (p.experienceMode !== undefined) {
+      if (!isExperienceMode(p.experienceMode)) {
+        throw new BadRequestException('experienceMode non valido (valori consentiti: SIMPLE, ADVANCED).');
+      }
+      data.experienceMode = p.experienceMode;
+    }
+
+    if (p.preferredLlmProvider !== undefined) {
+      if (p.preferredLlmProvider !== null) {
+        if (
+          typeof p.preferredLlmProvider !== 'string' ||
+          !['openai', 'anthropic', 'gemini', 'openrouter', 'local_custom'].includes(p.preferredLlmProvider)
+        ) {
+          throw new BadRequestException('preferredLlmProvider non valido.');
+        }
+      }
+      data.preferredLlmProvider = p.preferredLlmProvider;
+    }
+
+    if (p.preferredLlmModel !== undefined) {
+      if (p.preferredLlmModel !== null && typeof p.preferredLlmModel !== 'string') {
+        throw new BadRequestException('preferredLlmModel non valido.');
+      }
+      data.preferredLlmModel =
+        typeof p.preferredLlmModel === 'string' ? p.preferredLlmModel.trim() || null : null;
+    }
+
+    if (p.customLlmBaseUrl !== undefined) {
+      if (p.customLlmBaseUrl !== null && typeof p.customLlmBaseUrl !== 'string') {
+        throw new BadRequestException('customLlmBaseUrl non valido.');
+      }
+      data.customLlmBaseUrl =
+        typeof p.customLlmBaseUrl === 'string' ? p.customLlmBaseUrl.trim() || null : null;
+    }
+
+    if (p.timezone !== undefined) {
+      if (typeof p.timezone !== 'string' || !p.timezone.trim()) {
+        throw new BadRequestException('timezone non valido.');
+      }
+      data.timezone = p.timezone.trim();
+    }
+
+    if (p.locale !== undefined) {
+      if (typeof p.locale !== 'string' || !p.locale.trim()) {
+        throw new BadRequestException('locale non valido.');
+      }
+      data.locale = p.locale.trim();
+    }
+
+    if (p.targetWeightKg !== undefined) {
+      data.targetWeightKg = expectFiniteRange('targetWeightKg', p.targetWeightKg, 20, 500, true);
+    }
+
+    if (p.coachTone !== undefined) {
+      if (
+        p.coachTone !== CoachTone.RIGOROUS &&
+        p.coachTone !== CoachTone.EMPATHETIC &&
+        p.coachTone !== CoachTone.KAIZEN
+      ) {
+        throw new BadRequestException('coachTone non valido.');
+      }
+      data.coachTone = p.coachTone;
+    }
+
+    if (p.isDarkMode !== undefined) {
+      if (typeof p.isDarkMode !== 'boolean') {
+        throw new BadRequestException('isDarkMode deve essere booleano.');
+      }
+      data.isDarkMode = p.isDarkMode;
+    }
+
+    if (p.targetMode !== undefined) {
+      if (p.targetMode !== 'AUTO' && p.targetMode !== 'MANUAL') {
+        throw new BadRequestException('targetMode non valido.');
+      }
+      data.targetMode = p.targetMode;
+    }
+
+    if (p.targetCalories !== undefined) {
+      const cal = expectFiniteRange('targetCalories', p.targetCalories, 1, 20000, true);
+      data.targetCalories = cal === null || cal === undefined ? cal : Math.round(cal);
+    }
+
+    if (p.targetProteinG !== undefined) {
+      data.targetProteinG = expectFiniteRange('targetProteinG', p.targetProteinG, 1, 1000, true);
+    }
+
+    if (p.targetCarbsG !== undefined) {
+      data.targetCarbsG = expectFiniteRange('targetCarbsG', p.targetCarbsG, 1, 2000, true);
+    }
+
+    if (p.targetFatG !== undefined) {
+      data.targetFatG = expectFiniteRange('targetFatG', p.targetFatG, 1, 1000, true);
+    }
+
+    if (p.targetFiberG !== undefined) {
+      data.targetFiberG = expectFiniteRange('targetFiberG', p.targetFiberG, 1, 300, true);
+    }
+
+    if (p.goalType !== undefined) {
+      if (p.goalType !== 'CUT' && p.goalType !== 'MAINTENANCE' && p.goalType !== 'BULK') {
+        throw new BadRequestException('goalType non valido.');
+      }
+      data.goalType = p.goalType;
+    }
+
+    if (p.deficitPct !== undefined) {
+      data.deficitPct = expectFiniteRange('deficitPct', p.deficitPct, 10, 25);
+    }
+
+    if (p.surplusPct !== undefined) {
+      data.surplusPct = expectFiniteRange('surplusPct', p.surplusPct, 5, 10);
+    }
+
+    if (p.proteinPerKg !== undefined) {
+      data.proteinPerKg = expectFiniteRange('proteinPerKg', p.proteinPerKg, 1.6, 2.2);
+    }
+
+    if (p.fatPct !== undefined) {
+      data.fatPct = expectFiniteRange('fatPct', p.fatPct, 20, 35);
+    }
+
+    if (p.calorieBalanceMode !== undefined) {
+      if (p.calorieBalanceMode !== 'SIMPLE' && p.calorieBalanceMode !== 'ACTIVE') {
+        throw new BadRequestException('calorieBalanceMode non valido.');
+      }
+      data.calorieBalanceMode = p.calorieBalanceMode;
+    }
+
+    if (p.burnedCalorieRecoveryPct !== undefined) {
+      data.burnedCalorieRecoveryPct = expectFiniteRange(
+        'burnedCalorieRecoveryPct',
+        p.burnedCalorieRecoveryPct,
+        0,
+        100,
+      );
+    }
+
+    if (p.isPregnant !== undefined) {
+      if (typeof p.isPregnant !== 'boolean') {
+        throw new BadRequestException('isPregnant deve essere booleano.');
+      }
+      data.isPregnant = p.isPregnant;
+    }
+
+    if (p.isLactating !== undefined) {
+      if (typeof p.isLactating !== 'boolean') {
+        throw new BadRequestException('isLactating deve essere booleano.');
+      }
+      data.isLactating = p.isLactating;
+    }
+
+    if (Object.keys(data).length === 0) {
+      throw new BadRequestException('Nessun campo impostazioni valido fornito.');
+    }
+
+    return data;
+  }
+
   private getMutationDependencyWeight(type: MutationType): number {
     switch (type) {
+      case MutationType.UPDATE_SETTINGS:
       case MutationType.CREATE_MEAL_SLOT:
       case MutationType.CREATE_FOOD_ITEM:
         return 1;
@@ -918,6 +1120,37 @@ export class SyncService {
         });
 
         return { id: clientSideId, status: 'SYNCED', serverId: created.id };
+      }
+
+      case MutationType.UPDATE_SETTINGS: {
+        const existing = await this.prisma.userSettings.findUnique({
+          where: { userId },
+        });
+
+        if (existing?.clientUpdatedAt && safeClientUpdatedAt < existing.clientUpdatedAt) {
+          return {
+            id: clientSideId,
+            status: 'REJECTED_STALE',
+            winner: this.sanitizeSettings(existing as Record<string, any>),
+          };
+        }
+
+        const safePatch = this.buildValidatedSettingsPatch(mutation.payload);
+
+        const updated = await this.prisma.userSettings.upsert({
+          where: { userId },
+          update: {
+            ...safePatch,
+            clientUpdatedAt: safeClientUpdatedAt,
+          },
+          create: {
+            userId,
+            ...safePatch,
+            clientUpdatedAt: safeClientUpdatedAt,
+          },
+        });
+
+        return { id: clientSideId, status: 'SYNCED', serverId: updated.id };
       }
 
       default:

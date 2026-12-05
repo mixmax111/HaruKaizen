@@ -1,0 +1,89 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getTestAsyncStorageMap, getTestSecureStoreMap, resetTestStorage } from '../../test/setup';
+import {
+  LEGACY_AUTH_TOKEN_KEY,
+  LEGACY_REFRESH_TOKEN_KEY,
+  SECURE_AUTH_TOKEN_KEY,
+  SECURE_REFRESH_TOKEN_KEY,
+  clearStoredAuthTokens,
+  getStoredAccessToken,
+  getStoredRefreshToken,
+  migrateLegacyTokensIfNeeded,
+  resetSecureTokenCacheForTests,
+  setStoredAuthTokens,
+} from './secureTokenStorage';
+import { useAuthStore } from '../stores/authStore';
+
+describe('SecureTokenStorage & AuthStore Unified Persistence', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    useAuthStore.setState({
+      token: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      isReady: false,
+    });
+  });
+
+  it('uses valid SecureStore keys matching [A-Za-z0-9._-]+ without @ or :', () => {
+    expect(SECURE_AUTH_TOKEN_KEY).toBe('harukaizen.auth_token');
+    expect(SECURE_REFRESH_TOKEN_KEY).toBe('harukaizen.refresh_token');
+    expect(SECURE_AUTH_TOKEN_KEY).toMatch(/^[A-Za-z0-9._-]+$/);
+    expect(SECURE_REFRESH_TOKEN_KEY).toMatch(/^[A-Za-z0-9._-]+$/);
+  });
+
+  it('performs one-time migration from legacy AsyncStorage keys to SecureStore and removes legacy keys', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-jwt-access');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-jwt-refresh');
+
+    const authed = await useAuthStore.getState().initializeAuth();
+
+    expect(authed).toBe(true);
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('legacy-jwt-access');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('legacy-jwt-refresh');
+    expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
+    expect(asyncMap.has(LEGACY_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(AsyncStorage.multiRemove).toHaveBeenCalledWith([
+      LEGACY_AUTH_TOKEN_KEY,
+      LEGACY_REFRESH_TOKEN_KEY,
+    ]);
+    expect(useAuthStore.getState().token).toBe('legacy-jwt-access');
+    expect(useAuthStore.getState().refreshToken).toBe('legacy-jwt-refresh');
+  });
+
+  it('preserves legacy AsyncStorage keys if SecureStore write fails during migration', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-jwt-access');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-jwt-refresh');
+
+    vi.mocked(SecureStore.setItemAsync).mockRejectedValueOnce(new Error('Keychain locked'));
+
+    await migrateLegacyTokensIfNeeded();
+
+    expect(asyncMap.get(LEGACY_AUTH_TOKEN_KEY)).toBe('legacy-jwt-access');
+    expect(AsyncStorage.multiRemove).not.toHaveBeenCalled();
+  });
+
+  it('maintains cache consistency across setStoredAuthTokens, getStored*, and clearStoredAuthTokens', async () => {
+    await setStoredAuthTokens('access-1', 'refresh-1');
+    expect(await getStoredAccessToken()).toBe('access-1');
+    expect(await getStoredRefreshToken()).toBe('refresh-1');
+
+    // Update access token only -> keeps cached/stored refresh token
+    await setStoredAuthTokens('access-2');
+    expect(await getStoredAccessToken()).toBe('access-2');
+    expect(await getStoredRefreshToken()).toBe('refresh-1');
+
+    await clearStoredAuthTokens();
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SECURE_AUTH_TOKEN_KEY);
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SECURE_REFRESH_TOKEN_KEY);
+  });
+});

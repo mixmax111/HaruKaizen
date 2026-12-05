@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { AppLayout } from '../../components/layout/app-layout';
 import { apiClient } from '../../lib/api';
 import { useAuth } from '../../lib/auth-context';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Dumbbell,
   Plus,
@@ -93,6 +94,7 @@ function extractApiError(err: unknown, fallback: string): string {
 export default function WorkoutsPage() {
   const router = useRouter();
   const { user } = useAuth();
+  const { isAdvanced } = useExperienceMode();
 
   const [plans, setPlans] = useState<WorkoutPlanItem[]>([]);
   const [logs, setLogs] = useState<WorkoutLogSummary[]>([]);
@@ -413,27 +415,31 @@ export default function WorkoutsPage() {
             >
               <Play size={15} className="fill-current" /> Avvia Sessione Live
             </button>
-            <button
-              type="button"
-              onClick={() => setIsGenerateModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
-            >
-              <Sparkles size={15} className="text-primary" /> Genera con AI
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsSmartImportOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
-            >
-              <FileSpreadsheet size={15} className="text-primary" /> Importa CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsPortabilityModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
-            >
-              <UploadCloud size={15} className="text-primary" /> Importa o Esporta
-            </button>
+            {isAdvanced && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsGenerateModalOpen(true)}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+                >
+                  <Sparkles size={15} className="text-primary" /> Genera con AI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSmartImportOpen(true)}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet size={15} className="text-primary" /> Importa CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPortabilityModalOpen(true)}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+                >
+                  <UploadCloud size={15} className="text-primary" /> Importa o Esporta
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -656,25 +662,29 @@ export default function WorkoutsPage() {
           initialPlan={editingPlan}
         />
 
-        <SmartImportModal
-          isOpen={isSmartImportOpen}
-          onClose={() => setIsSmartImportOpen(false)}
-          title="Importa Scheda di Allenamento (CSV)"
-          onSave={handleSaveImportedPlan}
-        />
+        {isAdvanced && (
+          <>
+            <SmartImportModal
+              isOpen={isSmartImportOpen}
+              onClose={() => setIsSmartImportOpen(false)}
+              title="Importa Scheda di Allenamento (CSV)"
+              onSave={handleSaveImportedPlan}
+            />
 
-        <GeneratePlanModal
-          isOpen={isGenerateModalOpen}
-          onClose={() => setIsGenerateModalOpen(false)}
-          onSuccess={handleAiPlanGenerated}
-        />
+            <GeneratePlanModal
+              isOpen={isGenerateModalOpen}
+              onClose={() => setIsGenerateModalOpen(false)}
+              onSuccess={handleAiPlanGenerated}
+            />
 
-        <CsvPortabilityModal
-          isOpen={isPortabilityModalOpen}
-          onClose={() => setIsPortabilityModalOpen(false)}
-          initialTarget="WORKOUT_LOGS"
-          onSuccess={fetchWorkouts}
-        />
+            <CsvPortabilityModal
+              isOpen={isPortabilityModalOpen}
+              onClose={() => setIsPortabilityModalOpen(false)}
+              initialTarget="WORKOUT_LOGS"
+              onSuccess={fetchWorkouts}
+            />
+          </>
+        )}
       </div>
     </AppLayout>
   );

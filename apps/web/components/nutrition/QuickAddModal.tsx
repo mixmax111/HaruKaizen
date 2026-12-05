@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Zap, Loader2 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 
 interface QuickAddModalProps {
   isOpen: boolean;
@@ -19,6 +20,7 @@ export function QuickAddModal({
   defaultMealSlotId,
   onSuccess,
 }: QuickAddModalProps) {
+  const { isAdvanced } = useExperienceMode();
   const [name, setName] = useState('');
   const [calories, setCalories] = useState<string>('');
   const [protein, setProtein] = useState<string>('');
@@ -171,7 +173,11 @@ export function QuickAddModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+          <div
+            className={`grid grid-cols-2 ${
+              isAdvanced ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+            } gap-2.5 pt-1`}
+          >
             <div>
               <label className="block text-on-surface-variant mb-1 text-[11px]">Proteine (g)</label>
               <input
@@ -208,18 +214,20 @@ export function QuickAddModal({
                 className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-2.5 py-1.5 text-center text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
               />
             </div>
-            <div>
-              <label className="block text-on-surface-variant mb-1 text-[11px]">Fibre (g)</label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                placeholder="0"
-                value={fiber}
-                onChange={(e) => setFiber(e.target.value)}
-                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-2.5 py-1.5 text-center text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
-              />
-            </div>
+            {isAdvanced && (
+              <div>
+                <label className="block text-on-surface-variant mb-1 text-[11px]">Fibre (g)</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  placeholder="0"
+                  value={fiber}
+                  onChange={(e) => setFiber(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-2.5 py-1.5 text-center text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
+                />
+              </div>
+            )}
           </div>
 
           <div className="pt-3 border-t border-outline-variant flex justify-end gap-2">

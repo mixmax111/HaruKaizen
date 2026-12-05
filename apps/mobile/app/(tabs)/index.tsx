@@ -18,6 +18,7 @@ import { useSyncStore } from '../../src/stores/syncStore';
 import { useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { ThemeColors, useThemeColors, useThemeStore } from '../../src/stores/themeStore';
+import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
 import {
   CameraIcon,
   DumbbellIcon,
@@ -33,6 +34,7 @@ export default function MobileHomeOverviewScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const toggleTheme = useThemeStore((state) => state.toggleTheme);
+  const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -238,9 +240,11 @@ export default function MobileHomeOverviewScreen() {
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.serverAddressText} numberOfLines={1}>
-            Server personale · {cleanHost}
-          </Text>
+          {isAdvanced && (
+            <Text style={styles.serverAddressText} numberOfLines={1}>
+              Server personale · {cleanHost}
+            </Text>
+          )}
         </View>
 
         {/* 3. Griglia 2x2 Metriche Principali */}
@@ -336,73 +340,79 @@ export default function MobileHomeOverviewScreen() {
         </View>
 
         {/* 4. Scheda Sincronizzazione Offline */}
-        <View style={styles.syncCard}>
-          <View style={styles.syncHeaderRow}>
-            <View style={styles.syncTitleGroup}>
-              <Text style={styles.syncTitle}>Sincronizzazione dati</Text>
-              <Text style={styles.syncSubtitle}>
-                {totalPending === 0
-                  ? 'Tutti gli eventi locali sono aggiornati'
-                  : `${totalPending} elementi in attesa di invio`}
-              </Text>
-              {lastSyncAt || lastPulledAt ? (
-                <Text style={styles.lastSyncText}>
-                  Ultimo aggiornamento:{' '}
-                  {new Date(lastPulledAt || lastSyncAt!).toLocaleTimeString()}
+        {(isAdvanced || totalPending > 0) && (
+          <View style={styles.syncCard}>
+            <View style={styles.syncHeaderRow}>
+              <View style={styles.syncTitleGroup}>
+                <Text style={styles.syncTitle}>Sincronizzazione dati</Text>
+                <Text style={styles.syncSubtitle}>
+                  {totalPending === 0
+                    ? 'Tutti gli eventi locali sono aggiornati'
+                    : `${totalPending} elementi in attesa di invio`}
                 </Text>
-              ) : null}
+                {isAdvanced && (lastSyncAt || lastPulledAt) ? (
+                  <Text style={styles.lastSyncText}>
+                    Ultimo aggiornamento:{' '}
+                    {new Date(lastPulledAt || lastSyncAt!).toLocaleTimeString()}
+                  </Text>
+                ) : null}
+              </View>
+              {isAnySyncing && <ActivityIndicator color={colors.primary} />}
             </View>
-            {isAnySyncing && <ActivityIndicator color={colors.primary} />}
-          </View>
 
-          <View style={styles.queueStatsRow}>
-            <View style={styles.queueCol}>
-              <Text style={styles.queueVal}>{workoutQueue.length}</Text>
-              <Text style={styles.queueLabel}>Allenamenti</Text>
-            </View>
-            <View style={styles.queueCol}>
-              <Text style={styles.queueVal}>{nutritionQueue.length}</Text>
-              <Text style={styles.queueLabel}>Pasti</Text>
-            </View>
-            <View style={styles.queueCol}>
-              <Text style={styles.queueVal}>{photoQueue.length}</Text>
-              <Text style={styles.queueLabel}>Foto</Text>
-            </View>
-            <View style={styles.queueCol}>
-              <Text
-                style={[
-                  styles.queueVal,
-                  offlineQueue.length > 0 && { color: colors.secondary },
-                ]}
+            {isAdvanced && (
+              <View style={styles.queueStatsRow}>
+                <View style={styles.queueCol}>
+                  <Text style={styles.queueVal}>{workoutQueue.length}</Text>
+                  <Text style={styles.queueLabel}>Allenamenti</Text>
+                </View>
+                <View style={styles.queueCol}>
+                  <Text style={styles.queueVal}>{nutritionQueue.length}</Text>
+                  <Text style={styles.queueLabel}>Pasti</Text>
+                </View>
+                <View style={styles.queueCol}>
+                  <Text style={styles.queueVal}>{photoQueue.length}</Text>
+                  <Text style={styles.queueLabel}>Foto</Text>
+                </View>
+                <View style={styles.queueCol}>
+                  <Text
+                    style={[
+                      styles.queueVal,
+                      offlineQueue.length > 0 && { color: colors.secondary },
+                    ]}
+                  >
+                    {offlineQueue.length}
+                  </Text>
+                  <Text style={styles.queueLabel}>In coda</Text>
+                </View>
+              </View>
+            )}
+
+            <View style={styles.actionRow}>
+              <TouchableOpacity
+                style={[styles.btnSync, isAnySyncing && styles.btnSyncDisabled]}
+                disabled={isAnySyncing}
+                onPress={handleManualSync}
+                activeOpacity={0.85}
               >
-                {offlineQueue.length}
-              </Text>
-              <Text style={styles.queueLabel}>In coda</Text>
+                <RefreshIcon size={15} color={colors.onPrimary} />
+                <Text style={styles.btnSyncText}>
+                  {isAnySyncing ? 'Sincronizzazione…' : 'Sincronizza ora'}
+                </Text>
+              </TouchableOpacity>
+
+              {isAdvanced && (
+                <TouchableOpacity
+                  style={styles.btnLogs}
+                  onPress={handleOpenLogs}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.btnLogsText}>Attività ({syncLogs.length})</Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
-
-          <View style={styles.actionRow}>
-            <TouchableOpacity
-              style={[styles.btnSync, isAnySyncing && styles.btnSyncDisabled]}
-              disabled={isAnySyncing}
-              onPress={handleManualSync}
-              activeOpacity={0.85}
-            >
-              <RefreshIcon size={15} color={colors.onPrimary} />
-              <Text style={styles.btnSyncText}>
-                {isAnySyncing ? 'Sincronizzazione…' : 'Sincronizza ora'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.btnLogs}
-              onPress={handleOpenLogs}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.btnLogsText}>Attività ({syncLogs.length})</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        )}
 
         {/* 5. Coach AI & Insights */}
         <TouchableOpacity

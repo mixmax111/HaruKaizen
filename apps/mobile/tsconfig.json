@@ -15,5 +15,13 @@
     "**/*.tsx",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "test/**",
+    "**/*.spec.ts",
+    "**/*.test.ts",
+    "vitest.config.mts"
   ]
 }

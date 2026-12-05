@@ -21,14 +21,50 @@ import {
 import { apiClient, clearAuthTokens, getAccessToken } from '../../src/services/api';
 import { offlineSyncService } from '../../src/services/offlineSyncQueue';
 import { hapticFeedback } from '../../src/utils/haptics';
+import {
+  EXPERIENCE_MODE_METADATA,
+  ExperienceMode,
+} from '@harukaizen/shared';
 import { ThemeColors, useThemeColors, useThemeStore } from '../../src/stores/themeStore';
-import { MoonIcon, SparklesIcon, SunIcon, UserIcon } from '../../src/components/ZenIcons';
+import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
+import {
+  LeafIcon,
+  MoonIcon,
+  SettingsIcon,
+  SparklesIcon,
+  SunIcon,
+  UserIcon,
+} from '../../src/components/ZenIcons';
+
+const LLM_MODEL_PRESETS: Record<
+  string,
+  Record<'fast' | 'reasoning' | 'vision', string>
+> = {
+  gemini: { fast: 'gemini-2.5-flash', reasoning: 'gemini-2.5-pro', vision: 'gemini-2.5-flash' },
+  openai: { fast: 'gpt-4o-mini', reasoning: 'o3-mini', vision: 'gpt-4o' },
+  anthropic: {
+    fast: 'claude-3-5-haiku-20241022',
+    reasoning: 'claude-3-7-sonnet-20250219',
+    vision: 'claude-3-5-sonnet-20241022',
+  },
+  openrouter: {
+    fast: 'google/gemini-2.5-flash',
+    reasoning: 'deepseek/deepseek-r1',
+    vision: 'anthropic/claude-3.5-sonnet',
+  },
+  local_custom: { fast: 'llama3.2:3b', reasoning: 'qwen2.5-coder:32b', vision: 'llava:13b' },
+};
 
 export default function MobileProfileScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const themeMode = useThemeStore((state) => state.mode);
   const setTheme = useThemeStore((state) => state.setTheme);
+  const experienceMode = useExperienceModeStore((state) => state.experienceMode);
+  const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
+  const isUpdatingMode = useExperienceModeStore((state) => state.isUpdating);
+  const setExperienceMode = useExperienceModeStore((state) => state.setExperienceMode);
+  const syncFromServerSettings = useExperienceModeStore((state) => state.syncFromServerSettings);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   // User state
@@ -97,10 +133,20 @@ export default function MobileProfileScreen() {
           setCustomBaseUrl(settings.customLlmBaseUrl || '');
           setHasExistingKey(Boolean(settings.hasApiKey));
           const model = settings.preferredLlmModel || '';
-          if (model) {
+          const pMap = LLM_MODEL_PRESETS[prov] || LLM_MODEL_PRESETS.gemini;
+          if (model === pMap.fast) {
+            setModelPreset('fast');
+          } else if (model === pMap.reasoning) {
+            setModelPreset('reasoning');
+          } else if (model === pMap.vision) {
+            setModelPreset('vision');
+          } else if (model) {
             setCustomModel(model);
             setModelPreset('custom');
+          } else {
+            setModelPreset('fast');
           }
+          await syncFromServerSettings(settings);
         }
       } catch (settingsErr: any) {
         if (settingsErr?.response?.status === 401) throw settingsErr;
@@ -129,7 +175,7 @@ export default function MobileProfileScreen() {
     } finally {
       setIsLoading(false);
     }
-  }, [router]);
+  }, [router, syncFromServerSettings]);
 
   useEffect(() => {
     let mounted = true;
@@ -147,6 +193,11 @@ export default function MobileProfileScreen() {
   const handleSelectTheme = async (nextMode: 'light' | 'dark') => {
     await hapticFeedback.light();
     await setTheme(nextMode);
+  };
+
+  const handleSelectExperienceMode = async (nextMode: ExperienceMode) => {
+    await hapticFeedback.light();
+    await setExperienceMode(nextMode);
   };
 
   const handleTestPing = async () => {
@@ -247,11 +298,14 @@ export default function MobileProfileScreen() {
       }
 
       // 3. Salva impostazioni generali e AI su /settings
-      // Nota: apiClient.patch rigetta automaticamente qualsiasi risposta HTTP non-2xx (!ok)
+      // Nota: in modalità SIMPLE non sovrascrivere customLlmBaseUrl o preferredLlmModel custom salvati
       const settingsPayload: Record<string, any> = {
         preferredLlmProvider: preferredProvider,
-        customLlmBaseUrl: customBaseUrl.trim() || null,
       };
+
+      if (isAdvanced) {
+        settingsPayload.customLlmBaseUrl = customBaseUrl.trim() || null;
+      }
 
       if (targetWeightKg.trim()) {
         const parsedTargetWeight = Number(targetWeightKg.trim().replace(',', '.'));
@@ -260,17 +314,12 @@ export default function MobileProfileScreen() {
         }
       }
 
-      if (modelPreset === 'custom' && customModel.trim()) {
-        settingsPayload.preferredLlmModel = customModel.trim();
+      if (modelPreset === 'custom') {
+        if (isAdvanced && customModel.trim()) {
+          settingsPayload.preferredLlmModel = customModel.trim();
+        }
       } else {
-        const presets: Record<string, any> = {
-          gemini: { fast: 'gemini-2.5-flash', reasoning: 'gemini-2.5-pro', vision: 'gemini-2.5-flash' },
-          openai: { fast: 'gpt-4o-mini', reasoning: 'o3-mini', vision: 'gpt-4o' },
-          anthropic: { fast: 'claude-3-5-haiku-20241022', reasoning: 'claude-3-7-sonnet-20250219', vision: 'claude-3-5-sonnet-20241022' },
-          openrouter: { fast: 'google/gemini-2.5-flash', reasoning: 'deepseek/deepseek-r1', vision: 'anthropic/claude-3.5-sonnet' },
-          local_custom: { fast: 'llama3.2:3b', reasoning: 'qwen2.5-coder:32b', vision: 'llava:13b' },
-        };
-        const pMap = presets[preferredProvider] || presets.gemini;
+        const pMap = LLM_MODEL_PRESETS[preferredProvider] || LLM_MODEL_PRESETS.gemini;
         settingsPayload.preferredLlmModel = pMap[modelPreset] || 'gemini-2.5-flash';
       }
 
@@ -420,6 +469,70 @@ export default function MobileProfileScreen() {
               </View>
             </TouchableOpacity>
           </View>
+        </View>
+
+        {/* Scheda Modalità Esperienza (Semplice / Avanzata) */}
+        <View style={[styles.card, { marginTop: 16 }]}>
+          <Text style={styles.cardHeader}>Modalità esperienza</Text>
+          <Text style={styles.subCardText}>
+            Scegli una visualizzazione essenziale o sblocca tutti gli strumenti tecnici. I tuoi dati restano sempre al sicuro.
+          </Text>
+          <View style={styles.themeSelectorRow}>
+            <TouchableOpacity
+              style={[
+                styles.themeOptionBtn,
+                experienceMode === ExperienceMode.SIMPLE && styles.themeOptionBtnActive,
+              ]}
+              onPress={() => handleSelectExperienceMode(ExperienceMode.SIMPLE)}
+              disabled={isUpdatingMode}
+              activeOpacity={0.85}
+            >
+              <LeafIcon
+                size={18}
+                color={experienceMode === ExperienceMode.SIMPLE ? colors.primary : colors.textMuted}
+              />
+              <View style={styles.themeOptionTextWrap}>
+                <Text
+                  style={[
+                    styles.themeOptionTitle,
+                    experienceMode === ExperienceMode.SIMPLE && styles.themeOptionTitleActive,
+                  ]}
+                >
+                  {EXPERIENCE_MODE_METADATA[ExperienceMode.SIMPLE].label}
+                </Text>
+                <Text style={styles.themeOptionSub}>Essenziale e calma</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.themeOptionBtn,
+                experienceMode === ExperienceMode.ADVANCED && styles.themeOptionBtnActive,
+              ]}
+              onPress={() => handleSelectExperienceMode(ExperienceMode.ADVANCED)}
+              disabled={isUpdatingMode}
+              activeOpacity={0.85}
+            >
+              <SettingsIcon
+                size={18}
+                color={experienceMode === ExperienceMode.ADVANCED ? colors.primary : colors.textMuted}
+              />
+              <View style={styles.themeOptionTextWrap}>
+                <Text
+                  style={[
+                    styles.themeOptionTitle,
+                    experienceMode === ExperienceMode.ADVANCED && styles.themeOptionTitleActive,
+                  ]}
+                >
+                  {EXPERIENCE_MODE_METADATA[ExperienceMode.ADVANCED].label}
+                </Text>
+                <Text style={styles.themeOptionSub}>Strumenti pro completi</Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+          <Text style={[styles.themeOptionSub, { marginTop: 10, lineHeight: 16 }]}>
+            {EXPERIENCE_MODE_METADATA[experienceMode].description}
+          </Text>
         </View>
 
         {/* Scheda Parametri Fisici */}
@@ -578,7 +691,9 @@ export default function MobileProfileScreen() {
                 { id: 'openai', label: 'OpenAI' },
                 { id: 'anthropic', label: 'Anthropic' },
                 { id: 'openrouter', label: 'OpenRouter' },
-                { id: 'local_custom', label: 'Locale (LAN)' },
+                ...(isAdvanced || preferredProvider === 'local_custom'
+                  ? [{ id: 'local_custom', label: 'Locale (LAN)' }]
+                  : []),
               ].map((p) => (
                 <TouchableOpacity
                   key={p.id}
@@ -609,7 +724,7 @@ export default function MobileProfileScreen() {
                 { id: 'fast', label: 'Veloce' },
                 { id: 'reasoning', label: 'Analisi' },
                 { id: 'vision', label: 'Visione' },
-                { id: 'custom', label: 'Custom' },
+                ...(isAdvanced ? [{ id: 'custom', label: 'Custom' }] : []),
               ].map((preset) => (
                 <TouchableOpacity
                   key={preset.id}
@@ -633,7 +748,7 @@ export default function MobileProfileScreen() {
           </View>
 
           {/* Custom Model ID */}
-          {modelPreset === 'custom' && (
+          {isAdvanced && modelPreset === 'custom' && (
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>Nome modello personalizzato</Text>
               <TextInput
@@ -681,17 +796,19 @@ export default function MobileProfileScreen() {
           </View>
 
           {/* Custom Base URL (Ollama / LAN) */}
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Indirizzo LLM locale (opzionale)</Text>
-            <TextInput
-              style={styles.textInput}
-              value={customBaseUrl}
-              onChangeText={setCustomBaseUrl}
-              placeholder="http://192.168.1.X:11434/v1"
-              placeholderTextColor={colors.textDim}
-              autoCapitalize="none"
-            />
-          </View>
+          {isAdvanced && (
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Indirizzo LLM locale (opzionale)</Text>
+              <TextInput
+                style={styles.textInput}
+                value={customBaseUrl}
+                onChangeText={setCustomBaseUrl}
+                placeholder="http://192.168.1.X:11434/v1"
+                placeholderTextColor={colors.textDim}
+                autoCapitalize="none"
+              />
+            </View>
+          )}
 
           {statusMessage ? (
             <Text style={styles.statusSuccessText}>{statusMessage}</Text>
@@ -713,73 +830,75 @@ export default function MobileProfileScreen() {
         </View>
 
         {/* Configurazione Server */}
-        <View style={[styles.card, { marginTop: 16 }]}>
-          <Text style={styles.cardHeader}>Connessione server</Text>
-          <Text style={styles.sessionInfoText}>
-            Indirizzo attivo: {API_BASE_URL}. Puoi collegare l&apos;app a un altro IP della rete locale o a un dominio privato.
-          </Text>
+        {isAdvanced && (
+          <View style={[styles.card, { marginTop: 16 }]}>
+            <Text style={styles.cardHeader}>Connessione server</Text>
+            <Text style={styles.sessionInfoText}>
+              Indirizzo attivo: {API_BASE_URL}. Puoi collegare l&apos;app a un altro IP della rete locale o a un dominio privato.
+            </Text>
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Indirizzo API</Text>
-            <TextInput
-              style={styles.textInput}
-              value={serverUrlInput}
-              onChangeText={setServerUrlInput}
-              placeholder="http://192.168.1.100:8002/api/v1"
-              placeholderTextColor={colors.textDim}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-          </View>
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Indirizzo API</Text>
+              <TextInput
+                style={styles.textInput}
+                value={serverUrlInput}
+                onChangeText={setServerUrlInput}
+                placeholder="http://192.168.1.100:8002/api/v1"
+                placeholderTextColor={colors.textDim}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
 
-          {pingResult && (
-            <View
-              style={[
-                styles.pingBox,
-                pingResult.startsWith('Raggiungibile') ? styles.pingSuccess : styles.pingError,
-              ]}
-            >
-              <Text
+            {pingResult && (
+              <View
                 style={[
-                  styles.pingText,
-                  pingResult.startsWith('Raggiungibile')
-                    ? styles.pingTextSuccess
-                    : styles.pingTextError,
+                  styles.pingBox,
+                  pingResult.startsWith('Raggiungibile') ? styles.pingSuccess : styles.pingError,
                 ]}
               >
-                {pingResult}
-              </Text>
+                <Text
+                  style={[
+                    styles.pingText,
+                    pingResult.startsWith('Raggiungibile')
+                      ? styles.pingTextSuccess
+                      : styles.pingTextError,
+                  ]}
+                >
+                  {pingResult}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.endpointBtnRow}>
+              <TouchableOpacity
+                style={[styles.endpointBtn, styles.endpointBtnPing]}
+                disabled={isTestingPing}
+                onPress={handleTestPing}
+              >
+                {isTestingPing ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Text style={styles.endpointBtnTextPing}>Verifica</Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.endpointBtn, styles.endpointBtnSave]}
+                onPress={handleSaveEndpoint}
+              >
+                <Text style={styles.endpointBtnTextSave}>Salva</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.endpointBtn, styles.endpointBtnReset]}
+                onPress={handleResetEndpoint}
+              >
+                <Text style={styles.endpointBtnTextReset}>Ripristina</Text>
+              </TouchableOpacity>
             </View>
-          )}
-
-          <View style={styles.endpointBtnRow}>
-            <TouchableOpacity
-              style={[styles.endpointBtn, styles.endpointBtnPing]}
-              disabled={isTestingPing}
-              onPress={handleTestPing}
-            >
-              {isTestingPing ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Text style={styles.endpointBtnTextPing}>Verifica</Text>
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.endpointBtn, styles.endpointBtnSave]}
-              onPress={handleSaveEndpoint}
-            >
-              <Text style={styles.endpointBtnTextSave}>Salva</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.endpointBtn, styles.endpointBtnReset]}
-              onPress={handleResetEndpoint}
-            >
-              <Text style={styles.endpointBtnTextReset}>Ripristina</Text>
-            </TouchableOpacity>
           </View>
-        </View>
+        )}
 
         {/* Sicurezza & Sessione */}
         <View style={[styles.card, { marginTop: 16 }]}>

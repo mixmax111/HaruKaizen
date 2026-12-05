@@ -15,6 +15,7 @@ import { apiClient, getAccessToken } from '../../services/api';
 import { hapticFeedback } from '../../utils/haptics';
 import { useSyncStore } from '../../stores/syncStore';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
+import { generateUuid } from '../../utils/uuid';
 import { RefreshIcon } from '../ZenIcons';
 
 interface GhostingCameraModalProps {
@@ -115,7 +116,7 @@ export function GhostingCameraModal({
       const permanentUri = `${FileSystem.documentDirectory}${filename}`;
       await FileSystem.copyAsync({ from: photo.uri, to: permanentUri });
 
-      const clientSideId = `photo_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      const clientSideId = generateUuid();
       const nowIso = new Date().toISOString();
 
       let uploadedSuccessfully = false;

@@ -1,10 +1,19 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import { apiClient, getAccessToken } from './api';
+import { AUTH_TOKEN_KEY, apiClient, getAccessToken } from './api';
+import { generateUuid } from '../utils/uuid';
+import { isDatabaseInitialized } from '../db/client';
+import {
+  clearOutbox,
+  enqueueOutboxMutation,
+  markOutboxFailed,
+  markOutboxSynced,
+} from '../db/repositories/outboxRepository';
+import { setSyncState } from '../db/repositories/syncStateRepository';
 
 export const OFFLINE_OUTBOX_STORAGE_KEY = '@harukaizen:offline_outbox_v1';
-export const AUTH_TOKEN_KEY = '@harukaizen:auth_token';
+export { AUTH_TOKEN_KEY };
 export const WINNER_RECORDS_STORAGE_KEY = '@harukaizen:synced_winner_records_v1';
 export const SYNC_PULL_CURSOR_KEY = '@harukaizen:sync_pull_cursor';
 export const PULLED_SNAPSHOT_STORAGE_KEY = '@harukaizen:pulled_snapshot';
@@ -37,6 +46,13 @@ export async function applyWinnerRecordToLocalState(
       appliedAt: new Date().toISOString(),
     };
     await AsyncStorage.setItem(WINNER_RECORDS_STORAGE_KEY, JSON.stringify(records));
+    if (isDatabaseInitialized()) {
+      try {
+        setSyncState('synced_winner_records_v1', JSON.stringify(records));
+      } catch {
+        // ignore SQLite mirror errors in non-initialized contexts
+      }
+    }
 
     winnerSubscribers.forEach((cb) => {
       try {
@@ -51,6 +67,7 @@ export async function applyWinnerRecordToLocalState(
 }
 
 export type OfflineMutationType =
+  | 'UPDATE_SETTINGS'
   | 'CREATE_MEASUREMENT'
   | 'CREATE_NUTRITION_LOG'
   | 'CREATE_WORKOUT_LOG'
@@ -233,11 +250,7 @@ export interface OfflineSyncState {
  * Genera un identificativo UUID v4 crittograficamente conforme RFC-4122
  */
 export function generateClientSideId(): string {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
+  return generateUuid();
 }
 
 export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
@@ -318,6 +331,15 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
 
     try {
       await AsyncStorage.setItem(OFFLINE_OUTBOX_STORAGE_KEY, JSON.stringify(nextQueue));
+      if (isDatabaseInitialized()) {
+        enqueueOutboxMutation({
+          id: mutationId,
+          clientSideId: mutationId,
+          mutationType: type,
+          payload: newMutation.payload,
+          clientUpdatedAt,
+        });
+      }
     } catch (err: any) {
       console.error('[OfflineSyncQueue] Impossibile salvare la mutazione su AsyncStorage:', err.message);
     }
@@ -423,6 +445,18 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
       });
 
       await AsyncStorage.setItem(OFFLINE_OUTBOX_STORAGE_KEY, JSON.stringify(reconciledQueue));
+      if (isDatabaseInitialized()) {
+        try {
+          for (const syncedId of syncedOrDroppedIds) {
+            markOutboxSynced(syncedId);
+          }
+          for (const [failedId, errorText] of failedErrors.entries()) {
+            markOutboxFailed(failedId, errorText);
+          }
+        } catch {
+          // ignore SQLite mirror failure
+        }
+      }
       return { synced, failed };
     } catch (err: any) {
       const errorMsg =
@@ -572,6 +606,14 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
         AsyncStorage.setItem(SYNC_PULL_CURSOR_KEY, nextCursor),
         AsyncStorage.setItem(PULLED_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextSnapshot)),
       ]);
+      if (isDatabaseInitialized()) {
+        try {
+          setSyncState('last_pulled_at', nextCursor);
+          setSyncState('pulled_snapshot_v1', JSON.stringify(nextSnapshot));
+        } catch {
+          // ignore SQLite mirror failure
+        }
+      }
 
       return {
         updated: totalUpdated,
@@ -606,11 +648,25 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
       return { queue: updated };
     });
     await AsyncStorage.setItem(OFFLINE_OUTBOX_STORAGE_KEY, JSON.stringify(updated));
+    if (isDatabaseInitialized()) {
+      try {
+        markOutboxSynced(id);
+      } catch {
+        // ignore SQLite mirror failure
+      }
+    }
   },
 
   clearQueue: async () => {
     set({ queue: [], lastSyncError: null });
     await AsyncStorage.removeItem(OFFLINE_OUTBOX_STORAGE_KEY);
+    if (isDatabaseInitialized()) {
+      try {
+        clearOutbox();
+      } catch {
+        // ignore SQLite mirror failure
+      }
+    }
   },
 }));
 

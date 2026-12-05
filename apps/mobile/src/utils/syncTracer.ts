@@ -1,4 +1,5 @@
-﻿import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { generateUuid } from './uuid';
 
 export interface SyncLogEntry {
   id: string;
@@ -36,7 +37,7 @@ class SyncTracerService {
     await this.loadLogs();
     const newEntry: SyncLogEntry = {
       ...entry,
-      id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      id: generateUuid(),
       timestamp: new Date().toISOString(),
     };
 

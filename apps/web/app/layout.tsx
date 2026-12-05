@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "../lib/auth-context";
+import { ExperienceModeProvider } from "../lib/experience-mode-context";
 import { ThemeProvider } from "../lib/theme-context";
 import { QueryProvider } from "./providers";
 
@@ -32,7 +33,9 @@ export default function RootLayout({
       <body className="min-h-screen antialiased bg-background text-on-surface font-sans selection:bg-primary/20 selection:text-on-surface overflow-x-hidden">
         <QueryProvider>
           <ThemeProvider>
-            <AuthProvider>{children}</AuthProvider>
+            <AuthProvider>
+              <ExperienceModeProvider>{children}</ExperienceModeProvider>
+            </AuthProvider>
           </ThemeProvider>
         </QueryProvider>
       </body>

@@ -1,9 +1,17 @@
 import { create } from 'zustand';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { initApiBaseUrl } from '../config';
+import {
+  SECURE_AUTH_TOKEN_KEY,
+  SECURE_REFRESH_TOKEN_KEY,
+  clearStoredAuthTokens,
+  getStoredAccessToken,
+  getStoredRefreshToken,
+  migrateLegacyTokensIfNeeded,
+  setStoredAuthTokens,
+} from '../services/secureTokenStorage';
 
-export const AUTH_TOKEN_KEY = '@harukaizen:auth_token';
-export const REFRESH_TOKEN_KEY = '@harukaizen:refresh_token';
+export const AUTH_TOKEN_KEY = SECURE_AUTH_TOKEN_KEY;
+export const REFRESH_TOKEN_KEY = SECURE_REFRESH_TOKEN_KEY;
 
 interface AuthState {
   token: string | null;
@@ -26,9 +34,10 @@ export const useAuthStore = create<AuthState>((set) => ({
   initializeAuth: async () => {
     try {
       await initApiBaseUrl();
+      await migrateLegacyTokensIfNeeded();
       const [accessToken, refreshToken] = await Promise.all([
-        AsyncStorage.getItem(AUTH_TOKEN_KEY),
-        AsyncStorage.getItem(REFRESH_TOKEN_KEY),
+        getStoredAccessToken(),
+        getStoredRefreshToken(),
       ]);
 
       const isAuthed = Boolean(accessToken && accessToken.trim() !== '');
@@ -53,27 +62,14 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   setTokens: async (accessToken: string | null, refreshToken?: string | null) => {
     try {
-      if (accessToken) {
-        await AsyncStorage.setItem(AUTH_TOKEN_KEY, accessToken);
-      } else {
-        await AsyncStorage.removeItem(AUTH_TOKEN_KEY);
-      }
-
-      if (refreshToken !== undefined) {
-        if (refreshToken) {
-          await AsyncStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-        } else {
-          await AsyncStorage.removeItem(REFRESH_TOKEN_KEY);
-        }
-      }
-
-      const isAuthed = Boolean(accessToken && accessToken.trim() !== '');
-      set((state) => ({
-        token: accessToken,
-        refreshToken: refreshToken !== undefined ? refreshToken : state.refreshToken,
+      const saved = await setStoredAuthTokens(accessToken, refreshToken);
+      const isAuthed = Boolean(saved.accessToken && saved.accessToken.trim() !== '');
+      set({
+        token: saved.accessToken,
+        refreshToken: saved.refreshToken,
         isAuthenticated: isAuthed,
         isReady: true,
-      }));
+      });
     } catch (err) {
       console.warn('[AuthStore] Errore salvataggio token:', err);
     }
@@ -81,7 +77,7 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: async () => {
     try {
-      await AsyncStorage.multiRemove([AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY]);
+      await clearStoredAuthTokens();
       set({
         token: null,
         refreshToken: null,
@@ -93,4 +89,3 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 }));
-

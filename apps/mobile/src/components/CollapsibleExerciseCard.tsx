@@ -13,6 +13,7 @@ import { ThemeColors, useThemeColors } from '../stores/themeStore';
 interface ExerciseCardProps {
   exercise: LocalWorkoutExercise;
   exerciseIndex: number;
+  isAdvanced?: boolean;
   onToggleSet: (exerciseIndex: number, setIndex: number) => void;
   onUpdateWeight: (exerciseIndex: number, setIndex: number, delta: number) => void;
   onUpdateReps: (exerciseIndex: number, setIndex: number, delta: number) => void;
@@ -59,6 +60,7 @@ function ChevronDownIcon({ color, size = 16 }: { color: string; size?: number })
 export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
   exercise,
   exerciseIndex,
+  isAdvanced = false,
   onToggleSet,
   onUpdateWeight,
   onUpdateReps,
@@ -125,10 +127,14 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
       {/* Intestazione Serie */}
       <View style={styles.setsHeaderRow}>
         <Text style={[styles.setColHeader, { flex: 0.55 }]}>Serie</Text>
-        <Text style={[styles.setColHeader, { flex: 0.8, textAlign: 'center' }]}>Tipo</Text>
+        {isAdvanced && (
+          <Text style={[styles.setColHeader, { flex: 0.8, textAlign: 'center' }]}>Tipo</Text>
+        )}
         <Text style={[styles.setColHeader, { flex: 1.65, textAlign: 'center' }]}>Kg</Text>
         <Text style={[styles.setColHeader, { flex: 1.45, textAlign: 'center' }]}>Rip.</Text>
-        <Text style={[styles.setColHeader, { flex: 1.05, textAlign: 'center' }]}>RPE</Text>
+        {isAdvanced && (
+          <Text style={[styles.setColHeader, { flex: 1.05, textAlign: 'center' }]}>RPE</Text>
+        )}
         <Text style={[styles.setColHeader, { flex: 0.85, textAlign: 'center' }]}>Esito</Text>
       </View>
 
@@ -146,29 +152,31 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
             <Text style={[styles.setNumber, { flex: 0.55 }]}>{set.setNumber}</Text>
 
             {/* Col 2: Set Type Button (W / WU / D / F) */}
-            <View style={{ flex: 0.8, alignItems: 'center' }}>
-              <TouchableOpacity
-                style={[
-                  styles.typeBtn,
-                  typeLabel === 'WU' && styles.typeBtnWarmup,
-                  typeLabel === 'F' && styles.typeBtnFailure,
-                  typeLabel === 'D' && styles.typeBtnDropset,
-                ]}
-                onPress={() => onUpdateSetType && onUpdateSetType(exerciseIndex, sIdx)}
-                activeOpacity={0.8}
-              >
-                <Text
+            {isAdvanced && (
+              <View style={{ flex: 0.8, alignItems: 'center' }}>
+                <TouchableOpacity
                   style={[
-                    styles.typeBtnText,
-                    typeLabel === 'WU' && styles.typeBtnTextWarmup,
-                    typeLabel === 'F' && styles.typeBtnTextFailure,
-                    typeLabel === 'D' && styles.typeBtnTextDropset,
+                    styles.typeBtn,
+                    typeLabel === 'WU' && styles.typeBtnWarmup,
+                    typeLabel === 'F' && styles.typeBtnFailure,
+                    typeLabel === 'D' && styles.typeBtnDropset,
                   ]}
+                  onPress={() => onUpdateSetType && onUpdateSetType(exerciseIndex, sIdx)}
+                  activeOpacity={0.8}
                 >
-                  {typeLabel}
-                </Text>
-              </TouchableOpacity>
-            </View>
+                  <Text
+                    style={[
+                      styles.typeBtnText,
+                      typeLabel === 'WU' && styles.typeBtnTextWarmup,
+                      typeLabel === 'F' && styles.typeBtnTextFailure,
+                      typeLabel === 'D' && styles.typeBtnTextDropset,
+                    ]}
+                  >
+                    {typeLabel}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             {/* Col 3: Stepper Peso (KG) */}
             <View style={[styles.stepperContainer, { flex: 1.65 }]}>
@@ -205,15 +213,17 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
             </View>
 
             {/* Col 5: Stepper RPE [5-10] */}
-            <View style={{ flex: 1.05, alignItems: 'center' }}>
-              <TouchableOpacity
-                style={styles.rpeBtn}
-                onPress={() => onUpdateRpe && onUpdateRpe(exerciseIndex, sIdx, 0.5)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.rpeBtnText}>{rpeVal}</Text>
-              </TouchableOpacity>
-            </View>
+            {isAdvanced && (
+              <View style={{ flex: 1.05, alignItems: 'center' }}>
+                <TouchableOpacity
+                  style={styles.rpeBtn}
+                  onPress={() => onUpdateRpe && onUpdateRpe(exerciseIndex, sIdx, 0.5)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.rpeBtnText}>{rpeVal}</Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             {/* Col 6: Checkbox Serie Completata */}
             <View style={{ flex: 0.85, alignItems: 'center' }}>

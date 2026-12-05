@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
 import { apiClient } from '../../lib/api';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Sparkles,
   CheckSquare,
@@ -18,6 +19,7 @@ import { AiSandboxDrafts } from '../../components/ai/AiSandboxDrafts';
 import { GeneratePlanModal } from '../../components/ai/GeneratePlanModal';
 
 export default function InsightsPage() {
+  const { isAdvanced } = useExperienceMode();
   const [reports, setReports] = useState<any[]>([]);
   const [activeReport, setActiveReport] = useState<any>(null);
   const [generating, setGenerating] = useState(false);
@@ -45,7 +47,7 @@ export default function InsightsPage() {
     setGenerating(true);
     try {
       const res = await apiClient.post('/ai/insights/generate', {
-        includeProgressPhotos: includePhotos,
+        includeProgressPhotos: isAdvanced ? includePhotos : false,
       });
       await fetchReports();
       setActiveReport(res.data.data || res.data);
@@ -76,24 +78,28 @@ export default function InsightsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <label className="flex items-center gap-2 bg-surface-container-low border border-outline-variant px-3.5 py-2.5 rounded-xl text-xs text-on-surface cursor-pointer hover:border-primary/40 transition-colors shadow-sm">
-              <input
-                type="checkbox"
-                checked={includePhotos}
-                onChange={(e) => setIncludePhotos(e.target.checked)}
-                className="rounded border-outline-variant accent-primary"
-              />
-              <Camera size={15} className="text-primary" />
-              <span>Includi foto progressi</span>
-            </label>
+            {isAdvanced && (
+              <>
+                <label className="flex items-center gap-2 bg-surface-container-low border border-outline-variant px-3.5 py-2.5 rounded-xl text-xs text-on-surface cursor-pointer hover:border-primary/40 transition-colors shadow-sm">
+                  <input
+                    type="checkbox"
+                    checked={includePhotos}
+                    onChange={(e) => setIncludePhotos(e.target.checked)}
+                    className="rounded border-outline-variant accent-primary"
+                  />
+                  <Camera size={15} className="text-primary" />
+                  <span>Includi foto progressi</span>
+                </label>
 
-            <button
-              type="button"
-              onClick={() => setIsPlanModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-secondary-container hover:bg-secondary/20 text-on-secondary-container border border-secondary/30 font-semibold rounded-xl text-xs shadow-sm transition-colors cursor-pointer"
-            >
-              <Layers size={16} /> Genera Bozza Piano
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPlanModalOpen(true)}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-secondary-container hover:bg-secondary/20 text-on-secondary-container border border-secondary/30 font-semibold rounded-xl text-xs shadow-sm transition-colors cursor-pointer"
+                >
+                  <Layers size={16} /> Genera Bozza Piano
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -117,11 +123,11 @@ export default function InsightsPage() {
         {/* 1. Card BYOK & Hybrid Model Selector */}
         <ByokModelCard />
 
-        {/* 2. Medical & Coach Documents Manager */}
-        <DocumentManager />
+        {/* 2. Medical & Coach Documents Manager (Avanzata) */}
+        {isAdvanced && <DocumentManager />}
 
-        {/* 3. AI Sandbox Drafts Section */}
-        <AiSandboxDrafts key={sandboxRefreshTrigger} />
+        {/* 3. AI Sandbox Drafts Section (Avanzata) */}
+        {isAdvanced && <AiSandboxDrafts key={sandboxRefreshTrigger} />}
 
         {/* 4. Storico Report & Report Settimanale Attivo */}
         <div className="flex flex-col gap-3">
@@ -215,14 +221,16 @@ export default function InsightsPage() {
           </div>
         </div>
 
-        {/* Modal Generazione Piano Sandbox */}
-        <GeneratePlanModal
-          isOpen={isPlanModalOpen}
-          onClose={() => setIsPlanModalOpen(false)}
-          onSuccess={() => {
-            setSandboxRefreshTrigger((prev) => prev + 1);
-          }}
-        />
+        {/* Modal Generazione Piano Sandbox (Avanzata) */}
+        {isAdvanced && (
+          <GeneratePlanModal
+            isOpen={isPlanModalOpen}
+            onClose={() => setIsPlanModalOpen(false)}
+            onSuccess={() => {
+              setSandboxRefreshTrigger((prev) => prev + 1);
+            }}
+          />
+        )}
       </div>
     </AppLayout>
   );

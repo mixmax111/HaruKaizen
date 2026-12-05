@@ -1,66 +1,39 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL } from '../config';
 import { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, useAuthStore } from '../stores/authStore';
+import {
+  getStoredAccessToken,
+  getStoredRefreshToken,
+  setStoredAuthTokens,
+} from './secureTokenStorage';
 
 export { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY };
 
-let cachedAccessToken: string | null = null;
-let cachedRefreshToken: string | null = null;
-
-export const setAuthTokens = async (accessToken: string | null, refreshToken?: string | null): Promise<void> => {
-  cachedAccessToken = accessToken;
-  if (accessToken) {
-    await AsyncStorage.setItem(AUTH_TOKEN_KEY, accessToken);
-  } else {
-    await AsyncStorage.removeItem(AUTH_TOKEN_KEY);
-  }
-
-  if (refreshToken !== undefined) {
-    cachedRefreshToken = refreshToken;
-    if (refreshToken) {
-      await AsyncStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-    } else {
-      await AsyncStorage.removeItem(REFRESH_TOKEN_KEY);
-    }
-  }
+export const setAuthTokens = async (
+  accessToken: string | null,
+  refreshToken?: string | null,
+): Promise<void> => {
+  const saved = await setStoredAuthTokens(accessToken, refreshToken);
 
   // Notifica reattiva di Zustand per aggiornare la navigazione in RootLayout senza ritardi
   useAuthStore.setState({
-    token: accessToken,
-    refreshToken: refreshToken !== undefined ? refreshToken : cachedRefreshToken,
-    isAuthenticated: Boolean(accessToken && accessToken.trim() !== ''),
+    token: saved.accessToken,
+    refreshToken: saved.refreshToken,
+    isAuthenticated: Boolean(saved.accessToken && saved.accessToken.trim() !== ''),
     isReady: true,
   });
 };
 
 export const getAccessToken = async (): Promise<string | null> => {
-  if (cachedAccessToken) return cachedAccessToken;
-  try {
-    const token = await AsyncStorage.getItem(AUTH_TOKEN_KEY);
-    cachedAccessToken = token;
-    return token;
-  } catch {
-    return null;
-  }
+  return getStoredAccessToken();
 };
 
 export const getRefreshToken = async (): Promise<string | null> => {
-  if (cachedRefreshToken) return cachedRefreshToken;
-  try {
-    const token = await AsyncStorage.getItem(REFRESH_TOKEN_KEY);
-    cachedRefreshToken = token;
-    return token;
-  } catch {
-    return null;
-  }
+  return getStoredRefreshToken();
 };
 
 export const clearAuthTokens = async (): Promise<void> => {
-  cachedAccessToken = null;
-  cachedRefreshToken = null;
   try {
-    await AsyncStorage.multiRemove([AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY]);
     await useAuthStore.getState().logout();
   } catch (err) {
     console.warn('[API] Errore rimozione token di autenticazione:', err);
@@ -180,4 +153,3 @@ apiClient.interceptors.response.use(
 );
 
 export default apiClient;
-

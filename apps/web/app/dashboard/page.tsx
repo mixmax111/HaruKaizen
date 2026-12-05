@@ -4,6 +4,7 @@ import React, { useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { AppLayout } from '../../components/layout/app-layout';
 import { useAuth } from '../../lib/auth-context';
+import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   useTelemetryNutrition,
   useTelemetryMeasurements,
@@ -51,6 +52,7 @@ function getItalianGreeting(hour: number): string {
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const { isAdvanced } = useExperienceMode();
   const isHydrated = useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -430,7 +432,7 @@ export default function DashboardPage() {
                 },
               ]}
               footerNote={
-                nutritionData?.consumed?.fiberDisplay
+                isAdvanced && nutritionData?.consumed?.fiberDisplay
                   ? `Fibre oggi: ${nutritionData.consumed.fiberDisplay}`
                   : 'Calcolato sui pasti registrati oggi'
               }
@@ -467,23 +469,27 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Quiet Data Portability Access */}
-        <div className="flex justify-end pt-1">
-          <button
-            type="button"
-            onClick={() => setIsPortabilityModalOpen(true)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low border border-transparent hover:border-outline-variant transition-colors cursor-pointer"
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span>Importa o esporta dati (CSV / JSON)</span>
-          </button>
-        </div>
+        {/* Quiet Data Portability Access (Avanzata) */}
+        {isAdvanced && (
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              onClick={() => setIsPortabilityModalOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low border border-transparent hover:border-outline-variant transition-colors cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Importa o esporta dati (CSV / JSON)</span>
+            </button>
+          </div>
+        )}
 
         {/* Modals */}
-        <CsvPortabilityModal
-          isOpen={isPortabilityModalOpen}
-          onClose={() => setIsPortabilityModalOpen(false)}
-        />
+        {isAdvanced && (
+          <CsvPortabilityModal
+            isOpen={isPortabilityModalOpen}
+            onClose={() => setIsPortabilityModalOpen(false)}
+          />
+        )}
 
         <ProfileSettingsModal
           isOpen={isProfileModalOpen}

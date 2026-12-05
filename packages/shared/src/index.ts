@@ -4,6 +4,7 @@ export * from './enums/index.js';
 // Costanti e formule
 export * from './constants/nutrition.js';
 export * from './constants/date.utils.js';
+export * from './constants/experience-mode.js';
 
 // Motori Conta Calorie PURO
 export * from './nutrition/age.js';
