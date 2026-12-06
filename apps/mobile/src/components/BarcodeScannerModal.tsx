@@ -10,6 +10,9 @@ import {
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
 import Svg, { Path } from 'react-native-svg';
 import { apiClient } from '../services/api';
+import { isDatabaseInitialized } from '../db/client';
+import { findFoodByBarcode, upsertFoodItem } from '../db/repositories/foodRepository';
+import { useAuthStore } from '../stores/authStore';
 import { hapticFeedback } from '../utils/haptics';
 import { ThemeColors, useThemeColors } from '../stores/themeStore';
 import { fetchProductByBarcodeDirect } from '../services/openFoodFactsDirect';
@@ -108,12 +111,59 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
     const rawBarcode = result.data;
 
     try {
+      // 2b. Ricerca immediata nel catalogo locale SQLite (funziona 100% offline/standalone)
+      if (isDatabaseInitialized()) {
+        const cached = findFoodByBarcode(rawBarcode);
+        if (cached) {
+          onFoodFound({
+            id: cached.id,
+            code: cached.barcode || rawBarcode,
+            name: cached.name,
+            brand: cached.brand || '',
+            calories: cached.calories100g,
+            proteins: cached.protein100g,
+            carbs: cached.carbs100g,
+            fats: cached.fat100g,
+            fiberPer100g: cached.fiber100g ?? undefined,
+            source: cached.source,
+            externalId: cached.externalId || rawBarcode,
+          });
+          return;
+        }
+      }
+
       // 3. Query diretta a Open Food Facts dal dispositivo mobile (zero traffico proxy sul backend)
       const directFood = await fetchProductByBarcodeDirect(rawBarcode);
       if (!isMountedRef.current) return;
 
       if (directFood) {
+        let localId: string | undefined;
+        if (isDatabaseInitialized()) {
+          try {
+            const cid = `off_${directFood.externalId || directFood.barcode || rawBarcode}`;
+            const savedLocal = upsertFoodItem({
+              id: cid,
+              clientSideId: cid,
+              name: directFood.name,
+              brand: directFood.brand ?? null,
+              barcode: directFood.barcode || rawBarcode,
+              calories100g: directFood.kcalPer100g,
+              protein100g: directFood.proteinPer100g,
+              carbs100g: directFood.carbsPer100g,
+              fat100g: directFood.fatPer100g,
+              fiber100g: directFood.fiberPer100g ?? null,
+              source: directFood.source || 'OPEN_FOOD_FACTS',
+              externalId: directFood.externalId || rawBarcode,
+              syncStatus:
+                useAuthStore.getState().appMode === 'STANDALONE' ? 'LOCAL_ONLY' : 'PENDING',
+            });
+            localId = savedLocal.id;
+          } catch {
+            // Non-fatal
+          }
+        }
         onFoodFound({
+          id: localId,
           code: directFood.barcode || rawBarcode,
           name: directFood.name,
           brand: directFood.brand || '',
@@ -128,7 +178,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerProps> = ({
         return;
       }
 
-      // 4. Fallback all'endpoint HaruKaizen backend se OFF diretto non risponde o non trova il codice
+      // 4. Fallback all'endpoint HaruKaizen backend solo se collegato a un server Docker
+      if (useAuthStore.getState().appMode !== 'CLOUD_PAIRED') {
+        throw new Error('Prodotto non presente nel catalogo locale o su Open Food Facts.');
+      }
+
       const res = await apiClient.get(`/nutrition/food/barcode/${encodeURIComponent(rawBarcode)}`);
       if (!isMountedRef.current) return;
       const data = res.data?.data || res.data;

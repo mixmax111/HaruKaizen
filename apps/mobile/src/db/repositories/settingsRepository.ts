@@ -7,9 +7,22 @@ import {
 import type { SQLiteExecutor } from '../client';
 import { getDatabase } from '../client';
 
+export type AppMode = 'UNBOARDED' | 'STANDALONE' | 'CLOUD_PAIRED';
+
+export function isAppMode(value: unknown): value is AppMode {
+  return value === 'UNBOARDED' || value === 'STANDALONE' || value === 'CLOUD_PAIRED';
+}
+
+export function normalizeAppMode(value: unknown): AppMode {
+  return isAppMode(value) ? value : 'UNBOARDED';
+}
+
 export interface LocalSettingsRecord {
   id: string;
   userId: string | null;
+  appMode: AppMode;
+  pairedUserId: string | null;
+  pairedEmail: string | null;
   experienceMode: ExperienceMode;
   preferredLlmProvider: string | null;
   preferredLlmModel: string | null;
@@ -45,6 +58,9 @@ export interface LocalSettingsRecord {
 interface RawSettingsRow {
   id: string;
   user_id: string | null;
+  app_mode?: string | null;
+  paired_user_id?: string | null;
+  paired_email?: string | null;
   experience_mode: string;
   preferred_llm_provider: string | null;
   preferred_llm_model: string | null;
@@ -81,6 +97,9 @@ function mapRow(row: RawSettingsRow): LocalSettingsRecord {
   return {
     id: row.id,
     userId: row.user_id,
+    appMode: normalizeAppMode(row.app_mode),
+    pairedUserId: row.paired_user_id ?? null,
+    pairedEmail: row.paired_email ?? null,
     experienceMode: normalizeExperienceMode(row.experience_mode),
     preferredLlmProvider: row.preferred_llm_provider,
     preferredLlmModel: row.preferred_llm_model,
@@ -190,6 +209,212 @@ export function setExperienceMode(
   return getSettings(db);
 }
 
+export function getAppMode(db: SQLiteExecutor = getDatabase()): AppMode {
+  const row = getActiveRow(db);
+  return row ? normalizeAppMode(row.app_mode) : 'UNBOARDED';
+}
+
+export function setAppMode(
+  mode: AppMode,
+  pairingMeta?: {
+    pairedUserId?: string | null;
+    pairedEmail?: string | null;
+  },
+  db: SQLiteExecutor = getDatabase(),
+): LocalSettingsRecord {
+  const existing = ensureDefaultSettingsRow(db);
+  const now = new Date().toISOString();
+  const normalized = normalizeAppMode(mode);
+  const hasPairedUserId = pairingMeta && pairingMeta.pairedUserId !== undefined;
+  const hasPairedEmail = pairingMeta && pairingMeta.pairedEmail !== undefined;
+
+  db.runSync(
+    `UPDATE local_settings
+     SET app_mode = ?,
+         paired_user_id = CASE WHEN ? THEN ? ELSE paired_user_id END,
+         paired_email = CASE WHEN ? THEN ? ELSE paired_email END,
+         user_id = CASE WHEN ? AND ? IS NOT NULL THEN ? ELSE user_id END,
+         updated_at = ?
+     WHERE id = ?`,
+    [
+      normalized,
+      hasPairedUserId ? 1 : 0,
+      pairingMeta?.pairedUserId ?? null,
+      hasPairedEmail ? 1 : 0,
+      pairingMeta?.pairedEmail ?? null,
+      hasPairedUserId ? 1 : 0,
+      pairingMeta?.pairedUserId ?? null,
+      pairingMeta?.pairedUserId ?? null,
+      now,
+      existing.id,
+    ],
+  );
+
+  return getSettings(db);
+}
+
+export interface UpdateLocalSettingsInput {
+  experienceMode?: ExperienceMode;
+  preferredLlmProvider?: string | null;
+  preferredLlmModel?: string | null;
+  customLlmBaseUrl?: string | null;
+  timezone?: string;
+  locale?: string;
+  targetWeightKg?: number | null;
+  coachTone?: string;
+  isDarkMode?: boolean;
+  targetMode?: 'AUTO' | 'MANUAL' | string;
+  targetCalories?: number | null;
+  targetProteinG?: number | null;
+  targetCarbsG?: number | null;
+  targetFatG?: number | null;
+  targetFiberG?: number | null;
+  goalType?: 'CUT' | 'MAINTENANCE' | 'BULK' | string;
+  deficitPct?: number;
+  surplusPct?: number;
+  proteinPerKg?: number;
+  fatPct?: number;
+  calorieBalanceMode?: 'SIMPLE' | 'ACTIVE' | string;
+  burnedCalorieRecoveryPct?: number;
+  isPregnant?: boolean;
+  isLactating?: boolean;
+  hasApiKey?: boolean;
+}
+
+export function updateLocalSettings(
+  patch: UpdateLocalSettingsInput,
+  options?: { clientUpdatedAt?: string; markSynced?: boolean; syncStatus?: 'LOCAL_ONLY' | 'PENDING' | 'SYNCED' },
+  db: SQLiteExecutor = getDatabase(),
+): LocalSettingsRecord {
+  const existing = ensureDefaultSettingsRow(db);
+  const now = new Date().toISOString();
+  const clientUpdatedAt = options?.clientUpdatedAt ?? now;
+  const syncStatus = options?.markSynced ? 'SYNCED' : (options?.syncStatus ?? 'PENDING');
+  const nextMode =
+    patch.experienceMode !== undefined
+      ? normalizeExperienceMode(patch.experienceMode)
+      : normalizeExperienceMode(existing.experience_mode);
+
+  db.runSync(
+    `UPDATE local_settings
+     SET experience_mode = ?,
+         preferred_llm_provider = CASE WHEN ? THEN ? ELSE preferred_llm_provider END,
+         preferred_llm_model = CASE WHEN ? THEN ? ELSE preferred_llm_model END,
+         custom_llm_base_url = CASE WHEN ? THEN ? ELSE custom_llm_base_url END,
+         timezone = COALESCE(?, timezone),
+         locale = COALESCE(?, locale),
+         target_weight_kg = CASE WHEN ? THEN ? ELSE target_weight_kg END,
+         coach_tone = COALESCE(?, coach_tone),
+         is_dark_mode = CASE WHEN ? THEN ? ELSE is_dark_mode END,
+         target_mode = COALESCE(?, target_mode),
+         target_calories = CASE WHEN ? THEN ? ELSE target_calories END,
+         target_protein_g = CASE WHEN ? THEN ? ELSE target_protein_g END,
+         target_carbs_g = CASE WHEN ? THEN ? ELSE target_carbs_g END,
+         target_fat_g = CASE WHEN ? THEN ? ELSE target_fat_g END,
+         target_fiber_g = CASE WHEN ? THEN ? ELSE target_fiber_g END,
+         goal_type = COALESCE(?, goal_type),
+         deficit_pct = COALESCE(?, deficit_pct),
+         surplus_pct = COALESCE(?, surplus_pct),
+         protein_per_kg = COALESCE(?, protein_per_kg),
+         fat_pct = COALESCE(?, fat_pct),
+         calorie_balance_mode = COALESCE(?, calorie_balance_mode),
+         burned_calorie_recovery_pct = COALESCE(?, burned_calorie_recovery_pct),
+         is_pregnant = CASE WHEN ? THEN ? ELSE is_pregnant END,
+         is_lactating = CASE WHEN ? THEN ? ELSE is_lactating END,
+         has_api_key = CASE WHEN ? THEN ? ELSE has_api_key END,
+         sync_status = ?,
+         client_updated_at = ?,
+         updated_at = ?
+     WHERE id = ?`,
+    [
+      nextMode,
+      patch.preferredLlmProvider !== undefined ? 1 : 0,
+      patch.preferredLlmProvider ?? null,
+      patch.preferredLlmModel !== undefined ? 1 : 0,
+      patch.preferredLlmModel ?? null,
+      patch.customLlmBaseUrl !== undefined ? 1 : 0,
+      patch.customLlmBaseUrl ?? null,
+      typeof patch.timezone === 'string' ? patch.timezone : null,
+      typeof patch.locale === 'string' ? patch.locale : null,
+      patch.targetWeightKg !== undefined ? 1 : 0,
+      isFiniteNumber(patch.targetWeightKg) ? patch.targetWeightKg : null,
+      typeof patch.coachTone === 'string' ? patch.coachTone : null,
+      typeof patch.isDarkMode === 'boolean' ? 1 : 0,
+      patch.isDarkMode ? 1 : 0,
+      typeof patch.targetMode === 'string' ? patch.targetMode : null,
+      patch.targetCalories !== undefined ? 1 : 0,
+      isFiniteNumber(patch.targetCalories) ? Math.round(patch.targetCalories) : null,
+      patch.targetProteinG !== undefined ? 1 : 0,
+      isFiniteNumber(patch.targetProteinG) ? patch.targetProteinG : null,
+      patch.targetCarbsG !== undefined ? 1 : 0,
+      isFiniteNumber(patch.targetCarbsG) ? patch.targetCarbsG : null,
+      patch.targetFatG !== undefined ? 1 : 0,
+      isFiniteNumber(patch.targetFatG) ? patch.targetFatG : null,
+      patch.targetFiberG !== undefined ? 1 : 0,
+      isFiniteNumber(patch.targetFiberG) ? patch.targetFiberG : null,
+      typeof patch.goalType === 'string' ? patch.goalType : null,
+      isFiniteNumber(patch.deficitPct) ? patch.deficitPct : null,
+      isFiniteNumber(patch.surplusPct) ? patch.surplusPct : null,
+      isFiniteNumber(patch.proteinPerKg) ? patch.proteinPerKg : null,
+      isFiniteNumber(patch.fatPct) ? patch.fatPct : null,
+      typeof patch.calorieBalanceMode === 'string' ? patch.calorieBalanceMode : null,
+      isFiniteNumber(patch.burnedCalorieRecoveryPct) ? patch.burnedCalorieRecoveryPct : null,
+      typeof patch.isPregnant === 'boolean' ? 1 : 0,
+      patch.isPregnant ? 1 : 0,
+      typeof patch.isLactating === 'boolean' ? 1 : 0,
+      patch.isLactating ? 1 : 0,
+      typeof patch.hasApiKey === 'boolean' ? 1 : 0,
+      patch.hasApiKey ? 1 : 0,
+      syncStatus,
+      clientUpdatedAt,
+      now,
+      existing.id,
+    ],
+  );
+
+  return getSettings(db);
+}
+
+export function buildSettingsSyncPayload(settings: LocalSettingsRecord): Record<string, any> | null {
+  const hasLocalModification =
+    settings.syncStatus === 'PENDING' ||
+    (settings.syncStatus === 'LOCAL_ONLY' && Boolean(settings.clientUpdatedAt));
+  if (!hasLocalModification) {
+    return null;
+  }
+
+  const payload: Record<string, any> = {
+    experienceMode: settings.experienceMode,
+    timezone: settings.timezone,
+    locale: settings.locale,
+    coachTone: settings.coachTone,
+    isDarkMode: settings.isDarkMode,
+    targetMode: settings.targetMode,
+    goalType: settings.goalType,
+    deficitPct: settings.deficitPct,
+    surplusPct: settings.surplusPct,
+    proteinPerKg: settings.proteinPerKg,
+    fatPct: settings.fatPct,
+    calorieBalanceMode: settings.calorieBalanceMode,
+    burnedCalorieRecoveryPct: settings.burnedCalorieRecoveryPct,
+    isPregnant: settings.isPregnant,
+    isLactating: settings.isLactating,
+    clientUpdatedAt: settings.clientUpdatedAt || settings.updatedAt,
+  };
+
+  if (settings.preferredLlmProvider) payload.preferredLlmProvider = settings.preferredLlmProvider;
+  if (settings.preferredLlmModel !== null) payload.preferredLlmModel = settings.preferredLlmModel;
+  if (settings.customLlmBaseUrl !== null) payload.customLlmBaseUrl = settings.customLlmBaseUrl;
+  if (settings.targetWeightKg !== null) payload.targetWeightKg = settings.targetWeightKg;
+  if (settings.targetCalories !== null) payload.targetCalories = settings.targetCalories;
+  if (settings.targetProteinG !== null) payload.targetProteinG = settings.targetProteinG;
+  if (settings.targetCarbsG !== null) payload.targetCarbsG = settings.targetCarbsG;
+  if (settings.targetFatG !== null) payload.targetFatG = settings.targetFatG;
+  if (settings.targetFiberG !== null) payload.targetFiberG = settings.targetFiberG;
+
+  return payload;
+}
+
 export function markSettingsSynced(
   clientUpdatedAt?: string | null,
   db: SQLiteExecutor = getDatabase(),
@@ -229,10 +454,13 @@ export function upsertSettingsFromServer(
   const existing = ensureDefaultSettingsRow(db);
   const incomingClientUpdatedAt = normalizeValidTimestamp(settings.clientUpdatedAt);
 
-  // Respect LWW if a pending local modification exists:
+  // Respect LWW if a pending/modified local modification exists:
   // - Never overwrite un-synced local PENDING settings with a null/empty/invalid server timestamp
-  // - When both timestamps are valid, preserve local PENDING if strictly newer
-  if (existing.sync_status === 'PENDING') {
+  // - When both timestamps are valid, preserve local PENDING (or modified LOCAL_ONLY) if strictly newer
+  const hasLocalModifiedPending =
+    existing.sync_status === 'PENDING' ||
+    (existing.sync_status === 'LOCAL_ONLY' && Boolean(existing.client_updated_at));
+  if (hasLocalModifiedPending) {
     if (!incomingClientUpdatedAt) {
       return mapRow(existing);
     }

@@ -11,6 +11,13 @@ import {
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { apiClient } from '../../services/api';
+import { isDatabaseInitialized } from '../../db/client';
+import { findFoodByBarcode, upsertFoodItem } from '../../db/repositories/foodRepository';
+import {
+  createNutritionLog,
+  markNutritionLogSynced,
+} from '../../db/repositories/nutritionLogRepository';
+import { useAuthStore } from '../../stores/authStore';
 import { hapticFeedback } from '../../utils/haptics';
 import { useOfflineSyncStore } from '../../services/offlineSyncQueue';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
@@ -162,47 +169,97 @@ export function BarcodeScannerModal({
     const barcode = result.data;
 
     try {
-      // 1. Query diretta a Open Food Facts dal dispositivo mobile (zero traffico proxy sul backend)
-      const directFood = await fetchProductByBarcodeDirect(barcode);
-      if (!isMountedRef.current) return;
-
       let product: ScannedProduct | null = null;
+      const appMode = useAuthStore.getState().appMode;
 
-      if (directFood) {
-        product = {
-          code: directFood.barcode || barcode,
-          name: directFood.name,
-          brand: directFood.brand || '',
-          calories: directFood.kcalPer100g,
-          proteins: directFood.proteinPer100g,
-          carbs: directFood.carbsPer100g,
-          fats: directFood.fatPer100g,
-          fiberPer100g: directFood.fiberPer100g,
-          source: directFood.source,
-          externalId: directFood.externalId || barcode,
-        };
-      } else {
-        // 2. Fallback sul backend se Open Food Facts diretto non trova il prodotto o va in timeout
-        const res = await apiClient.get(`/nutrition/food/barcode/${encodeURIComponent(barcode)}`);
+      // 0. Ricerca immediata nel catalogo locale SQLite
+      if (isDatabaseInitialized()) {
+        const cached = findFoodByBarcode(barcode);
+        if (cached) {
+          product = {
+            id: cached.id,
+            code: cached.barcode || barcode,
+            name: cached.name,
+            brand: cached.brand || '',
+            calories: cached.calories100g,
+            proteins: cached.protein100g,
+            carbs: cached.carbs100g,
+            fats: cached.fat100g,
+            fiberPer100g: cached.fiber100g ?? undefined,
+            source: cached.source,
+            externalId: cached.externalId || barcode,
+          };
+        }
+      }
+
+      if (!product) {
+        // 1. Query diretta a Open Food Facts dal dispositivo mobile (zero traffico proxy sul backend)
+        const directFood = await fetchProductByBarcodeDirect(barcode);
         if (!isMountedRef.current) return;
-        const item = res.data?.data || res.data;
 
-        product = {
-          id: item.id,
-          code: barcode,
-          name: item.name || item.product_name || 'Alimento scansionato',
-          brand: item.brand || item.brands || '',
-          calories: Number(item.kcalPer100g ?? item.calories100g ?? item.calories ?? item.nutriments?.energy_kcal ?? 0),
-          proteins: Number(item.proteinPer100g ?? item.protein100g ?? item.proteins ?? item.nutriments?.proteins ?? 0),
-          carbs: Number(item.carbsPer100g ?? item.carbs100g ?? item.carbs ?? item.nutriments?.carbohydrates ?? 0),
-          fats: Number(item.fatPer100g ?? item.fat100g ?? item.fats ?? item.nutriments?.fat ?? 0),
-          fiberPer100g:
-            item.fiberPer100g !== undefined || item.fiber100g !== undefined
-              ? Number(item.fiberPer100g ?? item.fiber100g)
-              : undefined,
-          source: item.source,
-          externalId: item.externalId || item.barcode || barcode,
-        };
+        if (directFood) {
+          let localId: string | undefined;
+          if (isDatabaseInitialized()) {
+            try {
+              const cid = `off_${directFood.externalId || directFood.barcode || barcode}`;
+              const savedLocal = upsertFoodItem({
+                id: cid,
+                clientSideId: cid,
+                name: directFood.name,
+                brand: directFood.brand ?? null,
+                barcode: directFood.barcode || barcode,
+                calories100g: directFood.kcalPer100g,
+                protein100g: directFood.proteinPer100g,
+                carbs100g: directFood.carbsPer100g,
+                fat100g: directFood.fatPer100g,
+                fiber100g: directFood.fiberPer100g ?? null,
+                source: directFood.source || 'OPEN_FOOD_FACTS',
+                externalId: directFood.externalId || barcode,
+                syncStatus: appMode === 'STANDALONE' ? 'LOCAL_ONLY' : 'PENDING',
+              });
+              localId = savedLocal.id;
+            } catch {
+              // ignore
+            }
+          }
+          product = {
+            id: localId,
+            code: directFood.barcode || barcode,
+            name: directFood.name,
+            brand: directFood.brand || '',
+            calories: directFood.kcalPer100g,
+            proteins: directFood.proteinPer100g,
+            carbs: directFood.carbsPer100g,
+            fats: directFood.fatPer100g,
+            fiberPer100g: directFood.fiberPer100g,
+            source: directFood.source,
+            externalId: directFood.externalId || barcode,
+          };
+        } else if (appMode === 'CLOUD_PAIRED') {
+          // 2. Fallback sul backend solo se collegati al server Docker
+          const res = await apiClient.get(`/nutrition/food/barcode/${encodeURIComponent(barcode)}`);
+          if (!isMountedRef.current) return;
+          const item = res.data?.data || res.data;
+
+          product = {
+            id: item.id,
+            code: barcode,
+            name: item.name || item.product_name || 'Alimento scansionato',
+            brand: item.brand || item.brands || '',
+            calories: Number(item.kcalPer100g ?? item.calories100g ?? item.calories ?? item.nutriments?.energy_kcal ?? 0),
+            proteins: Number(item.proteinPer100g ?? item.protein100g ?? item.proteins ?? item.nutriments?.proteins ?? 0),
+            carbs: Number(item.carbsPer100g ?? item.carbs100g ?? item.carbs ?? item.nutriments?.carbohydrates ?? 0),
+            fats: Number(item.fatPer100g ?? item.fat100g ?? item.fats ?? item.nutriments?.fat ?? 0),
+            fiberPer100g:
+              item.fiberPer100g !== undefined || item.fiber100g !== undefined
+                ? Number(item.fiberPer100g ?? item.fiber100g)
+                : undefined,
+            source: item.source,
+            externalId: item.externalId || item.barcode || barcode,
+          };
+        } else {
+          throw new Error('Prodotto non trovato nel catalogo locale o su Open Food Facts.');
+        }
       }
 
       setScannedProduct(product);
@@ -243,11 +300,12 @@ export function BarcodeScannerModal({
 
     const clientSideId = generateUuid();
     const nowIso = new Date().toISOString();
+    const isStandalone = useAuthStore.getState().appMode === 'STANDALONE';
 
     let resolvedFoodItemId = scannedProduct.id;
     let offlineFoodClientSideId: string | undefined;
 
-    if (!resolvedFoodItemId && scannedProduct.source === 'OPEN_FOOD_FACTS') {
+    if ((!resolvedFoodItemId || isStandalone) && scannedProduct.source === 'OPEN_FOOD_FACTS') {
       try {
         const deltaResult = await syncOffFoodDeltaToBackend({
           source: scannedProduct.source,
@@ -268,6 +326,29 @@ export function BarcodeScannerModal({
         }
       } catch {
         // Fallback sicuro su log custom se la persistenza alimento non è riuscita
+      }
+    }
+
+    if (isDatabaseInitialized()) {
+      try {
+        createNutritionLog({
+          id: clientSideId,
+          clientSideId,
+          foodItemId: resolvedFoodItemId ?? offlineFoodClientSideId ?? null,
+          loggedAt: nowIso,
+          mealType,
+          entryType: resolvedFoodItemId ? 'FOOD_ITEM' : 'QUICK_ADD',
+          customFoodName: scannedProduct.name,
+          quantityG: parsedGrams,
+          caloriesConsumed: finalCalories,
+          proteinConsumed: finalProteins,
+          carbsConsumed: finalCarbs,
+          fatConsumed: finalFats,
+          fiberConsumed: finalFiber ?? null,
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+      } catch (dbErr) {
+        console.warn('[BarcodeScannerModal] Errore salvataggio log SQLite:', dbErr);
       }
     }
 
@@ -294,25 +375,32 @@ export function BarcodeScannerModal({
 
     try {
       let savedOnServer = false;
-      try {
-        await apiClient.post('/nutrition/logs', serverPayload);
-        savedOnServer = true;
-      } catch (postErr: any) {
-        const status = postErr?.response?.status;
-        if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-          throw postErr;
+      if (!isStandalone) {
+        try {
+          const postRes = await apiClient.post('/nutrition/logs', serverPayload);
+          savedOnServer = true;
+          const envelope = postRes?.data?.data ?? postRes?.data;
+          const serverId = typeof envelope?.id === 'string' ? envelope.id : null;
+          if (isDatabaseInitialized() && serverId) {
+            markNutritionLogSynced(clientSideId, serverId);
+          }
+        } catch (postErr: any) {
+          const status = postErr?.response?.status;
+          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            throw postErr;
+          }
+          // Rete assente o errore transitorio 5xx
         }
-        // Rete assente o errore transitorio 5xx
-      }
 
-      if (!savedOnServer) {
-        // Fallback automatico offline idempotente con serverPayload (*Consumed) e stesso clientSideId
-        const offlinePayload = offlineFoodClientSideId
-          ? { ...serverPayload, foodItemClientSideId: offlineFoodClientSideId }
-          : serverPayload;
-        await useOfflineSyncStore
-          .getState()
-          .enqueueMutation('CREATE_NUTRITION_LOG', offlinePayload, clientSideId);
+        if (!savedOnServer) {
+          // Fallback automatico offline idempotente con serverPayload (*Consumed) e stesso clientSideId
+          const offlinePayload = offlineFoodClientSideId
+            ? { ...serverPayload, foodItemClientSideId: offlineFoodClientSideId }
+            : serverPayload;
+          await useOfflineSyncStore
+            .getState()
+            .enqueueMutation('CREATE_NUTRITION_LOG', offlinePayload, clientSideId);
+        }
       }
 
       await hapticFeedback.success();

@@ -18,8 +18,37 @@ import {
   setDynamicApiBaseUrl,
   resetDynamicApiBaseUrl,
 } from '../../src/config';
-import { apiClient, clearAuthTokens, getAccessToken } from '../../src/services/api';
-import { offlineSyncService } from '../../src/services/offlineSyncQueue';
+import { initializeDatabase, isDatabaseInitialized } from '../../src/db/client';
+import {
+  addMeasurement,
+  getLatestMeasurement,
+  upsertMeasurementFromServer,
+} from '../../src/db/repositories/measurementRepository';
+import {
+  getProfile,
+  markProfileSynced,
+  upsertLocalProfile,
+  upsertProfileFromServer,
+} from '../../src/db/repositories/profileRepository';
+import {
+  getSettings,
+  markSettingsSynced,
+  updateLocalSettings,
+  upsertSettingsFromServer,
+} from '../../src/db/repositories/settingsRepository';
+import {
+  apiClient,
+  clearAuthTokens,
+  getAccessToken,
+  getRefreshToken,
+} from '../../src/services/api';
+import {
+  clearUserOwnedLocalData,
+  mergeStandaloneToCloud,
+  offlineSyncService,
+} from '../../src/services/offlineSyncQueue';
+import { getLocalLlmApiKey, setLocalLlmApiKey } from '../../src/services/secureTokenStorage';
+import { useAuthStore } from '../../src/stores/authStore';
 import { hapticFeedback } from '../../src/utils/haptics';
 import {
   EXPERIENCE_MODE_METADATA,
@@ -27,10 +56,12 @@ import {
 } from '@harukaizen/shared';
 import { ThemeColors, useThemeColors, useThemeStore } from '../../src/stores/themeStore';
 import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
+import { QrPairingModal } from '../../src/components/pairing/QrPairingModal';
 import {
   LeafIcon,
   MoonIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   SunIcon,
   UserIcon,
@@ -55,6 +86,11 @@ const LLM_MODEL_PRESETS: Record<
   local_custom: { fast: 'llama3.2:3b', reasoning: 'qwen2.5-coder:32b', vision: 'llava:13b' },
 };
 
+const normalizeGoalTypeOption = (value: string | null | undefined): 'CUT' | 'MAINTENANCE' | 'BULK' => {
+  if (value === 'CUT' || value === 'BULK') return value;
+  return 'MAINTENANCE';
+};
+
 export default function MobileProfileScreen() {
   const router = useRouter();
   const colors = useThemeColors();
@@ -65,6 +101,10 @@ export default function MobileProfileScreen() {
   const isUpdatingMode = useExperienceModeStore((state) => state.isUpdating);
   const setExperienceMode = useExperienceModeStore((state) => state.setExperienceMode);
   const syncFromServerSettings = useExperienceModeStore((state) => state.syncFromServerSettings);
+  const appMode = useAuthStore((state) => state.appMode);
+  const pairedEmail = useAuthStore((state) => state.pairedEmail);
+  const disconnectToStandalone = useAuthStore((state) => state.disconnectToStandalone);
+  const setAppMode = useAuthStore((state) => state.setAppMode);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   // User state
@@ -72,10 +112,20 @@ export default function MobileProfileScreen() {
   const [role, setRole] = useState('USER');
   const [heightCm, setHeightCm] = useState('');
   const [weightKg, setWeightKg] = useState('');
+  const [loadedLatestWeightKg, setLoadedLatestWeightKg] = useState<number | null>(null);
   const [targetWeightKg, setTargetWeightKg] = useState('');
   const [sex, setSex] = useState<'M' | 'F'>('M');
   const [birthDate, setBirthDate] = useState('');
   const [lifestyleMultiplier, setLifestyleMultiplier] = useState('1.55');
+
+  // Nutrition Goals & Targets
+  const [goalType, setGoalType] = useState<'CUT' | 'MAINTENANCE' | 'BULK'>('MAINTENANCE');
+  const [targetMode, setTargetMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
+  const [targetCalories, setTargetCalories] = useState('');
+  const [targetProteinG, setTargetProteinG] = useState('');
+  const [targetCarbsG, setTargetCarbsG] = useState('');
+  const [targetFatG, setTargetFatG] = useState('');
+  const [targetFiberG, setTargetFiberG] = useState('');
 
   // AI & BYOK State
   const [preferredProvider, setPreferredProvider] = useState('gemini');
@@ -91,91 +141,145 @@ export default function MobileProfileScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
-  // Configurazione server locale
+  // Pairing & server connection state
   const [serverUrlInput, setServerUrlInput] = useState(API_BASE_URL);
   const [pingResult, setPingResult] = useState<string | null>(null);
   const [isTestingPing, setIsTestingPing] = useState(false);
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [isSyncingNow, setIsSyncingNow] = useState(false);
+  const [syncBannerMessage, setSyncBannerMessage] = useState<string | null>(null);
+
+  const hydrateFromSqlite = useCallback((hasLocalSecureKey: boolean) => {
+    const localProfile = getProfile();
+    const localSettings = getSettings();
+    const latestMeas = getLatestMeasurement();
+    const storePairedEmail = useAuthStore.getState().pairedEmail;
+
+    setEmail(localProfile.email || localSettings.pairedEmail || storePairedEmail || '');
+    setRole(localProfile.role || 'USER');
+    setHeightCm(localProfile.heightCm != null ? String(localProfile.heightCm) : '');
+    setSex(localProfile.sex === 'F' ? 'F' : 'M');
+    if (localProfile.birthDate) {
+      const parsedBirth = new Date(localProfile.birthDate);
+      setBirthDate(
+        !isNaN(parsedBirth.getTime())
+          ? parsedBirth.toISOString().split('T')[0]
+          : localProfile.birthDate,
+      );
+    } else {
+      setBirthDate('');
+    }
+    setLifestyleMultiplier(
+      localProfile.lifestyleMultiplier != null ? String(localProfile.lifestyleMultiplier) : '1.55',
+    );
+
+    if (latestMeas?.weightKg != null) {
+      setWeightKg(String(latestMeas.weightKg));
+      setLoadedLatestWeightKg(latestMeas.weightKg);
+    } else {
+      setWeightKg('');
+      setLoadedLatestWeightKg(null);
+    }
+
+    setTargetWeightKg(
+      localSettings.targetWeightKg != null ? String(localSettings.targetWeightKg) : '',
+    );
+    setGoalType(normalizeGoalTypeOption(localSettings.goalType));
+    setTargetMode(localSettings.targetMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
+    setTargetCalories(
+      localSettings.targetCalories != null ? String(localSettings.targetCalories) : '',
+    );
+    setTargetProteinG(
+      localSettings.targetProteinG != null ? String(localSettings.targetProteinG) : '',
+    );
+    setTargetCarbsG(localSettings.targetCarbsG != null ? String(localSettings.targetCarbsG) : '');
+    setTargetFatG(localSettings.targetFatG != null ? String(localSettings.targetFatG) : '');
+    setTargetFiberG(localSettings.targetFiberG != null ? String(localSettings.targetFiberG) : '');
+
+    const prov = localSettings.preferredLlmProvider || 'gemini';
+    setPreferredProvider(prov);
+    setCustomBaseUrl(localSettings.customLlmBaseUrl || '');
+    setHasExistingKey(Boolean(localSettings.hasApiKey || hasLocalSecureKey));
+
+    const model = localSettings.preferredLlmModel || '';
+    const pMap = LLM_MODEL_PRESETS[prov] || LLM_MODEL_PRESETS.gemini;
+    if (model === pMap.fast) {
+      setModelPreset('fast');
+      setCustomModel('');
+    } else if (model === pMap.reasoning) {
+      setModelPreset('reasoning');
+      setCustomModel('');
+    } else if (model === pMap.vision) {
+      setModelPreset('vision');
+      setCustomModel('');
+    } else if (model) {
+      setCustomModel(model);
+      setModelPreset('custom');
+    } else {
+      setModelPreset('fast');
+      setCustomModel('');
+    }
+  }, []);
 
   const loadProfileData = useCallback(async () => {
     setIsLoading(true);
     try {
+      if (!isDatabaseInitialized()) {
+        await initializeDatabase();
+      }
+      const localKey = await getLocalLlmApiKey();
+      hydrateFromSqlite(Boolean(localKey));
+
+      const authState = useAuthStore.getState();
       const token = await getAccessToken();
-      if (!token) {
-        router.replace('/(auth)/login');
+      if (authState.appMode !== 'CLOUD_PAIRED' || !token) {
         return;
       }
 
-      // 1. Fetch Dati Utente tramite apiClient centralizzato (con refresh token automatico su 401)
-      const userRes = await apiClient.get('/users/me');
-      const user = userRes.data?.data || userRes.data;
-      if (user) {
-        setEmail(user.email || '');
-        setRole(user.role || 'USER');
-        if (user.heightCm) setHeightCm(String(user.heightCm));
-        if (user.sex) setSex(user.sex);
-        if (user.birthDate) {
-          const d = new Date(user.birthDate);
-          if (!isNaN(d.getTime())) {
-            setBirthDate(d.toISOString().split('T')[0]);
-          }
+      // In CLOUD_PAIRED proviamo ad aggiornare da server mantenendo i dati SQLite se offline
+      try {
+        const userRes = await apiClient.get('/users/me');
+        const user = userRes.data?.data || userRes.data;
+        if (user) {
+          upsertProfileFromServer(user);
         }
-        if (user.lifestyleMultiplier) setLifestyleMultiplier(String(user.lifestyleMultiplier));
-        if (user.userSettings?.targetWeightKg) setTargetWeightKg(String(user.userSettings.targetWeightKg));
+      } catch (userErr: any) {
+        if (userErr?.response?.status === 401) throw userErr;
       }
 
-      // 2. Fetch Impostazioni AI & BYOK
       try {
         const settingsRes = await apiClient.get('/settings');
         const settings = settingsRes.data?.data || settingsRes.data;
         if (settings) {
-          const prov = settings.preferredLlmProvider || 'gemini';
-          setPreferredProvider(prov);
-          setCustomBaseUrl(settings.customLlmBaseUrl || '');
-          setHasExistingKey(Boolean(settings.hasApiKey));
-          const model = settings.preferredLlmModel || '';
-          const pMap = LLM_MODEL_PRESETS[prov] || LLM_MODEL_PRESETS.gemini;
-          if (model === pMap.fast) {
-            setModelPreset('fast');
-          } else if (model === pMap.reasoning) {
-            setModelPreset('reasoning');
-          } else if (model === pMap.vision) {
-            setModelPreset('vision');
-          } else if (model) {
-            setCustomModel(model);
-            setModelPreset('custom');
-          } else {
-            setModelPreset('fast');
-          }
+          upsertSettingsFromServer(settings);
           await syncFromServerSettings(settings);
         }
       } catch (settingsErr: any) {
         if (settingsErr?.response?.status === 401) throw settingsErr;
       }
 
-      // 3. Fetch Ultima Misurazione Peso
       try {
         const measRes = await apiClient.get('/measurements');
         const list = measRes.data?.data || measRes.data;
         if (Array.isArray(list) && list.length > 0) {
-          const latest = list[0];
-          if (latest.weightKg) {
-            setWeightKg(String(latest.weightKg));
-          }
+          upsertMeasurementFromServer(list[0]);
         }
       } catch (measErr: any) {
         if (measErr?.response?.status === 401) throw measErr;
       }
+
+      hydrateFromSqlite(Boolean(localKey));
     } catch (err: any) {
       if (err?.response?.status === 401) {
         await clearAuthTokens();
-        router.replace('/(auth)/login');
+        router.replace('/(auth)/welcome' as any);
         return;
       }
       console.warn('Errore caricamento profilo:', err);
     } finally {
       setIsLoading(false);
     }
-  }, [router, syncFromServerSettings]);
+  }, [hydrateFromSqlite, router, syncFromServerSettings]);
 
   useEffect(() => {
     let mounted = true;
@@ -243,103 +347,292 @@ export default function MobileProfileScreen() {
     Alert.alert('Indirizzo ripristinato', `Ripristinato valore predefinito: ${def}`);
   };
 
+  const handleSyncNow = async () => {
+    setIsSyncingNow(true);
+    setSyncBannerMessage(null);
+    try {
+      const merge = await mergeStandaloneToCloud({ forceFullPull: false });
+      await hapticFeedback.success();
+      setSyncBannerMessage(
+        `Sincronizzazione completata: ${merge.pushed} inviati, ${merge.mediaUploaded} foto caricate, ${merge.pulled.updated + merge.pulled.deleted} aggiornamenti ricevuti.`,
+      );
+      await loadProfileData();
+    } catch (err: any) {
+      await hapticFeedback.warning();
+      setSyncBannerMessage(
+        err?.message || 'Impossibile completare la sincronizzazione con il server.',
+      );
+    } finally {
+      setIsSyncingNow(false);
+    }
+  };
+
+  const handleSwitchToStandalone = () => {
+    Alert.alert(
+      'Passa a Solo Telefono',
+      'Scollegherai la sessione dal server Docker ma tutti i tuoi dati locali (misurazioni, allenamenti, nutrizione e foto) resteranno sul telefono.',
+      [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Scollega server',
+          onPress: async () => {
+            await hapticFeedback.medium();
+            await disconnectToStandalone();
+            setSyncBannerMessage(
+              'Sei ora in modalità Solo Telefono. Puoi ricollegare un server Docker in qualsiasi momento.',
+            );
+          },
+        },
+      ],
+    );
+  };
+
   const handleSaveProfile = async () => {
     setIsSaving(true);
     setStatusMessage('');
     await hapticFeedback.medium();
 
     try {
-      const token = await getAccessToken();
-      if (!token) {
-        router.replace('/(auth)/login');
-        return;
+      if (!isDatabaseInitialized()) {
+        await initializeDatabase();
       }
 
-      // 1. Salva dati biometrici di base su /users/me
-      const patchUser: Record<string, any> = {};
+      // 1. Valida dati biometrici e nutrizionali
+      let parsedHeight: number | null = null;
       if (heightCm.trim()) {
-        const parsedHeight = Number(heightCm.trim().replace(',', '.'));
+        parsedHeight = Number(heightCm.trim().replace(',', '.'));
         if (isNaN(parsedHeight) || parsedHeight <= 0) {
           throw new Error('Altezza non valida. Inserisci un numero positivo in cm.');
         }
-        patchUser.heightCm = parsedHeight;
       }
-      if (sex) patchUser.sex = sex;
+
+      let normalizedBirthDate: string | null = null;
       if (birthDate.trim()) {
         const parsedBirth = new Date(birthDate.trim());
         if (isNaN(parsedBirth.getTime())) {
           throw new Error('Data di nascita non valida (usa il formato AAAA-MM-GG).');
         }
-        patchUser.birthDate = birthDate.trim();
+        normalizedBirthDate = birthDate.trim();
       }
-      if (lifestyleMultiplier) patchUser.lifestyleMultiplier = Number(lifestyleMultiplier);
 
-      await apiClient.patch('/users/me', patchUser);
+      const parsedLifestyle = Number(lifestyleMultiplier);
+      if (isNaN(parsedLifestyle) || parsedLifestyle < 1.0) {
+        throw new Error('Livello di attività non valido.');
+      }
 
-      // 2. Salva peso corrente se modificato con outbox offline idempotente
+      let parsedWeight: number | null = null;
       if (weightKg.trim()) {
-        const parsedWeight = Number(weightKg.trim().replace(',', '.'));
-        if (!isNaN(parsedWeight) && parsedWeight > 0) {
-          const measurementPayload = {
-            weightKg: parsedWeight,
-            recordedAt: new Date().toISOString(),
-          };
-          try {
-            await apiClient.post('/measurements', measurementPayload);
-          } catch (e: any) {
-            const status = e?.response?.status;
-            if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-              throw e;
-            }
-            console.warn('Rete non disponibile: inserimento misurazione in coda offline');
-            await offlineSyncService.enqueue('CREATE_MEASUREMENT', measurementPayload);
-          }
+        parsedWeight = Number(weightKg.trim().replace(',', '.'));
+        if (isNaN(parsedWeight) || parsedWeight <= 0) {
+          throw new Error('Peso attuale non valido.');
         }
       }
 
-      // 3. Salva impostazioni generali e AI su /settings
-      // Nota: in modalità SIMPLE non sovrascrivere customLlmBaseUrl o preferredLlmModel custom salvati
-      const settingsPayload: Record<string, any> = {
-        preferredLlmProvider: preferredProvider,
+      let parsedTargetWeight: number | null = null;
+      if (targetWeightKg.trim()) {
+        parsedTargetWeight = Number(targetWeightKg.trim().replace(',', '.'));
+        if (isNaN(parsedTargetWeight) || parsedTargetWeight <= 0) {
+          throw new Error('Peso obiettivo non valido.');
+        }
+      }
+
+      const parseOptionalPositive = (raw: string, label: string): number | null => {
+        if (!raw.trim()) return null;
+        const val = Number(raw.trim().replace(',', '.'));
+        if (isNaN(val) || val < 0) {
+          throw new Error(`${label} non valido.`);
+        }
+        return val;
       };
 
-      if (isAdvanced) {
-        settingsPayload.customLlmBaseUrl = customBaseUrl.trim() || null;
+      const parsedCalories = parseOptionalPositive(targetCalories, 'Calorie target');
+      const parsedProtein = parseOptionalPositive(targetProteinG, 'Proteine target');
+      const parsedCarbs = parseOptionalPositive(targetCarbsG, 'Carboidrati target');
+      const parsedFat = parseOptionalPositive(targetFatG, 'Grassi target');
+      const parsedFiber = parseOptionalPositive(targetFiberG, 'Fibre target');
+
+      if (targetMode === 'MANUAL' && (!parsedCalories || parsedCalories <= 0)) {
+        throw new Error('In modalità target manuale inserisci almeno le kcal giornaliere.');
       }
 
-      if (targetWeightKg.trim()) {
-        const parsedTargetWeight = Number(targetWeightKg.trim().replace(',', '.'));
-        if (!isNaN(parsedTargetWeight) && parsedTargetWeight > 0) {
-          settingsPayload.targetWeightKg = parsedTargetWeight;
-        }
+      const nowIso = new Date().toISOString();
+      const authState = useAuthStore.getState();
+      const token = await getAccessToken();
+      const isCloudPaired = authState.appMode === 'CLOUD_PAIRED' && Boolean(token);
+      const localSyncStatus: 'PENDING' | 'LOCAL_ONLY' = isCloudPaired ? 'PENDING' : 'LOCAL_ONLY';
+
+      // 2. Persistenza immediata in SQLite (funziona 100% offline/standalone)
+      upsertLocalProfile({
+        heightCm: parsedHeight,
+        sex,
+        birthDate: normalizedBirthDate,
+        lifestyleMultiplier: parsedLifestyle,
+        syncStatus: localSyncStatus,
+        clientUpdatedAt: nowIso,
+      });
+
+      let createdLocalMeasurement: ReturnType<typeof addMeasurement> | null = null;
+      if (
+        parsedWeight !== null &&
+        (loadedLatestWeightKg === null || Math.abs(parsedWeight - loadedLatestWeightKg) > 0.001)
+      ) {
+        createdLocalMeasurement = addMeasurement({
+          weightKg: parsedWeight,
+          recordedAt: nowIso,
+          syncStatus: localSyncStatus,
+          clientUpdatedAt: nowIso,
+        });
+        setLoadedLatestWeightKg(parsedWeight);
       }
 
+      const trimmedApiKey = llmApiKey.trim();
+      if (trimmedApiKey) {
+        await setLocalLlmApiKey(trimmedApiKey);
+      }
+
+      let resolvedLlmModel: string | undefined;
       if (modelPreset === 'custom') {
         if (isAdvanced && customModel.trim()) {
-          settingsPayload.preferredLlmModel = customModel.trim();
+          resolvedLlmModel = customModel.trim();
         }
       } else {
         const pMap = LLM_MODEL_PRESETS[preferredProvider] || LLM_MODEL_PRESETS.gemini;
-        settingsPayload.preferredLlmModel = pMap[modelPreset] || 'gemini-2.5-flash';
+        resolvedLlmModel = pMap[modelPreset] || 'gemini-2.5-flash';
       }
 
-      if (llmApiKey.trim()) {
-        settingsPayload.llmApiKey = llmApiKey.trim();
-      }
+      updateLocalSettings(
+        {
+          preferredLlmProvider: preferredProvider,
+          ...(resolvedLlmModel ? { preferredLlmModel: resolvedLlmModel } : {}),
+          ...(isAdvanced ? { customLlmBaseUrl: customBaseUrl.trim() || null } : {}),
+          targetWeightKg: parsedTargetWeight,
+          goalType,
+          targetMode,
+          targetCalories: parsedCalories !== null ? Math.round(parsedCalories) : null,
+          targetProteinG: parsedProtein,
+          targetCarbsG: parsedCarbs,
+          targetFatG: parsedFat,
+          targetFiberG: parsedFiber,
+          hasApiKey: Boolean(trimmedApiKey) || hasExistingKey,
+        },
+        { syncStatus: localSyncStatus, clientUpdatedAt: nowIso },
+      );
 
-      await apiClient.patch('/settings', settingsPayload);
-
-      if (llmApiKey.trim()) {
+      if (trimmedApiKey) {
         setHasExistingKey(true);
         setLlmApiKey('');
       }
 
+      if (!isCloudPaired) {
+        await hapticFeedback.success();
+        setStatusMessage('Dati salvati in locale sul dispositivo.');
+        Alert.alert(
+          'Salvataggio completato',
+          'Profilo, obiettivi nutrizionali e preferenze salvati sul telefono.',
+        );
+        return;
+      }
+
+      // 3. In CLOUD_PAIRED allineiamo col server (con fallback offline idempotente)
+      let queuedOffline = false;
+      const patchUser: Record<string, any> = {
+        sex,
+        lifestyleMultiplier: parsedLifestyle,
+        clientUpdatedAt: nowIso,
+      };
+      if (parsedHeight !== null) patchUser.heightCm = parsedHeight;
+      if (normalizedBirthDate !== null) patchUser.birthDate = normalizedBirthDate;
+
+      try {
+        await apiClient.patch('/users/me', patchUser);
+        markProfileSynced(nowIso);
+      } catch (e: any) {
+        const status = e?.response?.status;
+        if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          throw e;
+        }
+        queuedOffline = true;
+        await offlineSyncService.enqueue('UPDATE_PROFILE', patchUser);
+      }
+
+      if (createdLocalMeasurement) {
+        const measurementPayload = {
+          weightKg: createdLocalMeasurement.weightKg,
+          recordedAt: createdLocalMeasurement.recordedAt,
+          clientSideId: createdLocalMeasurement.clientSideId || createdLocalMeasurement.id,
+        };
+        try {
+          const measRes = await apiClient.post('/measurements', measurementPayload);
+          const created = measRes.data?.data || measRes.data;
+          if (created && typeof created === 'object') {
+            upsertMeasurementFromServer({
+              ...created,
+              clientSideId: measurementPayload.clientSideId,
+            });
+          }
+        } catch (e: any) {
+          const status = e?.response?.status;
+          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            throw e;
+          }
+          queuedOffline = true;
+          await offlineSyncService.enqueue('CREATE_MEASUREMENT', measurementPayload);
+        }
+      }
+
+      const baseSettingsPayload: Record<string, any> = {
+        preferredLlmProvider: preferredProvider,
+        goalType,
+        targetMode,
+        clientUpdatedAt: nowIso,
+      };
+      if (isAdvanced) {
+        baseSettingsPayload.customLlmBaseUrl = customBaseUrl.trim() || null;
+      }
+      if (parsedTargetWeight !== null) {
+        baseSettingsPayload.targetWeightKg = parsedTargetWeight;
+      }
+      if (targetMode === 'MANUAL') {
+        if (parsedCalories !== null) baseSettingsPayload.targetCalories = Math.round(parsedCalories);
+        if (parsedProtein !== null) baseSettingsPayload.targetProteinG = parsedProtein;
+        if (parsedCarbs !== null) baseSettingsPayload.targetCarbsG = parsedCarbs;
+        if (parsedFat !== null) baseSettingsPayload.targetFatG = parsedFat;
+        if (parsedFiber !== null) baseSettingsPayload.targetFiberG = parsedFiber;
+      }
+      if (resolvedLlmModel) {
+        baseSettingsPayload.preferredLlmModel = resolvedLlmModel;
+      }
+
+      const onlineSettingsPayload = trimmedApiKey
+        ? { ...baseSettingsPayload, llmApiKey: trimmedApiKey }
+        : baseSettingsPayload;
+
+      try {
+        await apiClient.patch('/settings', onlineSettingsPayload);
+        markSettingsSynced(nowIso);
+      } catch (e: any) {
+        const status = e?.response?.status;
+        if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          throw e;
+        }
+        queuedOffline = true;
+        await offlineSyncService.enqueue('UPDATE_SETTINGS', baseSettingsPayload);
+      }
+
       await hapticFeedback.success();
-      setStatusMessage('Dati personali e preferenze salvati con successo.');
-      Alert.alert(
-        'Salvataggio completato',
-        'I tuoi parametri fisici e le preferenze dell’assistente AI sono stati aggiornati.'
-      );
+      if (queuedOffline) {
+        setStatusMessage('Salvato in locale. Verrà sincronizzato al prossimo collegamento.');
+        Alert.alert(
+          'Salvato offline',
+          'Dati aggiornati sul dispositivo. Saranno sincronizzati automaticamente appena il server torna online.',
+        );
+      } else {
+        setStatusMessage('Dati personali e preferenze salvati con successo.');
+        Alert.alert(
+          'Salvataggio completato',
+          'I tuoi parametri fisici, obiettivi e preferenze AI sono stati aggiornati.',
+        );
+      }
     } catch (err: any) {
       const msg =
         err?.response?.data?.error?.message ||
@@ -353,9 +646,17 @@ export default function MobileProfileScreen() {
   };
 
   const handleLogout = async () => {
+    const isPaired = useAuthStore.getState().appMode === 'CLOUD_PAIRED';
+    if (!isPaired) {
+      await hapticFeedback.light();
+      await setAppMode('UNBOARDED');
+      router.replace('/(auth)/welcome' as any);
+      return;
+    }
+
     Alert.alert(
       'Disconnessione',
-      'Vuoi disconnettere il tuo profilo da questo dispositivo?',
+      'Vuoi disconnettere il tuo account dal server? Puoi sempre usare Solo Telefono senza perdere i dati locali.',
       [
         { text: 'Annulla', style: 'cancel' },
         {
@@ -364,16 +665,40 @@ export default function MobileProfileScreen() {
           onPress: async () => {
             await hapticFeedback.medium();
             try {
-              await apiClient.post('/auth/logout');
+              const refreshToken = await getRefreshToken();
+              await apiClient.post(
+                '/auth/logout',
+                refreshToken ? { refreshToken } : {},
+              );
             } catch {
               // Ignora errori di rete in disconnessione
             } finally {
               await clearAuthTokens();
-              router.replace('/(auth)/login');
+              router.replace('/(auth)/welcome' as any);
             }
           },
         },
-      ]
+      ],
+    );
+  };
+
+  const handleClearLocalData = () => {
+    Alert.alert(
+      'Cancella dati locali',
+      'Questa azione elimina tutti i tuoi log locali (allenamenti, pasti, misurazioni, ricette e foto) su questo dispositivo.',
+      [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Elimina tutto',
+          style: 'destructive',
+          onPress: async () => {
+            await hapticFeedback.medium();
+            await clearUserOwnedLocalData();
+            await setAppMode('UNBOARDED');
+            router.replace('/(auth)/welcome' as any);
+          },
+        },
+      ],
     );
   };
 
@@ -385,6 +710,8 @@ export default function MobileProfileScreen() {
       </View>
     );
   }
+
+  const isCloudPaired = appMode === 'CLOUD_PAIRED';
 
   return (
     <KeyboardAvoidingView
@@ -400,16 +727,108 @@ export default function MobileProfileScreen() {
             </View>
             <View style={styles.profileIdentityTextWrap}>
               <Text style={styles.profileEmailText} numberOfLines={1}>
-                {email || 'Profilo locale'}
+                {isCloudPaired ? email || pairedEmail || 'Account collegato' : 'Profilo Solo Telefono'}
               </Text>
-              <Text style={styles.profileSubtitleText}>Account personale HaruKaizen</Text>
+              <Text style={styles.profileSubtitleText}>
+                {isCloudPaired
+                  ? 'Sincronizzato con il tuo server HaruKaizen'
+                  : 'Dati privati salvati sul dispositivo'}
+              </Text>
             </View>
           </View>
-          <View style={styles.roleBadge}>
-            <Text style={styles.roleText}>
-              {role === 'ADMIN' ? 'Admin' : 'Membro'}
+          <View style={[styles.roleBadge, !isCloudPaired && styles.modeLocalBadge]}>
+            <Text style={[styles.roleText, !isCloudPaired && styles.modeLocalBadgeText]}>
+              {isCloudPaired ? (role === 'ADMIN' ? 'Admin' : 'Cloud') : 'Locale'}
             </Text>
           </View>
+        </View>
+
+        {/* Scheda Modalità & Collegamento Server Docker */}
+        <View style={[styles.card, { marginBottom: 16 }]}>
+          <View style={styles.modeCardHeaderRow}>
+            <View style={styles.modeCardIconWrap}>
+              <ShieldCheckIcon size={18} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardHeader}>
+                {isCloudPaired ? 'Collegato al server Docker' : 'Modalità Solo Telefono'}
+              </Text>
+              <Text style={styles.themeOptionSub}>
+                {isCloudPaired
+                  ? `Server attivo: ${API_BASE_URL}`
+                  : 'Zero server richiesti · Upgrade con QR disponibile'}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={[styles.subCardText, { marginTop: 10 }]}>
+            {isCloudPaired
+              ? 'Tutti i tuoi dati vengono salvati prima in locale sul telefono e sincronizzati con il tuo server privato.'
+              : 'Tutti i tuoi allenamenti, pasti, misurazioni e foto restano esclusivamente sul telefono. Quando vuoi puoi collegare un tuo server Docker senza perdere nulla.'}
+          </Text>
+
+          {syncBannerMessage ? (
+            <View style={[styles.pingBox, styles.pingSuccess]}>
+              <Text style={[styles.pingText, styles.pingTextSuccess]}>{syncBannerMessage}</Text>
+            </View>
+          ) : null}
+
+          {!isCloudPaired ? (
+            <View style={styles.pairingActionsCol}>
+              <TouchableOpacity
+                style={styles.btnPrimaryAction}
+                onPress={() => {
+                  hapticFeedback.light();
+                  setIsQrModalOpen(true);
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.btnSaveText}>Collega al server Docker (QR)</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.btnSecondaryAction}
+                onPress={() => {
+                  hapticFeedback.light();
+                  router.push('/(auth)/login' as any);
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.btnSecondaryActionText}>Accedi o registrati con Email</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.pairingActionsCol}>
+              <TouchableOpacity
+                style={[styles.btnPrimaryAction, isSyncingNow && styles.btnSaveDisabled]}
+                onPress={handleSyncNow}
+                disabled={isSyncingNow}
+                activeOpacity={0.85}
+              >
+                {isSyncingNow ? (
+                  <ActivityIndicator color={colors.onPrimary} />
+                ) : (
+                  <Text style={styles.btnSaveText}>Fondi / Sincronizza ora</Text>
+                )}
+              </TouchableOpacity>
+              <View style={styles.endpointBtnRow}>
+                <TouchableOpacity
+                  style={[styles.endpointBtn, styles.endpointBtnPing]}
+                  onPress={() => {
+                    hapticFeedback.light();
+                    setIsQrModalOpen(true);
+                  }}
+                >
+                  <Text style={styles.endpointBtnTextPing}>Scansiona QR</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.endpointBtn, styles.endpointBtnReset]}
+                  onPress={handleSwitchToStandalone}
+                >
+                  <Text style={styles.endpointBtnTextReset}>Passa a Solo Telefono</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
         </View>
 
         {/* Scheda Aspetto & Tema Chiaro / Scuro */}
@@ -648,6 +1067,129 @@ export default function MobileProfileScreen() {
               ))}
             </View>
           </View>
+        </View>
+
+        {/* Obiettivi nutrizionali */}
+        <View style={[styles.card, { marginTop: 16 }]}>
+          <Text style={styles.cardHeader}>Obiettivi nutrizionali</Text>
+          <Text style={styles.subCardText}>
+            Imposta il tuo obiettivo calorico e scegli tra calcolo TDEE automatico o target manuali.
+          </Text>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>Obiettivo</Text>
+            <View style={styles.modelPresetRow}>
+              {[
+                { id: 'CUT' as const, label: 'Dimagrimento' },
+                { id: 'MAINTENANCE' as const, label: 'Mantenimento' },
+                { id: 'BULK' as const, label: 'Massa' },
+              ].map((opt) => (
+                <TouchableOpacity
+                  key={opt.id}
+                  style={[
+                    styles.modelPresetBtn,
+                    goalType === opt.id && styles.modelPresetBtnActive,
+                  ]}
+                  onPress={() => setGoalType(opt.id)}
+                >
+                  <Text
+                    style={[
+                      styles.modelPresetBtnText,
+                      goalType === opt.id && styles.modelPresetBtnTextActive,
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>Calcolo fabbisogno</Text>
+            <View style={styles.sexButtonsRow}>
+              <TouchableOpacity
+                style={[styles.sexBtn, targetMode === 'AUTO' && styles.sexBtnActive]}
+                onPress={() => setTargetMode('AUTO')}
+              >
+                <Text style={[styles.sexBtnText, targetMode === 'AUTO' && styles.sexBtnTextActive]}>
+                  Automatico (TDEE)
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.sexBtn, targetMode === 'MANUAL' && styles.sexBtnActive]}
+                onPress={() => setTargetMode('MANUAL')}
+              >
+                <Text style={[styles.sexBtnText, targetMode === 'MANUAL' && styles.sexBtnTextActive]}>
+                  Manuale
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {targetMode === 'MANUAL' && (
+            <>
+              <View style={styles.rowFields}>
+                <View style={[styles.fieldGroup, { flex: 1 }]}>
+                  <Text style={styles.fieldLabel}>Calorie (kcal)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={targetCalories}
+                    onChangeText={setTargetCalories}
+                    placeholder="2200"
+                    placeholderTextColor={colors.textDim}
+                    keyboardType="numeric"
+                  />
+                </View>
+                <View style={[styles.fieldGroup, { flex: 1 }]}>
+                  <Text style={styles.fieldLabel}>Proteine (g)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={targetProteinG}
+                    onChangeText={setTargetProteinG}
+                    placeholder="150"
+                    placeholderTextColor={colors.textDim}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              </View>
+              <View style={styles.rowFields}>
+                <View style={[styles.fieldGroup, { flex: 1 }]}>
+                  <Text style={styles.fieldLabel}>Carboidrati (g)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={targetCarbsG}
+                    onChangeText={setTargetCarbsG}
+                    placeholder="220"
+                    placeholderTextColor={colors.textDim}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View style={[styles.fieldGroup, { flex: 1 }]}>
+                  <Text style={styles.fieldLabel}>Grassi (g)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={targetFatG}
+                    onChangeText={setTargetFatG}
+                    placeholder="70"
+                    placeholderTextColor={colors.textDim}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View style={[styles.fieldGroup, { flex: 1 }]}>
+                  <Text style={styles.fieldLabel}>Fibre (g)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={targetFiberG}
+                    onChangeText={setTargetFiberG}
+                    placeholder="30"
+                    placeholderTextColor={colors.textDim}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              </View>
+            </>
+          )}
         </View>
 
         {/* Collegamento rapido Coach AI & Insights */}
@@ -902,20 +1444,55 @@ export default function MobileProfileScreen() {
 
         {/* Sicurezza & Sessione */}
         <View style={[styles.card, { marginTop: 16 }]}>
-          <Text style={styles.cardHeader}>Sicurezza e sessione</Text>
+          <Text style={styles.cardHeader}>Sicurezza e dati locali</Text>
           <Text style={styles.sessionInfoText}>
-            La sessione è protetta localmente su questo dispositivo. I tuoi dati personali non vengono condivisi con servizi esterni.
+            {isCloudPaired
+              ? 'La sessione è protetta su questo dispositivo con token cifrati localmente.'
+              : 'I tuoi dati risiedono solo sul telefono in SQLite locale, senza invio a terzi.'}
           </Text>
 
-          <TouchableOpacity
-            style={styles.btnLogout}
-            onPress={handleLogout}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.btnLogoutText}>Disconnetti account</Text>
-          </TouchableOpacity>
+          <View style={styles.pairingActionsCol}>
+            {isCloudPaired ? (
+              <TouchableOpacity
+                style={styles.btnLogout}
+                onPress={handleLogout}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.btnLogoutText}>Disconnetti account</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={styles.btnSecondaryAction}
+                onPress={handleLogout}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.btnSecondaryActionText}>Torna alla schermata iniziale</Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={styles.btnDangerOutline}
+              onPress={handleClearLocalData}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.btnLogoutText}>Cancella tutti i dati locali</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </ScrollView>
+
+      <QrPairingModal
+        visible={isQrModalOpen}
+        initialServerUrl={serverUrlInput}
+        onClose={() => setIsQrModalOpen(false)}
+        onPaired={async ({ serverUrl, merge }) => {
+          setServerUrlInput(serverUrl);
+          setSyncBannerMessage(
+            `Collegato a ${serverUrl}! Uniti ${merge.pushed} dati locali, ${merge.mediaUploaded} foto e ${merge.pulled.updated + merge.pulled.deleted} aggiornamenti dal server.`,
+          );
+          await loadProfileData();
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -1364,5 +1941,54 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.primary,
       fontSize: 12,
       fontWeight: '700',
+    },
+    modeLocalBadge: {
+      backgroundColor: colors.primarySoft,
+    },
+    modeLocalBadgeText: {
+      color: colors.primary,
+    },
+    modeCardHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    modeCardIconWrap: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pairingActionsCol: {
+      gap: 10,
+    },
+    btnPrimaryAction: {
+      backgroundColor: colors.primary,
+      paddingVertical: 13,
+      borderRadius: 16,
+      alignItems: 'center',
+    },
+    btnSecondaryAction: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingVertical: 13,
+      borderRadius: 16,
+      alignItems: 'center',
+    },
+    btnSecondaryActionText: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    btnDangerOutline: {
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingVertical: 12,
+      borderRadius: 16,
+      alignItems: 'center',
     },
   });

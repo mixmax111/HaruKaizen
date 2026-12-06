@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -9,10 +9,19 @@ import {
   Alert,
   Modal,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import NetInfo from '@react-native-community/netinfo';
 import { API_BASE_URL } from '../../src/config';
-import { apiClient, clearAuthTokens } from '../../src/services/api';
+import { apiClient } from '../../src/services/api';
+import { isDatabaseInitialized } from '../../src/db/client';
+import {
+  getAverageWeightLastDays,
+  getLatestMeasurement,
+} from '../../src/db/repositories/measurementRepository';
+import { getDailyNutritionSummary } from '../../src/db/repositories/nutritionLogRepository';
+import { getSettings } from '../../src/db/repositories/settingsRepository';
+import { countWorkoutsInLastDays } from '../../src/db/repositories/workoutRepository';
+import { QrPairingModal } from '../../src/components/pairing/QrPairingModal';
 import { useAuthStore } from '../../src/stores/authStore';
 import { useSyncStore } from '../../src/stores/syncStore';
 import { useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
@@ -26,9 +35,36 @@ import {
   MoonIcon,
   RefreshIcon,
   ScaleIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   SunIcon,
 } from '../../src/components/ZenIcons';
+
+interface DashboardMetrics {
+  calories: number;
+  caloriesTarget: number;
+  protein: number;
+  proteinTarget: number;
+  fiberDisplay: string;
+  weightKg: number | null;
+  avgWeight30d: number | null;
+  targetWeightKg: number | null;
+  workouts7d: number;
+  profileIncomplete: boolean;
+}
+
+const INITIAL_DASHBOARD: DashboardMetrics = {
+  calories: 0,
+  caloriesTarget: 2000,
+  protein: 0,
+  proteinTarget: 140,
+  fiberDisplay: '0g',
+  weightKg: null,
+  avgWeight30d: null,
+  targetWeightKg: null,
+  workouts7d: 0,
+  profileIncomplete: true,
+};
 
 export default function MobileHomeOverviewScreen() {
   const router = useRouter();
@@ -38,6 +74,11 @@ export default function MobileHomeOverviewScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const appMode = useAuthStore((state) => state.appMode);
+  const refreshToken = useAuthStore((state) => state.refreshToken);
+  const logout = useAuthStore((state) => state.logout);
+  const isStandalone = appMode === 'STANDALONE' || !isAuthenticated;
+
   const {
     workoutQueue,
     photoQueue,
@@ -56,71 +97,107 @@ export default function MobileHomeOverviewScreen() {
     isPulling,
     lastPulledAt,
     initializeQueue,
-    pullSyncChanges,
     syncAll,
   } = useOfflineSyncStore();
 
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
   const [isLogsModalOpen, setIsLogsModalOpen] = useState(false);
-  const [apiData, setApiData] = useState<{
-    calories: number;
-    caloriesTarget: number;
-    weight: number;
-    workoutsCount: number;
-  }>({
-    calories: 2450,
-    caloriesTarget: 2800,
-    weight: 76.4,
-    workoutsCount: 5,
-  });
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [dashboard, setDashboard] = useState<DashboardMetrics>(INITIAL_DASHBOARD);
+
+  const loadLocalDashboard = useCallback(() => {
+    if (!isDatabaseInitialized()) return;
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const summary = getDailyNutritionSummary(today);
+      const latestMeas = getLatestMeasurement();
+      const avg30 = getAverageWeightLastDays(30);
+      const settings = getSettings();
+      const workouts7d = countWorkoutsInLastDays(7);
+
+      setDashboard({
+        calories: summary.consumed.calories,
+        caloriesTarget: summary.targets.calories,
+        protein: summary.consumed.protein,
+        proteinTarget: summary.targets.proteinG,
+        fiberDisplay: summary.consumed.fiberDisplay,
+        weightKg: latestMeas?.weightKg ?? null,
+        avgWeight30d: avg30.averageKg,
+        targetWeightKg: settings.targetWeightKg,
+        workouts7d,
+        profileIncomplete: summary.targets.profileIncomplete,
+      });
+    } catch (err) {
+      console.warn('[Home] Errore lettura dashboard SQLite:', err);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadLocalDashboard();
+    }, [loadLocalDashboard]),
+  );
 
   useEffect(() => {
     let active = true;
     (async () => {
       await Promise.all([initializeStore(), initializeQueue()]);
       if (!active) return;
+      loadLocalDashboard();
+
+      if (isStandalone) {
+        return;
+      }
+
       const net = await NetInfo.fetch();
       const online = Boolean(net.isConnected && net.isInternetReachable !== false);
       setIsConnected(online);
       if (online) {
         await syncAll().catch(() => null);
+        if (active) loadLocalDashboard();
       }
     })();
 
-    // Listener connettività di rete
     const unsubscribe = NetInfo.addEventListener((state) => {
       const online = Boolean(state.isConnected && state.isInternetReachable !== false);
       setIsConnected(online);
-      if (online) {
-        processSyncQueue();
-        syncAll();
+      if (online && !isStandalone) {
+        void processSyncQueue();
+        void syncAll().then(() => {
+          if (active) loadLocalDashboard();
+        });
       }
     });
 
-    // Recupero riepilogo giornaliero dal backend
     async function fetchLiveSummary() {
+      if (isStandalone) return;
       try {
         const today = new Date().toISOString().split('T')[0];
         const res = await apiClient.get(`/nutrition/summary?date=${today}`);
         const summary = res.data?.data || res.data;
-        if (summary) {
-          setApiData((prev) => ({
+        if (summary && active) {
+          setDashboard((prev) => ({
             ...prev,
-            calories: summary.totalCalories || prev.calories,
-            caloriesTarget: summary.calorieTarget || prev.caloriesTarget,
+            calories:
+              summary.consumed?.calories ?? summary.totalCalories ?? prev.calories,
+            caloriesTarget:
+              summary.targets?.calories ?? summary.calorieTarget ?? prev.caloriesTarget,
+            protein: summary.consumed?.protein ?? prev.protein,
+            proteinTarget: summary.targets?.proteinG ?? prev.proteinTarget,
+            fiberDisplay: summary.consumed?.fiberDisplay ?? prev.fiberDisplay,
           }));
         }
       } catch {
-        // Fallback silenzioso sui valori locali
+        // Fallback silenzioso sui valori SQLite locali
       }
     }
 
-    fetchLiveSummary();
+    void fetchLiveSummary();
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [initializeStore, initializeQueue, processSyncQueue, pullSyncChanges, syncAll]);
+  }, [initializeStore, initializeQueue, processSyncQueue, syncAll, isStandalone, loadLocalDashboard]);
 
   const totalPending =
     workoutQueue.length + photoQueue.length + nutritionQueue.length + offlineQueue.length;
@@ -128,11 +205,16 @@ export default function MobileHomeOverviewScreen() {
   const isAnySyncing = isSyncing || isOfflineSyncing || isPulling;
 
   const handleManualSync = async () => {
+    if (isStandalone) {
+      setIsQrModalOpen(true);
+      return;
+    }
     await hapticFeedback.medium();
     const [resLegacy, resSyncAll] = await Promise.all([
       processSyncQueue(),
       syncAll(),
     ]);
+    loadLocalDashboard();
     await hapticFeedback.success();
     Alert.alert(
       'Sincronizzazione completata',
@@ -151,7 +233,7 @@ export default function MobileHomeOverviewScreen() {
   };
 
   const handleSessionPress = () => {
-    if (isAuthenticated) {
+    if (!isStandalone && isAuthenticated) {
       Alert.alert('Sessione attiva', 'Vuoi disconnettere il tuo account da questo dispositivo?', [
         { text: 'Annulla', style: 'cancel' },
         {
@@ -159,22 +241,33 @@ export default function MobileHomeOverviewScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await apiClient.post('/auth/logout');
+              await apiClient.post(
+                '/auth/logout',
+                refreshToken ? { refreshToken } : {},
+              );
             } catch {
               // Ignora errori di rete in disconnessione
             } finally {
-              await clearAuthTokens();
-              router.replace('/(auth)/login' as any);
+              await logout();
+              router.replace('/(auth)/welcome' as any);
             }
           },
         },
       ]);
     } else {
-      router.replace('/(auth)/login' as any);
+      setIsQrModalOpen(true);
     }
   };
 
-  const caloriePct = Math.min(100, Math.round((apiData.calories / apiData.caloriesTarget) * 100));
+  const caloriePct =
+    dashboard.caloriesTarget > 0
+      ? Math.min(100, Math.round((dashboard.calories / dashboard.caloriesTarget) * 100))
+      : 0;
+  const proteinPct =
+    dashboard.proteinTarget > 0
+      ? Math.min(100, Math.round((dashboard.protein / dashboard.proteinTarget) * 100))
+      : 0;
+  const workoutPct = Math.min(100, Math.round((dashboard.workouts7d / 4) * 100));
   const cleanHost = API_BASE_URL.replace(/^https?:\/\//, '').replace(/\/api\/v1$/, '');
 
   return (
@@ -204,53 +297,64 @@ export default function MobileHomeOverviewScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* 2. Stato Connessione e Sessione */}
+        {/* 2. Stato Modalità & Server */}
         <View style={styles.statusCard}>
           <View style={styles.statusTopRow}>
-            <View
-              style={[
-                styles.connectionPill,
-                !isConnected && styles.connectionPillOffline,
-              ]}
-            >
+            {isStandalone ? (
+              <View style={styles.connectionPill}>
+                <ShieldCheckIcon size={13} color={colors.primary} />
+                <Text style={styles.connectionText}>Solo telefono · Locale</Text>
+              </View>
+            ) : (
               <View
                 style={[
-                  styles.statusDot,
-                  { backgroundColor: isConnected ? colors.primary : colors.secondary },
-                ]}
-              />
-              <Text
-                style={[
-                  styles.connectionText,
-                  !isConnected && styles.connectionTextOffline,
+                  styles.connectionPill,
+                  !isConnected && styles.connectionPillOffline,
                 ]}
               >
-                {isConnected ? 'Connesso' : 'Modalità offline'}
-              </Text>
-            </View>
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: isConnected ? colors.primary : colors.secondary },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.connectionText,
+                    !isConnected && styles.connectionTextOffline,
+                  ]}
+                >
+                  {isConnected ? 'Connesso' : 'Modalità offline'}
+                </Text>
+              </View>
+            )}
 
             <TouchableOpacity
               onPress={handleSessionPress}
               style={styles.authBadgeBtn}
               activeOpacity={0.8}
             >
-              <Text style={[styles.authBadgeText, isAuthenticated && styles.authBadgeTextActive]}>
-                {isAuthenticated ? 'Sessione attiva' : 'Accedi'}
+              <Text style={[styles.authBadgeText, !isStandalone && styles.authBadgeTextActive]}>
+                {isStandalone ? 'Collega Server QR' : 'Sessione attiva'}
               </Text>
             </TouchableOpacity>
           </View>
 
-          {isAdvanced && (
+          {!isStandalone && isAdvanced && (
             <Text style={styles.serverAddressText} numberOfLines={1}>
               Server personale · {cleanHost}
             </Text>
           )}
         </View>
 
-        {/* 3. Griglia 2x2 Metriche Principali */}
+        {/* 3. Griglia 2x2 Metriche Principali (100% SQLite / Live) */}
         <View style={styles.kpiGrid}>
           {/* Calorie */}
-          <View style={styles.kpiTile}>
+          <TouchableOpacity
+            style={styles.kpiTile}
+            activeOpacity={0.85}
+            onPress={() => router.push('/(tabs)/nutrition')}
+          >
             <View style={styles.kpiHeader}>
               <Text style={styles.kpiLabel}>Calorie oggi</Text>
               <View style={[styles.kpiIconBadge, { backgroundColor: colors.secondaryContainer }]}>
@@ -258,8 +362,8 @@ export default function MobileHomeOverviewScreen() {
               </View>
             </View>
             <Text style={styles.kpiValue}>
-              {apiData.calories}{' '}
-              <Text style={styles.kpiUnit}>/ {apiData.caloriesTarget} kcal</Text>
+              {dashboard.calories}{' '}
+              <Text style={styles.kpiUnit}>/ {dashboard.caloriesTarget} kcal</Text>
             </Text>
             <View style={styles.progressBar}>
               <View
@@ -269,11 +373,19 @@ export default function MobileHomeOverviewScreen() {
                 ]}
               />
             </View>
-            <Text style={styles.kpiFooterText}>{caloriePct}% dell&apos;obiettivo</Text>
-          </View>
+            <Text style={styles.kpiFooterText}>
+              {dashboard.profileIncomplete
+                ? `${caloriePct}% · Completa profilo`
+                : `${caloriePct}% dell'obiettivo`}
+            </Text>
+          </TouchableOpacity>
 
           {/* Allenamenti */}
-          <View style={styles.kpiTile}>
+          <TouchableOpacity
+            style={styles.kpiTile}
+            activeOpacity={0.85}
+            onPress={() => router.push('/(tabs)/workout')}
+          >
             <View style={styles.kpiHeader}>
               <Text style={styles.kpiLabel}>Allenamenti</Text>
               <View style={[styles.kpiIconBadge, { backgroundColor: colors.primarySoft }]}>
@@ -281,21 +393,28 @@ export default function MobileHomeOverviewScreen() {
               </View>
             </View>
             <Text style={styles.kpiValue}>
-              {apiData.workoutsCount} <Text style={styles.kpiUnit}>/ 6 sessioni</Text>
+              {dashboard.workouts7d}{' '}
+              <Text style={styles.kpiUnit}>
+                {dashboard.workouts7d === 1 ? 'sessione' : 'sessioni'}
+              </Text>
             </Text>
             <View style={styles.progressBar}>
               <View
                 style={[
                   styles.progressFill,
-                  { width: '83%', backgroundColor: colors.secondary },
+                  { width: `${workoutPct}%`, backgroundColor: colors.secondary },
                 ]}
               />
             </View>
-            <Text style={styles.kpiFooterText}>Costanza: 18 giorni</Text>
-          </View>
+            <Text style={styles.kpiFooterText}>Ultimi 7 giorni</Text>
+          </TouchableOpacity>
 
           {/* Peso corporeo */}
-          <View style={styles.kpiTile}>
+          <TouchableOpacity
+            style={styles.kpiTile}
+            activeOpacity={0.85}
+            onPress={() => router.push('/(tabs)/progress')}
+          >
             <View style={styles.kpiHeader}>
               <Text style={styles.kpiLabel}>Peso corporeo</Text>
               <View style={[styles.kpiIconBadge, { backgroundColor: colors.primarySoft }]}>
@@ -303,44 +422,57 @@ export default function MobileHomeOverviewScreen() {
               </View>
             </View>
             <Text style={styles.kpiValue}>
-              {apiData.weight} <Text style={styles.kpiUnit}>kg</Text>
+              {dashboard.weightKg !== null ? dashboard.weightKg : '—'}{' '}
+              <Text style={styles.kpiUnit}>{dashboard.weightKg !== null ? 'kg' : ''}</Text>
             </Text>
             <View style={styles.progressBar}>
               <View
                 style={[
                   styles.progressFill,
-                  { width: '72%', backgroundColor: colors.primary },
+                  {
+                    width: dashboard.weightKg !== null ? '100%' : '0%',
+                    backgroundColor: colors.primary,
+                  },
                 ]}
               />
             </View>
-            <Text style={styles.kpiFooterText}>Media 30 giorni · 76.6 kg</Text>
-          </View>
+            <Text style={styles.kpiFooterText}>
+              {dashboard.avgWeight30d !== null
+                ? `Media 30 giorni · ${dashboard.avgWeight30d} kg`
+                : 'Tocca per registrare'}
+            </Text>
+          </TouchableOpacity>
 
-          {/* Recupero */}
-          <View style={styles.kpiTile}>
+          {/* Proteine e Fibre */}
+          <TouchableOpacity
+            style={styles.kpiTile}
+            activeOpacity={0.85}
+            onPress={() => router.push('/(tabs)/nutrition')}
+          >
             <View style={styles.kpiHeader}>
-              <Text style={styles.kpiLabel}>Recupero</Text>
+              <Text style={styles.kpiLabel}>Proteine oggi</Text>
               <View style={[styles.kpiIconBadge, { backgroundColor: colors.sakuraSoft }]}>
                 <SparklesIcon size={15} color={colors.tertiary} />
               </View>
             </View>
             <Text style={styles.kpiValue}>
-              92% <Text style={styles.kpiUnit}>HRV 68</Text>
+              {dashboard.protein}g{' '}
+              <Text style={styles.kpiUnit}>/ {dashboard.proteinTarget}g</Text>
             </Text>
             <View style={styles.progressBar}>
               <View
                 style={[
                   styles.progressFill,
-                  { width: '92%', backgroundColor: colors.tertiary },
+                  { width: `${proteinPct}%`, backgroundColor: colors.tertiary },
                 ]}
               />
             </View>
-            <Text style={styles.kpiFooterText}>Energia ottimale</Text>
-          </View>
+            <Text style={styles.kpiFooterText}>Fibre · {dashboard.fiberDisplay}</Text>
+          </TouchableOpacity>
         </View>
 
-        {/* 4. Scheda Sincronizzazione Offline */}
-        {(isAdvanced || totalPending > 0) && (
+        {/* 4. Scheda Sincronizzazione Offline (solo Cloud Paired) */}
+        {!isStandalone && (isAdvanced || totalPending > 0) && (
           <View style={styles.syncCard}>
             <View style={styles.syncHeaderRow}>
               <View style={styles.syncTitleGroup}>
@@ -418,7 +550,7 @@ export default function MobileHomeOverviewScreen() {
         <TouchableOpacity
           style={styles.coachCard}
           onPress={() => {
-            hapticFeedback.light();
+            void hapticFeedback.light();
             router.push('/insights' as any);
           }}
           activeOpacity={0.85}
@@ -429,7 +561,9 @@ export default function MobileHomeOverviewScreen() {
           <View style={styles.coachTextWrap}>
             <Text style={styles.coachTitle}>Coach AI</Text>
             <Text style={styles.coachDesc}>
-              Report personalizzati, analisi settimanali e bozze piani
+              {isStandalone
+                ? 'Analisi locale sul telefono o con tua chiave BYOK'
+                : 'Report personalizzati, analisi settimanali e bozze piani'}
             </Text>
           </View>
           <View style={styles.coachPill}>
@@ -465,6 +599,14 @@ export default function MobileHomeOverviewScreen() {
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      <QrPairingModal
+        visible={isQrModalOpen}
+        onClose={() => setIsQrModalOpen(false)}
+        onPaired={() => {
+          loadLocalDashboard();
+        }}
+      />
 
       {/* Modale Cronologia Sincronizzazione */}
       <Modal visible={isLogsModalOpen} animationType="fade" transparent>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -10,9 +10,32 @@ import {
   Modal,
   ScrollView,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
 import { apiClient } from '../../src/services/api';
+import { isDatabaseInitialized } from '../../src/db/client';
+import {
+  listExercises,
+  searchExercises,
+  type LocalExerciseRecord,
+} from '../../src/db/repositories/exerciseRepository';
+import { listMeasurements } from '../../src/db/repositories/measurementRepository';
+import { getProfile } from '../../src/db/repositories/profileRepository';
+import {
+  createWorkoutLog,
+  createWorkoutPlan,
+  listWorkoutLogs,
+  listWorkoutPlans,
+  markWorkoutPlanSynced,
+  parsePrescribedWeightKg,
+  setActiveWorkoutPlan,
+  softDeleteWorkoutLog,
+  upsertWorkoutPlanFromServer,
+  type LocalWorkoutLogRecord,
+  type LocalWorkoutPlanRecord,
+} from '../../src/db/repositories/workoutRepository';
+import { useAuthStore } from '../../src/stores/authStore';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { useOfflineSyncStore, generateClientSideId } from '../../src/services/offlineSyncQueue';
 import { LocalWorkoutExercise, LocalWorkoutSet } from '../../src/types/sync';
@@ -31,42 +54,39 @@ import {
   BiomechanicalSetInput,
 } from '@harukaizen/shared';
 
-const DEFAULT_FREE_EXERCISES: LocalWorkoutExercise[] = [
-  {
-    id: 'ex-1',
-    exerciseId: 'ex-bench-press',
-    exerciseName: 'Panca Piana con Bilanciere',
-    notes: 'RPE 8 target, fermo al petto 1s',
-    sets: [
-      { id: 's-1', setNumber: 1, setType: 'WORKING', weightKg: 80, repsCompleted: 8, rpe: 8, completed: false },
-      { id: 's-2', setNumber: 2, setType: 'WORKING', weightKg: 82.5, repsCompleted: 8, rpe: 8.5, completed: false },
-      { id: 's-3', setNumber: 3, setType: 'WORKING', weightKg: 85, repsCompleted: 6, rpe: 9, completed: false },
-    ],
-  },
-  {
-    id: 'ex-2',
-    exerciseId: 'ex-incline-db',
-    exerciseName: 'Spinte Manubri su Panca Inclinata',
-    notes: 'Inclinazione 30 gradi',
-    sets: [
-      { id: 's-4', setNumber: 1, setType: 'WORKING', weightKg: 28, repsCompleted: 10, rpe: 8, completed: false },
-      { id: 's-5', setNumber: 2, setType: 'WORKING', weightKg: 28, repsCompleted: 10, rpe: 8.5, completed: false },
-      { id: 's-6', setNumber: 3, setType: 'FAILURE', weightKg: 28, repsCompleted: 9, rpe: 10, completed: false },
-    ],
-  },
-];
-
 function cloneDefaultFreeExercises(): LocalWorkoutExercise[] {
-  return DEFAULT_FREE_EXERCISES.map((ex) => ({
-    ...ex,
-    sets: ex.sets.map((s) => ({ ...s })),
-  }));
+  return [
+    {
+      id: generateUuid(),
+      exerciseId: 'seed-ex-bench-press',
+      exerciseName: 'Panca Piana con Bilanciere',
+      notes: 'RPE 8 target, fermo al petto 1s',
+      sets: [
+        { id: generateUuid(), setNumber: 1, setType: 'WORKING', weightKg: 80, repsCompleted: 8, rpe: 8, completed: false },
+        { id: generateUuid(), setNumber: 2, setType: 'WORKING', weightKg: 82.5, repsCompleted: 8, rpe: 8.5, completed: false },
+        { id: generateUuid(), setNumber: 3, setType: 'WORKING', weightKg: 85, repsCompleted: 6, rpe: 9, completed: false },
+      ],
+    },
+    {
+      id: generateUuid(),
+      exerciseId: 'seed-ex-incline-db-press',
+      exerciseName: 'Spinte Manubri su Panca Inclinata',
+      notes: 'Inclinazione 30 gradi',
+      sets: [
+        { id: generateUuid(), setNumber: 1, setType: 'WORKING', weightKg: 28, repsCompleted: 10, rpe: 8, completed: false },
+        { id: generateUuid(), setNumber: 2, setType: 'WORKING', weightKg: 28, repsCompleted: 10, rpe: 8.5, completed: false },
+        { id: generateUuid(), setNumber: 3, setType: 'FAILURE', weightKg: 28, repsCompleted: 9, rpe: 10, completed: false },
+      ],
+    },
+  ];
 }
 
 export default function WorkoutScreen() {
   const colors = useThemeColors();
   const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const appMode = useAuthStore((state) => state.appMode);
+  const isStandalone = appMode === 'STANDALONE';
 
   // 1. Schermo sempre attivo per tutta la sessione di palestra
   useKeepAwake();
@@ -87,8 +107,9 @@ export default function WorkoutScreen() {
     cancelTimer,
   } = useRestTimer(90);
 
-  // Piani di allenamento assegnati
-  const [plans, setPlans] = useState<any[]>([]);
+  // Piani di allenamento e storico
+  const [plans, setPlans] = useState<LocalWorkoutPlanRecord[]>([]);
+  const [historyLogs, setHistoryLogs] = useState<LocalWorkoutLogRecord[]>([]);
   const [selectedPlanDayId, setSelectedPlanDayId] = useState<string>('FREE');
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [sessionStartTime] = useState<number>(Date.now());
@@ -104,23 +125,67 @@ export default function WorkoutScreen() {
     cloneDefaultFreeExercises()
   );
 
-  // Modale per aggiungere un esercizio custom
+  // Modali aggiunta esercizio, nuova scheda e storico
   const [isAddModalVisible, setIsAddModalVisible] = useState(false);
   const [newExName, setNewExName] = useState('');
+  const [catalogMatches, setCatalogMatches] = useState<LocalExerciseRecord[]>([]);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isCreatePlanOpen, setIsCreatePlanOpen] = useState(false);
+  const [newPlanName, setNewPlanName] = useState('');
+  const [newPlanDayName, setNewPlanDayName] = useState('Giorno A');
+  const [newPlanDraftExercises, setNewPlanDraftExercises] = useState<
+    Array<{ exerciseId: string; exerciseName: string; sets: string; reps: string; weightKg: string }>
+  >([]);
+  const [planExQuery, setPlanExQuery] = useState('');
 
-  // Fetch piani attivi e profilo utente da backend tramite client API centralizzato
+  const refreshLocalWorkoutState = useCallback(() => {
+    if (!isDatabaseInitialized()) return;
+    try {
+      const localPlans = listWorkoutPlans();
+      setPlans(localPlans);
+      setHistoryLogs(listWorkoutLogs(30));
+
+      const profile = getProfile();
+      setUserBirthDate(profile.birthDate);
+
+      const measurements = listMeasurements(100);
+      setUserMeasurements(
+        measurements.map((m) => ({
+          weightKg: m.weightKg,
+          recordedAt: m.recordedAt,
+          createdAt: m.createdAt,
+        })),
+      );
+    } catch (err) {
+      console.warn('[Workout] Errore caricamento SQLite:', err);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshLocalWorkoutState();
+    }, [refreshLocalWorkoutState]),
+  );
+
   useEffect(() => {
-    async function loadWorkoutPlans() {
+    refreshLocalWorkoutState();
+    if (isStandalone) return;
+
+    let active = true;
+    (async () => {
       try {
         const [plansRes, userRes, measRes] = await Promise.all([
           apiClient.get('/workout/plans').catch(() => ({ data: { data: [] } })),
           apiClient.get('/users/me').catch(() => ({ data: null })),
           apiClient.get('/measurements').catch(() => ({ data: { data: [] } })),
         ]);
+        if (!active) return;
 
         const list = plansRes.data?.data || plansRes.data;
-        if (Array.isArray(list) && list.length > 0) {
-          setPlans(list);
+        if (Array.isArray(list) && list.length > 0 && isDatabaseInitialized()) {
+          for (const p of list) {
+            upsertWorkoutPlanFromServer(p);
+          }
         }
 
         const user = userRes.data?.data || userRes.data;
@@ -129,16 +194,27 @@ export default function WorkoutScreen() {
         }
 
         const measurements = measRes.data?.data || measRes.data;
-        if (Array.isArray(measurements)) {
+        if (Array.isArray(measurements) && measurements.length > 0) {
           setUserMeasurements(measurements);
         }
+        refreshLocalWorkoutState();
       } catch {
-        // Fallback silenzioso su sessione libera
+        // Fallback silenzioso sui dati SQLite
       }
-    }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isStandalone, refreshLocalWorkoutState]);
 
-    loadWorkoutPlans();
-  }, []);
+  useEffect(() => {
+    if (!isDatabaseInitialized()) return;
+    if (newExName.trim().length >= 2) {
+      setCatalogMatches(searchExercises(newExName.trim(), undefined, 15));
+    } else {
+      setCatalogMatches(listExercises().slice(0, 12));
+    }
+  }, [newExName, isAddModalVisible]);
 
   // Seleziona un giorno da un piano assegnato o sessione libera
   const handleSelectDay = (dayId: string, dayName: string, dayExercises?: any[], planId?: string) => {
@@ -151,19 +227,22 @@ export default function WorkoutScreen() {
       return;
     }
 
-    // Mappa esercizi dal piano strutturato (WorkoutDayExercise Prisma model)
+    // Mappa esercizi dal piano strutturato risolvendo pesi testuali tipo "80kg" senza NaN (NEW-03)
     const mapped: LocalWorkoutExercise[] = dayExercises.map((dex: any, idx: number) => {
       const setsCount = Number(dex.sets || dex.setsCount || dex.targetSets || 3);
       const rawReps = String(dex.repsTarget || dex.targetReps || '10');
       const targetRepsNum = parseInt(rawReps.match(/\d+/)?.[0] || '10', 10);
-      const targetWeightNum = Number(dex.weightTarget ?? dex.targetWeightKg ?? 50);
+      const targetWeightNum = parsePrescribedWeightKg(
+        dex.weightTargetKg ?? dex.targetWeightKg,
+        dex.weightTarget,
+      );
       const targetRpeNum = Number(dex.rpeTarget ?? dex.targetRpe ?? 8);
       const restSec = Number(dex.restSeconds ?? 90);
 
       const sets: LocalWorkoutSet[] = [];
       for (let s = 1; s <= setsCount; s++) {
         sets.push({
-          id: `s_${idx}_${s}_${Date.now()}`,
+          id: generateUuid(),
           setNumber: s,
           setType: 'WORKING',
           weightKg: targetWeightNum,
@@ -176,8 +255,8 @@ export default function WorkoutScreen() {
       }
 
       return {
-        id: `ex_${idx}_${Date.now()}`,
-        exerciseId: dex.exerciseId || dex.id || `ex_${idx}`,
+        id: generateUuid(),
+        exerciseId: dex.exerciseId || dex.id || generateUuid(),
         exerciseName: dex.exercise?.name || dex.name || `Esercizio ${idx + 1}`,
         notes: dex.notes || dex.exercise?.instructions || '',
         isExtraExercise: false,
@@ -328,16 +407,17 @@ export default function WorkoutScreen() {
     );
   };
 
-  const handleAddExerciseSubmit = () => {
-    if (!newExName.trim()) return;
+  const handleAddExerciseSubmit = (selectedCatalog?: LocalExerciseRecord) => {
+    const chosenName = selectedCatalog?.name ?? newExName.trim();
+    if (!chosenName) return;
     const newExercise: LocalWorkoutExercise = {
-      id: `ex_${Date.now()}`,
-      exerciseId: `custom_${Date.now()}`,
-      exerciseName: newExName.trim(),
+      id: generateUuid(),
+      exerciseId: selectedCatalog?.id ?? generateUuid(),
+      exerciseName: chosenName,
       isExtraExercise: true,
       restSeconds: 90,
       sets: [
-        { id: `s_${Date.now()}`, setNumber: 1, setType: 'WORKING', weightKg: 20, repsCompleted: 10, rpe: 8, completed: false },
+        { id: generateUuid(), setNumber: 1, setType: 'WORKING', weightKg: 20, repsCompleted: 10, rpe: 8, completed: false },
       ],
     };
     setExercises((prev) => [...prev, newExercise]);
@@ -410,15 +490,8 @@ export default function WorkoutScreen() {
     };
   }, [exercises, userBirthDate, userWeightKg, sessionStartTime, weightResolution.weightWarning]);
 
-  // Fine Allenamento: salvataggio offline idempotente
+  // Fine Allenamento: salvataggio SQLite + eventuale sync server se CLOUD_PAIRED
   const handleFinishWorkout = async () => {
-    await hapticFeedback.success();
-
-    const clientSyncId = generateClientSideId();
-    const clientCapturedAt = new Date().toISOString();
-    const startedAtIso = new Date(sessionStartTime).toISOString();
-
-    const durationMinutes = Math.max(1, Math.round((Date.now() - sessionStartTime) / 60000));
     const completedSetsOnly = exercises
       .map((ex) => ({
         exerciseId: ex.exerciseId,
@@ -437,6 +510,64 @@ export default function WorkoutScreen() {
       }))
       .filter((ex) => ex.sets.length > 0);
 
+    if (completedSetsOnly.length === 0) {
+      Alert.alert(
+        'Nessuna serie completata',
+        'Spunta almeno una serie completata prima di salvare l’allenamento.',
+      );
+      return;
+    }
+
+    await hapticFeedback.success();
+
+    const clientSyncId = generateClientSideId();
+    const clientCapturedAt = new Date().toISOString();
+    const startedAtIso = new Date(sessionStartTime).toISOString();
+    const durationMinutes = Math.max(1, Math.round((Date.now() - sessionStartTime) / 60000));
+
+    if (isDatabaseInitialized()) {
+      try {
+        createWorkoutLog({
+          id: clientSyncId,
+          clientSideId: clientSyncId,
+          planId: selectedPlanId ?? null,
+          date: clientCapturedAt,
+          dayNameSnapshot: workoutTitle,
+          startedAt: startedAtIso,
+          finishedAt: clientCapturedAt,
+          durationMinutes,
+          caloriesBurned: estimatedCalories ?? null,
+          notes: notes.trim() || null,
+          exercises: completedSetsOnly.map((ex) => ({
+            exerciseId: ex.exerciseId,
+            exerciseNameSnapshot: ex.exerciseName,
+            notes: ex.notes ?? null,
+            isExtraExercise: ex.isExtraExercise,
+            sets: ex.sets.map((s) => ({
+              orderIndex: s.setNumber,
+              setOrder: s.setNumber,
+              setType: s.setType,
+              repsCompleted: s.repsCompleted,
+              weightKg: s.weightKg,
+              rpe: s.rpe ?? null,
+            })),
+          })),
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+        refreshLocalWorkoutState();
+      } catch (err) {
+        console.warn('[Workout] Errore salvataggio SQLite sessione:', err);
+      }
+    }
+
+    if (isStandalone) {
+      Alert.alert(
+        'Allenamento salvato',
+        'La sessione è stata salvata localmente sul tuo telefono.',
+      );
+      return;
+    }
+
     const payload = {
       clientSideId: clientSyncId,
       clientUpdatedAt: clientCapturedAt,
@@ -453,7 +584,6 @@ export default function WorkoutScreen() {
       exercises: completedSetsOnly,
     };
 
-    // Accoda esclusivamente nella OfflineSyncQueue idempotente con clientSideId del chiamante
     await enqueueOfflineMutation('CREATE_WORKOUT_LOG', payload, clientSyncId);
 
     Alert.alert(
@@ -464,6 +594,7 @@ export default function WorkoutScreen() {
           text: 'Sincronizza ora',
           onPress: async () => {
             const res = await flushOfflineQueue();
+            refreshLocalWorkoutState();
             Alert.alert('Sincronizzazione completata', `${res.synced} inviati, ${res.failed} in attesa.`);
           },
         },
@@ -471,6 +602,91 @@ export default function WorkoutScreen() {
       ]
     );
   };
+
+  const handleSaveNewPlan = async () => {
+    const trimmedName = newPlanName.trim();
+    if (!trimmedName) {
+      Alert.alert('Nome scheda mancante', 'Inserisci un nome per la scheda.');
+      return;
+    }
+    if (newPlanDraftExercises.length === 0) {
+      Alert.alert('Nessun esercizio', 'Aggiungi almeno un esercizio alla scheda.');
+      return;
+    }
+    if (!isDatabaseInitialized()) return;
+
+    const created = createWorkoutPlan({
+      name: trimmedName,
+      isActive: true,
+      syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+      days: [
+        {
+          name: newPlanDayName.trim() || 'Giorno A',
+          orderIndex: 1,
+          exercises: newPlanDraftExercises.map((ex, idx) => ({
+            exerciseId: ex.exerciseId,
+            exerciseName: ex.exerciseName,
+            orderIndex: idx + 1,
+            sets: Math.max(1, parseInt(ex.sets, 10) || 3),
+            repsTarget: ex.reps.trim() || '8-12',
+            weightTargetKg: parsePrescribedWeightKg(ex.weightKg, ex.weightKg) || null,
+            weightTarget: ex.weightKg.trim() || null,
+            restSeconds: 90,
+          })),
+        },
+      ],
+    });
+
+    if (!isStandalone) {
+      const cid = created.clientSideId || created.id;
+      const planPayload = {
+        clientSideId: cid,
+        name: created.name,
+        isActive: created.isActive,
+        days: created.days.map((d) => ({
+          name: d.name,
+          orderIndex: d.orderIndex,
+          exercises: d.exercises.map((ex) => ({
+            exerciseId: ex.exerciseId,
+            orderIndex: ex.orderIndex,
+            sets: ex.sets,
+            repsTarget: ex.repsTarget,
+            weightTarget: ex.weightTarget,
+            weightTargetKg: ex.weightTargetKg,
+            restSeconds: ex.restSeconds,
+          })),
+        })),
+      };
+      try {
+        const res = await apiClient.post('/workout/plans', planPayload);
+        const srv = res.data?.data ?? res.data;
+        if (srv?.id) markWorkoutPlanSynced(created.id, srv.id);
+      } catch {
+        await enqueueOfflineMutation('CREATE_WORKOUT_PLAN', planPayload, cid);
+      }
+    }
+
+    setNewPlanName('');
+    setNewPlanDayName('Giorno A');
+    setNewPlanDraftExercises([]);
+    setPlanExQuery('');
+    setIsCreatePlanOpen(false);
+    refreshLocalWorkoutState();
+
+    const firstDay = created.days[0];
+    if (firstDay) {
+      handleSelectDay(firstDay.id, `${created.name} - ${firstDay.name}`, firstDay.exercises, created.id);
+    }
+    await hapticFeedback.success();
+  };
+
+  const planCatalogCandidates = useMemo(() => {
+    if (!isDatabaseInitialized() || !isCreatePlanOpen) return [];
+    if (planExQuery.trim().length >= 2) {
+      return searchExercises(planExQuery.trim(), undefined, 10);
+    }
+    return listExercises().slice(0, 10);
+  }, [planExQuery, isCreatePlanOpen]);
 
   return (
     <View style={styles.container}>
@@ -480,9 +696,28 @@ export default function WorkoutScreen() {
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={
           <View style={styles.headerArea}>
-            <View style={styles.liveBadge}>
-              <View style={styles.liveDot} />
-              <Text style={styles.liveBadgeText}>Sessione attiva · Schermo sempre acceso</Text>
+            <View style={styles.topActionHeader}>
+              <View style={[styles.liveBadge, { marginBottom: 0 }]}>
+                <View style={styles.liveDot} />
+                <Text style={styles.liveBadgeText}>Sessione attiva · Schermo acceso</Text>
+              </View>
+              <View style={styles.topMiniActions}>
+                <TouchableOpacity
+                  style={styles.miniHeaderBtn}
+                  onPress={() => setIsCreatePlanOpen(true)}
+                >
+                  <Text style={styles.miniHeaderBtnText}>+ Scheda</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.miniHeaderBtn}
+                  onPress={() => {
+                    refreshLocalWorkoutState();
+                    setIsHistoryOpen(true);
+                  }}
+                >
+                  <Text style={styles.miniHeaderBtnText}>Storico ({historyLogs.length})</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Riepilogo Sessione */}
@@ -542,21 +777,24 @@ export default function WorkoutScreen() {
               </TouchableOpacity>
 
               {plans.map((p) =>
-                (p.workoutDays || p.days || []).map((d: any) => (
+                (p.days || []).map((d) => (
                   <TouchableOpacity
                     key={d.id}
                     style={[
                       styles.planPill,
                       selectedPlanDayId === d.id && styles.planPillActive,
                     ]}
-                    onPress={() =>
+                    onPress={() => {
+                      if (!p.isActive && isDatabaseInitialized()) {
+                        setActiveWorkoutPlan(p.id, isStandalone ? 'LOCAL_ONLY' : 'PENDING');
+                      }
                       handleSelectDay(
                         d.id,
                         `${p.name} - ${d.name}`,
-                        d.workoutDayExercises || d.exercises,
+                        d.exercises,
                         p.id
-                      )
-                    }
+                      );
+                    }}
                     activeOpacity={0.8}
                   >
                     <Text
@@ -565,7 +803,7 @@ export default function WorkoutScreen() {
                         selectedPlanDayId === d.id && styles.planPillTextActive,
                       ]}
                     >
-                      {d.name}
+                      {p.isActive ? `★ ${d.name}` : d.name}
                     </Text>
                   </TouchableOpacity>
                 ))
@@ -599,7 +837,7 @@ export default function WorkoutScreen() {
             <TouchableOpacity
               style={styles.btnAddEx}
               onPress={() => {
-                hapticFeedback.light();
+                void hapticFeedback.light();
                 setIsAddModalVisible(true);
               }}
               activeOpacity={0.8}
@@ -642,7 +880,7 @@ export default function WorkoutScreen() {
         onSkip={cancelTimer}
       />
 
-      {/* Modale Aggiunta Esercizio */}
+      {/* Modale Aggiunta Esercizio (Catalogo FTS5 + Custom) */}
       <Modal visible={isAddModalVisible} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalBox}>
@@ -651,10 +889,26 @@ export default function WorkoutScreen() {
               style={styles.modalInput}
               value={newExName}
               onChangeText={setNewExName}
-              placeholder="Es. Trazioni alla sbarra"
+              placeholder="Cerca nel catalogo o scrivi nome custom..."
               placeholderTextColor={colors.textDim}
               autoFocus
             />
+            {catalogMatches.length > 0 && (
+              <ScrollView style={styles.catalogScroll} keyboardShouldPersistTaps="handled">
+                {catalogMatches.map((ex) => (
+                  <TouchableOpacity
+                    key={ex.id}
+                    style={styles.catalogRow}
+                    onPress={() => handleAddExerciseSubmit(ex)}
+                  >
+                    <Text style={styles.catalogRowTitle}>{ex.name}</Text>
+                    <Text style={styles.catalogRowMeta}>
+                      {ex.category}{ex.equipment ? ` · ${ex.equipment}` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
             <View style={styles.modalButtons}>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnCancel]}
@@ -665,10 +919,135 @@ export default function WorkoutScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnConfirm]}
-                onPress={handleAddExerciseSubmit}
+                onPress={() => handleAddExerciseSubmit()}
                 activeOpacity={0.85}
               >
-                <Text style={styles.modalBtnConfirmText}>Aggiungi</Text>
+                <Text style={styles.modalBtnConfirmText}>Aggiungi custom</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modale Crea Nuova Scheda */}
+      <Modal visible={isCreatePlanOpen} transparent animationType="slide">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { maxHeight: '85%' }]}>
+            <Text style={styles.modalTitle}>Nuova scheda allenamento</Text>
+            <TextInput
+              style={[styles.modalInput, { marginBottom: 10 }]}
+              value={newPlanName}
+              onChangeText={setNewPlanName}
+              placeholder="Nome scheda (es. Push Pull Legs)"
+              placeholderTextColor={colors.textDim}
+            />
+            <TextInput
+              style={[styles.modalInput, { marginBottom: 10 }]}
+              value={newPlanDayName}
+              onChangeText={setNewPlanDayName}
+              placeholder="Nome giorno (es. Giorno A - Spinta)"
+              placeholderTextColor={colors.textDim}
+            />
+            <TextInput
+              style={[styles.modalInput, { marginBottom: 8 }]}
+              value={planExQuery}
+              onChangeText={setPlanExQuery}
+              placeholder="Cerca esercizi da aggiungere..."
+              placeholderTextColor={colors.textDim}
+            />
+            <ScrollView style={[styles.catalogScroll, { maxHeight: 150 }]} keyboardShouldPersistTaps="handled">
+              {planCatalogCandidates.map((ex) => (
+                <TouchableOpacity
+                  key={ex.id}
+                  style={styles.catalogRow}
+                  onPress={() =>
+                    setNewPlanDraftExercises((prev) => [
+                      ...prev,
+                      {
+                        exerciseId: ex.id,
+                        exerciseName: ex.name,
+                        sets: '3',
+                        reps: '8-12',
+                        weightKg: '',
+                      },
+                    ])
+                  }
+                >
+                  <Text style={styles.catalogRowTitle}>+ {ex.name}</Text>
+                  <Text style={styles.catalogRowMeta}>{ex.category}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            {newPlanDraftExercises.length > 0 && (
+              <Text style={styles.draftSummaryText}>
+                Selezionati ({newPlanDraftExercises.length}):{' '}
+                {newPlanDraftExercises.map((e) => e.exerciseName).join(', ')}
+              </Text>
+            )}
+            <View style={[styles.modalButtons, { marginTop: 12 }]}>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.modalBtnCancel]}
+                onPress={() => setIsCreatePlanOpen(false)}
+              >
+                <Text style={styles.modalBtnCancelText}>Chiudi</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.modalBtnConfirm]}
+                onPress={handleSaveNewPlan}
+              >
+                <Text style={styles.modalBtnConfirmText}>Salva scheda</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modale Storico Allenamenti */}
+      <Modal visible={isHistoryOpen} transparent animationType="slide">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { maxHeight: '80%' }]}>
+            <Text style={styles.modalTitle}>Storico allenamenti ({historyLogs.length})</Text>
+            <ScrollView style={{ maxHeight: 360 }}>
+              {historyLogs.length === 0 ? (
+                <Text style={styles.catalogRowMeta}>
+                  Nessun allenamento salvato sul dispositivo.
+                </Text>
+              ) : (
+                historyLogs.map((log) => (
+                  <TouchableOpacity
+                    key={log.id}
+                    style={styles.catalogRow}
+                    onLongPress={() => {
+                      Alert.alert('Elimina sessione', `Rimuovere "${log.dayNameSnapshot}"?`, [
+                        { text: 'Annulla', style: 'cancel' },
+                        {
+                          text: 'Elimina',
+                          style: 'destructive',
+                          onPress: () => {
+                            softDeleteWorkoutLog(log.id);
+                            refreshLocalWorkoutState();
+                          },
+                        },
+                      ]);
+                    }}
+                  >
+                    <Text style={styles.catalogRowTitle}>{log.dayNameSnapshot}</Text>
+                    <Text style={styles.catalogRowMeta}>
+                      {new Date(log.date).toLocaleDateString('it-IT')} ·{' '}
+                      {log.durationMinutes ?? 0} min
+                      {log.caloriesBurned ? ` · ~${Math.round(log.caloriesBurned)} kcal` : ''} ·{' '}
+                      {log.exercises.length} esercizi
+                    </Text>
+                  </TouchableOpacity>
+                ))
+              )}
+            </ScrollView>
+            <View style={[styles.modalButtons, { marginTop: 12 }]}>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.modalBtnConfirm]}
+                onPress={() => setIsHistoryOpen(false)}
+              >
+                <Text style={styles.modalBtnConfirmText}>Chiudi</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -930,6 +1309,57 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.onPrimary,
       fontWeight: '700',
       fontSize: 13,
+    },
+    topActionHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 14,
+    },
+    topMiniActions: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    miniHeaderBtn: {
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    miniHeaderBtnText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    catalogScroll: {
+      maxHeight: 210,
+      marginBottom: 14,
+    },
+    catalogRow: {
+      paddingVertical: 9,
+      paddingHorizontal: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.cardBorder,
+    },
+    catalogRowTitle: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    catalogRowMeta: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    draftSummaryText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '600',
+      marginTop: 6,
     },
   });
 

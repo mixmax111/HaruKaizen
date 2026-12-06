@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isDatabaseInitialized } from '../db/client';
+import { getSettings, updateLocalSettings } from '../db/repositories/settingsRepository';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -125,7 +127,15 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
         set({ isLoaded: true });
         return get().mode;
       }
-      const resolved: ThemeMode = saved === 'dark' || saved === 'light' ? saved : 'light';
+      let resolved: ThemeMode = saved === 'dark' || saved === 'light' ? saved : 'light';
+      if (!saved && isDatabaseInitialized()) {
+        try {
+          const settings = getSettings();
+          resolved = settings.isDarkMode ? 'dark' : 'light';
+        } catch {
+          // Ignore SQLite read errors during boot
+        }
+      }
       set({ mode: resolved, isLoaded: true });
       return resolved;
     } catch (err) {
@@ -142,6 +152,17 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
       await AsyncStorage.setItem(THEME_STORAGE_KEY, mode);
     } catch (err) {
       console.warn('[ThemeStore] Errore salvataggio tema:', err);
+    }
+    if (isDatabaseInitialized()) {
+      try {
+        const current = getSettings();
+        updateLocalSettings(
+          { isDarkMode: mode === 'dark' },
+          { syncStatus: current.appMode === 'CLOUD_PAIRED' ? 'PENDING' : 'LOCAL_ONLY' },
+        );
+      } catch (err) {
+        console.warn('[ThemeStore] Errore aggiornamento tema in SQLite:', err);
+      }
     }
   },
 

@@ -37,5 +37,9 @@ export class UploadProgressMediaDto {
 
   @IsOptional()
   @IsString()
+  clientSideId?: string;
+
+  @IsOptional()
+  @IsString()
   category?: string;
 }

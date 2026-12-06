@@ -15,6 +15,15 @@ import {
 import Svg, { Circle, Path } from 'react-native-svg';
 import { calculateRecipeNutrition, RecipeIngredientInput } from '@harukaizen/shared';
 import { apiClient } from '../../services/api';
+import { isDatabaseInitialized } from '../../db/client';
+import { searchFoods } from '../../db/repositories/foodRepository';
+import {
+  createRecipe,
+  getRecipeById,
+  markRecipeSynced,
+  updateRecipe,
+} from '../../db/repositories/recipeRepository';
+import { useAuthStore } from '../../stores/authStore';
 import { generateClientSideId, useOfflineSyncStore } from '../../services/offlineSyncQueue';
 import { searchFoodsDirect, syncOffFoodDeltaToBackend } from '../../services/openFoodFactsDirect';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
@@ -107,18 +116,19 @@ function mapRecipeIngredientsToRows(recipe: any): IngredientRow[] {
     return recipe.ingredients.map((ing: any, idx: number) => {
       const food = ing.foodItem || {};
       return {
-        localKey: `${ing.foodItemId || idx}_${idx}`,
+        localKey: `${ing.foodItemId || ing.foodItemClientSideId || idx}_${idx}`,
         foodItemId: ing.foodItemId || food.id,
-        name: food.name || ing.foodItemName || 'Ingrediente',
-        brand: food.brand,
+        foodItemClientSideId: ing.foodItemClientSideId || undefined,
+        name: ing.foodName || food.name || ing.foodItemName || 'Ingrediente',
+        brand: ing.brand ?? food.brand,
         quantity: String(ing.quantity ?? ing.rawQuantity ?? 100),
         unit: (['g', 'ml', 'serving', 'piece'].includes(ing.unit) ? ing.unit : 'g') as IngredientUnit,
-        calories100g: Number(food.calories100g ?? food.kcalPer100g ?? 0),
-        protein100g: Number(food.protein100g ?? food.proteinPer100g ?? 0),
-        carbs100g: Number(food.carbs100g ?? food.carbsPer100g ?? 0),
-        fat100g: Number(food.fat100g ?? food.fatPer100g ?? 0),
-        fiber100g: food.fiber100g ?? food.fiberPer100g ?? null,
-        servingSizeG: food.servingSizeG ?? null,
+        calories100g: Number(ing.calories100g ?? food.calories100g ?? food.kcalPer100g ?? 0),
+        protein100g: Number(ing.protein100g ?? food.protein100g ?? food.proteinPer100g ?? 0),
+        carbs100g: Number(ing.carbs100g ?? food.carbs100g ?? food.carbsPer100g ?? 0),
+        fat100g: Number(ing.fat100g ?? food.fat100g ?? food.fatPer100g ?? 0),
+        fiber100g: ing.fiber100g ?? food.fiber100g ?? food.fiberPer100g ?? null,
+        servingSizeG: ing.servingSizeG ?? food.servingSizeG ?? null,
       };
     });
   }
@@ -207,25 +217,38 @@ export function RecipeEditorModal({
         setIngredients(mapRecipeIngredientsToRows(editingRecipe));
 
         if (editingRecipe.id) {
-          setIsLoadingRecipeDetail(true);
-          apiClient
-            .get(`/nutrition/recipes/${editingRecipe.id}`)
-            .then((res) => {
-              if (!active) return;
-              const detail = res.data?.data ?? res.data;
-              if (detail) {
-                const rows = mapRecipeIngredientsToRows(detail);
-                if (rows.length > 0) {
-                  setIngredients(rows);
-                }
+          if (isDatabaseInitialized()) {
+            const localRec = getRecipeById(String(editingRecipe.id));
+            if (localRec) {
+              const rows = mapRecipeIngredientsToRows(localRec);
+              if (rows.length > 0) {
+                setIngredients(rows);
               }
-            })
-            .catch(() => {
-              // Mantiene i dati calcolati già disponibili se offline
-            })
-            .finally(() => {
-              if (active) setIsLoadingRecipeDetail(false);
-            });
+            }
+          }
+          if (useAuthStore.getState().appMode === 'CLOUD_PAIRED') {
+            setIsLoadingRecipeDetail(true);
+            apiClient
+              .get(`/nutrition/recipes/${editingRecipe.id}`)
+              .then((res) => {
+                if (!active) return;
+                const detail = res.data?.data ?? res.data;
+                if (detail) {
+                  const rows = mapRecipeIngredientsToRows(detail);
+                  if (rows.length > 0) {
+                    setIngredients(rows);
+                  }
+                }
+              })
+              .catch(() => {
+                // Mantiene i dati calcolati già disponibili se offline
+              })
+              .finally(() => {
+                if (active) setIsLoadingRecipeDetail(false);
+              });
+          } else {
+            setIsLoadingRecipeDetail(false);
+          }
         }
       } else {
         setName('');
@@ -254,21 +277,27 @@ export function RecipeEditorModal({
 
     setIsSearching(true);
     try {
+      const localItems = isDatabaseInitialized() ? searchFoods(trimmed, 15) : [];
       // 1. Query diretta su Open Food Facts dal dispositivo
-      const directItems = await searchFoodsDirect(trimmed);
+      const directItems = await searchFoodsDirect(trimmed).catch(() => []);
       if (seq !== searchSeqRef.current) return;
 
-      if (directItems.length > 0) {
-        setSearchResults(directItems);
+      const combined = [...localItems, ...directItems];
+      if (combined.length > 0) {
+        setSearchResults(combined);
         setIsSearching(false);
         return;
       }
 
-      // 2. Fallback al catalogo locale/backend se OFF diretto non restituisce nulla o va in timeout
-      const res = await apiClient.get('/nutrition/food/search', { params: { q: trimmed } });
-      if (seq !== searchSeqRef.current) return;
-      const items = res.data?.data ?? res.data;
-      setSearchResults(Array.isArray(items) ? items : []);
+      // 2. Fallback al backend solo se collegati al server Docker
+      if (useAuthStore.getState().appMode === 'CLOUD_PAIRED') {
+        const res = await apiClient.get('/nutrition/food/search', { params: { q: trimmed } });
+        if (seq !== searchSeqRef.current) return;
+        const items = res.data?.data ?? res.data;
+        setSearchResults(Array.isArray(items) ? items : []);
+      } else {
+        setSearchResults([]);
+      }
     } catch {
       if (seq !== searchSeqRef.current) return;
       setSearchResults([]);
@@ -443,6 +472,7 @@ export function RecipeEditorModal({
     const normalizedIngredients: {
       foodItemId?: string;
       foodItemClientSideId?: string;
+      foodNameSnapshot?: string;
       quantity: number;
       unit: IngredientUnit;
     }[] = [];
@@ -457,6 +487,7 @@ export function RecipeEditorModal({
         ...(ing.foodItemId
           ? { foodItemId: ing.foodItemId }
           : { foodItemClientSideId: ing.foodItemClientSideId }),
+        foodNameSnapshot: ing.name,
         quantity: qty,
         unit: ing.unit,
       });
@@ -467,13 +498,33 @@ export function RecipeEditorModal({
 
     const nowIso = new Date().toISOString();
     const isEditMode = Boolean(editingRecipe?.id);
+    const isStandalone = useAuthStore.getState().appMode === 'STANDALONE';
     const hasPendingOfflineIngredients = normalizedIngredients.some((ing) => !ing.foodItemId);
 
     try {
       if (isEditMode) {
+        let localUpdated: any = null;
+        if (isDatabaseInitialized()) {
+          localUpdated = updateRecipe(String(editingRecipe.id), {
+            name: trimmedName,
+            defaultServings: parsedServings,
+            finishedWeightG: parsedCookedWeight,
+            notes: notes.trim() || null,
+            ingredients: normalizedIngredients,
+            syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+          });
+        }
+
+        if (isStandalone) {
+          await hapticFeedback.success();
+          onSaved(localUpdated, false);
+          onClose();
+          return;
+        }
+
         if (hasPendingOfflineIngredients) {
           setErrorMsg(
-            'Alcuni ingredienti sono stati aggiunti offline. Sincronizza prima di modificare questa ricetta.'
+            'Alcuni ingredienti sono stati aggiunti offline. Sincronizza prima di modificare sul server.'
           );
           return;
         }
@@ -491,17 +542,54 @@ export function RecipeEditorModal({
           })),
         };
 
-        const res = await apiClient.put(`/nutrition/recipes/${editingRecipe.id}`, updatePayload);
-        const envelope = res.data?.data ?? res.data;
-        const saved = envelope?.data ?? envelope;
+        try {
+          const targetServerId = localUpdated?.serverId || editingRecipe.serverId || editingRecipe.id;
+          const res = await apiClient.put(`/nutrition/recipes/${targetServerId}`, updatePayload);
+          const envelope = res.data?.data ?? res.data;
+          const saved = envelope?.data ?? envelope;
+          if (isDatabaseInitialized() && localUpdated) {
+            markRecipeSynced(localUpdated.id, saved?.id ?? targetServerId);
+          }
+          await hapticFeedback.success();
+          onSaved(saved ?? localUpdated, false);
+          onClose();
+          return;
+        } catch (putErr: any) {
+          const status = putErr?.response?.status;
+          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            throw putErr;
+          }
+          await hapticFeedback.success();
+          onSaved(localUpdated, true);
+          onClose();
+          return;
+        }
+      }
+
+      // Creazione nuova ricetta (SQLite-first, poi server se CLOUD_PAIRED)
+      const clientSideId = generateClientSideId();
+      let localCreated: any = null;
+      if (isDatabaseInitialized()) {
+        localCreated = createRecipe({
+          id: clientSideId,
+          clientSideId,
+          name: trimmedName,
+          defaultServings: parsedServings,
+          finishedWeightG: parsedCookedWeight,
+          notes: notes.trim() || null,
+          ingredients: normalizedIngredients,
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+      }
+
+      if (isStandalone) {
         await hapticFeedback.success();
-        onSaved(saved, false);
+        onSaved(localCreated, false);
         onClose();
         return;
       }
 
-      // Creazione nuova ricetta (online con fallback offline CREATE_RECIPE)
-      const clientSideId = generateClientSideId();
+      const apiIngredients = normalizedIngredients.map(({ foodNameSnapshot: _drop, ...rest }) => rest);
       const createPayload = {
         name: trimmedName,
         defaultServings: parsedServings,
@@ -509,7 +597,7 @@ export function RecipeEditorModal({
         notes: notes.trim() || undefined,
         clientSideId,
         clientUpdatedAt: nowIso,
-        ingredients: normalizedIngredients,
+        ingredients: apiIngredients,
       };
 
       if (!hasPendingOfflineIngredients) {
@@ -524,8 +612,11 @@ export function RecipeEditorModal({
           });
           const envelope = res.data?.data ?? res.data;
           const saved = envelope?.data ?? envelope;
+          if (isDatabaseInitialized() && saved?.id) {
+            markRecipeSynced(clientSideId, saved.id);
+          }
           await hapticFeedback.success();
-          onSaved(saved, false);
+          onSaved(saved ?? localCreated, false);
           onClose();
           return;
         } catch (postErr: any) {
@@ -542,7 +633,7 @@ export function RecipeEditorModal({
         .enqueueMutation('CREATE_RECIPE', createPayload, clientSideId);
 
       await hapticFeedback.success();
-      const offlinePreview = {
+      const offlinePreview = localCreated ?? {
         id: clientSideId,
         clientSideId,
         name: trimmedName,

@@ -16,9 +16,14 @@ describe('SyncService', () => {
         findFirst: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
+        update: vi.fn(),
+      },
+      progressMedia: {
+        findMany: vi.fn().mockResolvedValue([]),
       },
       user: {
-        findUnique: vi.fn(),
+        findUnique: vi.fn().mockResolvedValue(null),
+        update: vi.fn(),
       },
       userSettings: {
         findUnique: vi.fn().mockResolvedValue(null),
@@ -26,17 +31,27 @@ describe('SyncService', () => {
         upsert: vi.fn(),
       },
       workoutPlan: {
+        findUnique: vi.fn(),
+        findFirst: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
+        create: vi.fn(),
+        update: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      workoutDay: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       nutritionLog: {
         findUnique: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
+        update: vi.fn(),
       },
       workoutLog: {
         findUnique: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
+        update: vi.fn(),
       },
       workoutLogExercise: {
         create: vi.fn(),
@@ -54,18 +69,21 @@ describe('SyncService', () => {
         findFirst: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
+        update: vi.fn(),
       },
       mealSlot: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
+        update: vi.fn(),
       },
       recipe: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
+        update: vi.fn(),
       },
       recipeIngredient: {
         create: vi.fn(),
@@ -138,7 +156,7 @@ describe('SyncService', () => {
     const executedOrder: string[] = [];
 
     mockPrisma.measurement.findUnique.mockImplementation(async (query: any) => {
-      executedOrder.push(query.where.clientSideId);
+      executedOrder.push(query.where.userId_clientSideId.clientSideId);
       return null;
     });
     mockPrisma.measurement.create.mockResolvedValue({ id: 'srv' });
@@ -414,10 +432,17 @@ describe('SyncService', () => {
   });
 
   describe('Multi-tenant clientSideId & FK ownership & nullable macro guards', () => {
-    it('rejects foreign clientSideId collisions in CREATE_MEASUREMENT, CREATE_WORKOUT_LOG, and CREATE_DOCUMENT_TEXT', async () => {
-      mockPrisma.measurement.findUnique.mockResolvedValueOnce({ id: 'foreign-m', userId: 'user-2' });
-      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce({ id: 'foreign-w', userId: 'user-2' });
-      mockPrisma.userDocument.findUnique.mockResolvedValueOnce({ id: 'foreign-d', userId: 'user-2' });
+    it('scopes CREATE_MEASUREMENT, CREATE_WORKOUT_LOG, and CREATE_DOCUMENT_TEXT lookups strictly by composite userId_clientSideId', async () => {
+      mockPrisma.measurement.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.measurement.create.mockResolvedValueOnce({ id: 'm-user1' });
+
+      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.measurement.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      mockPrisma.user.findUnique.mockResolvedValueOnce({ birthDate: null });
+      mockPrisma.workoutLog.create.mockResolvedValueOnce({ id: 'w-user1' });
+
+      mockPrisma.userDocument.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.userDocument.create.mockResolvedValueOnce({ id: 'd-user1' });
 
       const res = await service.processBatchSync('user-1', [
         { id: 'c-1', type: MutationType.CREATE_MEASUREMENT, timestamp: '2026-10-21T10:00:00Z', payload: { weightKg: 75 } },
@@ -425,8 +450,16 @@ describe('SyncService', () => {
         { id: 'c-3', type: MutationType.CREATE_DOCUMENT_TEXT, timestamp: '2026-10-21T10:00:00Z', payload: { content: 'hi' } },
       ]);
 
-      expect(res.results.every((r) => r.status === 'FAILED')).toBe(true);
-      expect(res.results.every((r) => r.serverId === undefined)).toBe(true);
+      expect(res.results.every((r) => r.status === 'SYNCED')).toBe(true);
+      expect(mockPrisma.measurement.findUnique).toHaveBeenCalledWith({
+        where: { userId_clientSideId: { userId: 'user-1', clientSideId: 'c-1' } },
+      });
+      expect(mockPrisma.workoutLog.findUnique).toHaveBeenCalledWith({
+        where: { userId_clientSideId: { userId: 'user-1', clientSideId: 'c-2' } },
+      });
+      expect(mockPrisma.userDocument.findUnique).toHaveBeenCalledWith({
+        where: { userId_clientSideId: { userId: 'user-1', clientSideId: 'c-3' } },
+      });
     });
 
     it('fails CREATE_RECIPE when foodItemClientSideId does not resolve or foodItemId is unauthorized', async () => {
@@ -755,5 +788,501 @@ describe('SyncService', () => {
       expect(mockPrisma.userSettings.upsert).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('UPDATE_PROFILE (LWW & biological bounds)', () => {
+    it('updates heightCm, birthDate, sex, and lifestyleMultiplier when mutation is newer than user.updatedAt', async () => {
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        email: 'u1@harukaizen.dev',
+        heightCm: 175,
+        birthDate: new Date('1995-01-01'),
+        sex: 'M',
+        lifestyleMultiplier: 1.2,
+        updatedAt: new Date('2026-12-05T10:00:00.000Z'),
+        deletedAt: null,
+      });
+      mockPrisma.user.update.mockResolvedValueOnce({
+        id: 'user-1',
+        email: 'u1@harukaizen.dev',
+        heightCm: 180,
+        birthDate: new Date('1994-06-15'),
+        sex: 'M',
+        lifestyleMultiplier: 1.55,
+        updatedAt: new Date('2026-12-05T11:00:00.000Z'),
+      });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-profile-1',
+          type: MutationType.UPDATE_PROFILE,
+          timestamp: '2026-12-05T11:00:00.000Z',
+          payload: {
+            heightCm: 180,
+            birthDate: '1994-06-15',
+            sex: 'M',
+            lifestyleMultiplier: 1.55,
+          },
+        },
+      ]);
+
+      expect(res.results[0]).toEqual({
+        id: 'mut-profile-1',
+        status: 'SYNCED',
+        serverId: 'user-1',
+      });
+      expect(mockPrisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'user-1' },
+          data: {
+            heightCm: 180,
+            birthDate: new Date('1994-06-15'),
+            sex: 'M',
+            lifestyleMultiplier: 1.55,
+          },
+        }),
+      );
+    });
+
+    it('returns REJECTED_STALE with sanitized winner when mutation is older than user.updatedAt', async () => {
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        email: 'u1@harukaizen.dev',
+        heightCm: 178,
+        birthDate: new Date('1992-01-01'),
+        sex: 'F',
+        lifestyleMultiplier: 1.375,
+        updatedAt: new Date('2026-12-05T12:00:00.000Z'),
+        deletedAt: null,
+      });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-profile-stale',
+          type: MutationType.UPDATE_PROFILE,
+          timestamp: '2026-12-05T10:00:00.000Z',
+          payload: { heightCm: 165 },
+        },
+      ]);
+
+      expect(res.results[0].status).toBe('REJECTED_STALE');
+      expect(res.results[0].winner).toEqual({
+        id: 'user-1',
+        email: 'u1@harukaizen.dev',
+        heightCm: 178,
+        birthDate: new Date('1992-01-01'),
+        sex: 'F',
+        lifestyleMultiplier: 1.375,
+        updatedAt: new Date('2026-12-05T12:00:00.000Z'),
+      });
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects out-of-bounds heightCm, lifestyleMultiplier, invalid sex, future birthDate, and unrealistic age', async () => {
+      const invalidPayloads = [
+        { heightCm: 10 },
+        { heightCm: 350 },
+        { lifestyleMultiplier: 0.5 },
+        { lifestyleMultiplier: 3.2 },
+        { sex: 'OTHER' },
+        { birthDate: '2099-01-01' },
+        { birthDate: '1850-01-01' },
+        { birthDate: new Date().toISOString() },
+        {},
+      ];
+
+      for (let i = 0; i < invalidPayloads.length; i++) {
+        mockPrisma.user.findUnique.mockResolvedValueOnce({
+          id: 'user-1',
+          email: 'u1@harukaizen.dev',
+          updatedAt: new Date('2020-01-01T00:00:00.000Z'),
+          deletedAt: null,
+        });
+
+        const res = await service.processBatchSync('user-1', [
+          {
+            id: `mut-profile-bad-${i}`,
+            type: MutationType.UPDATE_PROFILE,
+            timestamp: '2026-12-05T11:00:00.000Z',
+            payload: invalidPayloads[i],
+          },
+        ]);
+
+        expect(res.results[0].status).toBe('FAILED');
+      }
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('CREATE_WORKOUT_PLAN & UPDATE_WORKOUT_PLAN', () => {
+    it('creates workout plan idempotently by clientSideId, verifies exercise visibility, and enforces single-active invariant', async () => {
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.exercise.findFirst.mockResolvedValueOnce({
+        id: 'ex-bench',
+        createdByUserId: null,
+      });
+      mockPrisma.workoutPlan.create.mockResolvedValueOnce({
+        id: 'plan-srv-1',
+        clientSideId: 'plan-cs-1',
+      });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'plan-cs-1',
+          type: MutationType.CREATE_WORKOUT_PLAN,
+          timestamp: '2026-12-06T10:00:00.000Z',
+          payload: {
+            name: 'Push Pull Legs',
+            isActive: true,
+            workoutDays: [
+              {
+                name: 'Push A',
+                orderIndex: 1,
+                exercises: [
+                  {
+                    exerciseId: 'ex-bench',
+                    orderIndex: 1,
+                    sets: 4,
+                    repsTarget: '6-8',
+                    weightTargetKg: 80,
+                    restSeconds: 120,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ]);
+
+      expect(res.results[0]).toEqual({
+        id: 'plan-cs-1',
+        status: 'SYNCED',
+        serverId: 'plan-srv-1',
+      });
+      expect(mockPrisma.workoutPlan.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'user-1', isActive: true },
+        data: { isActive: false },
+      });
+      expect(mockPrisma.workoutPlan.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          userId: 'user-1',
+          clientSideId: 'plan-cs-1',
+          name: 'Push Pull Legs',
+          isActive: true,
+        }),
+      });
+
+      // Duplicate retry returns ALREADY_SYNCED
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce({
+        id: 'plan-srv-1',
+        clientSideId: 'plan-cs-1',
+        userId: 'user-1',
+      });
+      const dupRes = await service.processBatchSync('user-1', [
+        {
+          id: 'plan-cs-1',
+          type: MutationType.CREATE_WORKOUT_PLAN,
+          timestamp: '2026-12-06T10:01:00.000Z',
+          payload: { name: 'Push Pull Legs' },
+        },
+      ]);
+      expect(dupRes.results[0]).toEqual({
+        id: 'plan-cs-1',
+        status: 'ALREADY_SYNCED',
+        serverId: 'plan-srv-1',
+      });
+    });
+
+    it('rejects foreign/unvisible exerciseId in CREATE_WORKOUT_PLAN without deactivating existing plans', async () => {
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.exercise.findFirst.mockResolvedValueOnce(null);
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'plan-cs-forbidden-ex',
+          type: MutationType.CREATE_WORKOUT_PLAN,
+          timestamp: '2026-12-06T10:00:00.000Z',
+          payload: {
+            name: 'Hijack Plan',
+            isActive: true,
+            workoutDays: [
+              {
+                name: 'Day 1',
+                exercises: [{ exerciseId: 'foreign-private-ex', sets: 3, repsTarget: '10', restSeconds: 60 }],
+              },
+            ],
+          },
+        },
+      ]);
+
+      expect(res.results[0].status).toBe('FAILED');
+      expect(mockPrisma.workoutPlan.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.workoutPlan.create).not.toHaveBeenCalled();
+    });
+
+    it('verifies ownership on UPDATE_WORKOUT_PLAN, rejects foreign owner, and replaces workoutDays', async () => {
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce({
+        id: 'plan-foreign',
+        userId: 'user-2',
+        deletedAt: null,
+      });
+
+      const forbiddenRes = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-upd-foreign',
+          type: MutationType.UPDATE_WORKOUT_PLAN,
+          timestamp: '2026-12-06T10:00:00.000Z',
+          payload: { planId: 'plan-foreign', name: 'Stolen' },
+        },
+      ]);
+      expect(forbiddenRes.results[0].status).toBe('FAILED');
+      expect(mockPrisma.workoutPlan.update).not.toHaveBeenCalled();
+
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce({
+        id: 'plan-own',
+        userId: 'user-1',
+        deletedAt: null,
+      });
+      mockPrisma.exercise.findFirst.mockResolvedValueOnce({
+        id: 'ex-squat',
+        createdByUserId: 'user-1',
+      });
+      mockPrisma.workoutPlan.update.mockResolvedValueOnce({
+        id: 'plan-own',
+        name: 'Updated Legs',
+      });
+
+      const okRes = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-upd-own',
+          type: MutationType.UPDATE_WORKOUT_PLAN,
+          timestamp: '2026-12-06T10:05:00.000Z',
+          payload: {
+            planId: 'plan-own',
+            name: 'Updated Legs',
+            isActive: true,
+            workoutDays: [
+              {
+                name: 'Legs',
+                orderIndex: 1,
+                exercises: [{ exerciseId: 'ex-squat', sets: 5, repsTarget: '5', restSeconds: 180 }],
+              },
+            ],
+          },
+        },
+      ]);
+
+      expect(okRes.results[0]).toEqual({
+        id: 'mut-upd-own',
+        status: 'SYNCED',
+        serverId: 'plan-own',
+      });
+      expect(mockPrisma.workoutPlan.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'user-1', isActive: true, id: { not: 'plan-own' } },
+        data: { isActive: false },
+      });
+      expect(mockPrisma.workoutDay.deleteMany).toHaveBeenCalledWith({
+        where: { workoutPlanId: 'plan-own' },
+      });
+      expect(mockPrisma.workoutPlan.update).toHaveBeenCalled();
+    });
+  });
+
+  describe('DELETE_RECORD (user-scoped soft-delete)', () => {
+    it('soft-deletes supported entity types by entityId or clientSideId scoped to userId', async () => {
+      mockPrisma.measurement.findUnique.mockResolvedValueOnce({
+        id: 'm-srv-1',
+        userId: 'user-1',
+        deletedAt: null,
+      });
+      mockPrisma.measurement.update.mockResolvedValueOnce({ id: 'm-srv-1' });
+
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce({
+        id: 'wp-srv-1',
+        userId: 'user-1',
+        deletedAt: null,
+      });
+      mockPrisma.workoutPlan.update.mockResolvedValueOnce({ id: 'wp-srv-1' });
+
+      mockPrisma.mealSlot.findUnique.mockResolvedValueOnce({
+        id: 'slot-srv-1',
+        userId: 'user-1',
+        deletedAt: null,
+      });
+      mockPrisma.mealSlot.update.mockResolvedValueOnce({ id: 'slot-srv-1' });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'del-m-1',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-06T11:00:00.000Z',
+          payload: { entityType: 'MEASUREMENT', entityId: 'm-srv-1' },
+        },
+        {
+          id: 'del-wp-1',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-06T11:01:00.000Z',
+          payload: { entityType: 'WORKOUT_PLAN', clientSideId: 'wp-cs-1' },
+        },
+        {
+          id: 'del-slot-1',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-06T11:02:00.000Z',
+          payload: { entityType: 'MEAL_SLOT', clientSideId: 'slot-cs-1' },
+        },
+      ]);
+
+      expect(res.results.map((r) => r.status)).toEqual(['SYNCED', 'SYNCED', 'SYNCED']);
+      expect(mockPrisma.measurement.update).toHaveBeenCalledWith({
+        where: { id: 'm-srv-1' },
+        data: { deletedAt: expect.any(Date) },
+      });
+      expect(mockPrisma.workoutPlan.findUnique).toHaveBeenCalledWith({
+        where: { userId_clientSideId: { userId: 'user-1', clientSideId: 'wp-cs-1' } },
+      });
+      expect(mockPrisma.workoutPlan.update).toHaveBeenCalledWith({
+        where: { id: 'wp-srv-1' },
+        data: { deletedAt: expect.any(Date), isActive: false },
+      });
+      expect(mockPrisma.mealSlot.update).toHaveBeenCalledWith({
+        where: { id: 'slot-srv-1' },
+        data: { deletedAt: expect.any(Date), isActive: false },
+      });
+    });
+
+    it('rejects deleting another user record or global FoodItem and rejects invalid entityType', async () => {
+      mockPrisma.foodItem.findUnique.mockResolvedValueOnce({
+        id: 'global-food-1',
+        userId: null,
+        deletedAt: null,
+      });
+      mockPrisma.recipe.findUnique.mockResolvedValueOnce({
+        id: 'foreign-recipe-1',
+        userId: 'user-2',
+        deletedAt: null,
+      });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'del-global-food',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-06T11:00:00.000Z',
+          payload: { entityType: 'FOOD_ITEM', entityId: 'global-food-1' },
+        },
+        {
+          id: 'del-foreign-recipe',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-06T11:01:00.000Z',
+          payload: { entityType: 'RECIPE', entityId: 'foreign-recipe-1' },
+        },
+        {
+          id: 'del-bad-entity',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-06T11:02:00.000Z',
+          payload: { entityType: 'USER', entityId: 'user-2' },
+        },
+      ]);
+
+      expect(res.results.every((r) => r.status === 'FAILED')).toBe(true);
+      expect(mockPrisma.foodItem.update).not.toHaveBeenCalled();
+      expect(mockPrisma.recipe.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('pullChanges userProfile, progressMedia & measurement fallback', () => {
+    it('returns sanitized userProfile, progressMedia metadata without filePath, and latest measurement fallback', async () => {
+      const userUpdatedAt = new Date('2026-12-06T09:00:00.000Z');
+      const mediaCreatedAt = new Date('2026-12-06T08:00:00.000Z');
+
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        email: 'u1@harukaizen.dev',
+        heightCm: 179,
+        birthDate: new Date('1994-02-02'),
+        sex: 'M',
+        lifestyleMultiplier: 1.55,
+        updatedAt: userUpdatedAt,
+        deletedAt: null,
+      });
+      mockPrisma.measurement.findMany.mockResolvedValueOnce([]);
+      mockPrisma.measurement.findFirst.mockResolvedValueOnce({
+        id: 'old-m-1',
+        weightKg: 76.2,
+        recordedAt: new Date('2025-01-10'),
+      });
+      mockPrisma.progressMedia.findMany.mockResolvedValueOnce([
+        {
+          id: 'pm-1',
+          userId: 'user-1',
+          clientSideId: 'cs-pm-1',
+          mediaUrl: 'uuid-1.png',
+          mediaType: 'image',
+          category: 'FRONT',
+          filePath: '/secret/server/path/uuid-1.png',
+          createdAt: mediaCreatedAt,
+          deletedAt: null,
+        },
+      ]);
+
+      const res = await service.pullChanges('user-1');
+      expect(res.changes.userProfile).toEqual({
+        id: 'user-1',
+        email: 'u1@harukaizen.dev',
+        heightCm: 179,
+        birthDate: new Date('1994-02-02'),
+        sex: 'M',
+        lifestyleMultiplier: 1.55,
+        updatedAt: userUpdatedAt,
+      });
+      expect(res.changes.measurements).toEqual([
+        { id: 'old-m-1', weightKg: 76.2, recordedAt: new Date('2025-01-10') },
+      ]);
+      expect(res.changes.progressMedia).toEqual([
+        {
+          id: 'pm-1',
+          userId: 'user-1',
+          clientSideId: 'cs-pm-1',
+          mediaUrl: 'uuid-1.png',
+          mediaType: 'image',
+          mimeType: 'image/png',
+          category: 'FRONT',
+          recordedAt: mediaCreatedAt,
+          createdAt: mediaCreatedAt,
+          deletedAt: null,
+        },
+      ]);
+      expect((res.changes.progressMedia[0] as any).filePath).toBeUndefined();
+    });
+
+    it('omits userProfile on delta pull when user.updatedAt <= sinceDate and includes it when newer', async () => {
+      const since = '2026-12-06T10:00:00.000Z';
+
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        email: 'u1@harukaizen.dev',
+        heightCm: 179,
+        birthDate: null,
+        sex: 'M',
+        lifestyleMultiplier: 1.2,
+        updatedAt: new Date('2026-12-06T09:00:00.000Z'),
+        deletedAt: null,
+      });
+      const olderRes = await service.pullChanges('user-1', since);
+      expect(olderRes.changes.userProfile).toBeNull();
+
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        email: 'u1@harukaizen.dev',
+        heightCm: 181,
+        birthDate: null,
+        sex: 'M',
+        lifestyleMultiplier: 1.4,
+        updatedAt: new Date('2026-12-06T10:05:00.000Z'),
+        deletedAt: null,
+      });
+      const newerRes = await service.pullChanges('user-1', since);
+      expect(newerRes.changes.userProfile?.heightCm).toBe(181);
+    });
+  });
 });
+
 

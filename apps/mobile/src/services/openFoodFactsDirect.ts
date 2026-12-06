@@ -244,9 +244,15 @@ export async function searchFoodsDirect(query: string): Promise<DirectOffFood[]>
 export async function syncOffFoodDeltaToBackend(
   food: SyncOffFoodDeltaInput
 ): Promise<SyncOffFoodDeltaResult> {
+  const { isDatabaseInitialized } = await import('../db/client');
+  const { markFoodSynced, upsertFoodItem } = await import('../db/repositories/foodRepository');
+  const { useAuthStore } = await import('../stores/authStore');
+
   const extId = String(food.externalId || food.barcode || '').trim();
   const clientSideId = extId ? `off_${extId}` : generateClientSideId();
   const nowIso = new Date().toISOString();
+  const appMode = useAuthStore.getState().appMode;
+  const isStandalone = appMode === 'STANDALONE';
 
   const baseName = food.name?.trim() || 'Alimento Open Food Facts';
   const displayName =
@@ -254,12 +260,57 @@ export async function syncOffFoodDeltaToBackend(
       ? `${baseName} - ${food.brand}`
       : baseName;
 
+  const calories100g = Math.max(0, Number(food.kcalPer100g ?? 0));
+  const protein100g = Math.max(0, Number(food.proteinPer100g ?? 0));
+  const carbs100g = Math.max(0, Number(food.carbsPer100g ?? 0));
+  const fat100g = Math.max(0, Number(food.fatPer100g ?? 0));
+  const fiber100g =
+    food.fiberPer100g !== undefined &&
+    food.fiberPer100g !== null &&
+    Number.isFinite(Number(food.fiberPer100g))
+      ? Math.max(0, Number(food.fiberPer100g))
+      : undefined;
+
+  let localSavedFood: any = undefined;
+  if (isDatabaseInitialized()) {
+    try {
+      localSavedFood = upsertFoodItem({
+        id: clientSideId,
+        clientSideId,
+        name: displayName,
+        brand: food.brand?.trim() || null,
+        barcode: extId || null,
+        calories100g,
+        protein100g,
+        carbs100g,
+        fat100g,
+        fiber100g: fiber100g ?? null,
+        source: food.source || 'OPEN_FOOD_FACTS',
+        externalId: extId || null,
+        fetchedAt: nowIso,
+        syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        clientUpdatedAt: nowIso,
+      });
+    } catch {
+      // Non-fatal if local cache upsert fails
+    }
+  }
+
+  if (isStandalone) {
+    return {
+      foodItemId: localSavedFood?.id || clientSideId,
+      clientSideId,
+      queuedOffline: false,
+      foodItem: localSavedFood,
+    };
+  }
+
   const apiPayload: Record<string, any> = {
     name: displayName,
-    calories100g: Math.max(0, Number(food.kcalPer100g ?? 0)),
-    protein100g: Math.max(0, Number(food.proteinPer100g ?? 0)),
-    carbs100g: Math.max(0, Number(food.carbsPer100g ?? 0)),
-    fat100g: Math.max(0, Number(food.fatPer100g ?? 0)),
+    calories100g,
+    protein100g,
+    carbs100g,
+    fat100g,
     source: food.source || 'OPEN_FOOD_FACTS',
     clientSideId,
     clientUpdatedAt: nowIso,
@@ -268,23 +319,27 @@ export async function syncOffFoodDeltaToBackend(
   if (extId) {
     apiPayload.barcode = extId;
   }
-  if (
-    food.fiberPer100g !== undefined &&
-    food.fiberPer100g !== null &&
-    Number.isFinite(Number(food.fiberPer100g))
-  ) {
-    apiPayload.fiber100g = Math.max(0, Number(food.fiberPer100g));
+  if (fiber100g !== undefined) {
+    apiPayload.fiber100g = fiber100g;
   }
 
   try {
     const res = await apiClient.post('/nutrition/food', apiPayload);
     const envelope = res.data?.data ?? res.data;
     const savedFood = envelope?.data ?? envelope?.winner ?? envelope;
+    const serverFoodId = typeof savedFood?.id === 'string' ? savedFood.id : undefined;
+    if (isDatabaseInitialized() && serverFoodId) {
+      try {
+        markFoodSynced(clientSideId, serverFoodId);
+      } catch {
+        // ignore
+      }
+    }
     return {
-      foodItemId: typeof savedFood?.id === 'string' ? savedFood.id : undefined,
+      foodItemId: serverFoodId || localSavedFood?.id,
       clientSideId,
       queuedOffline: false,
-      foodItem: savedFood,
+      foodItem: savedFood || localSavedFood,
     };
   } catch (err: any) {
     const status = err?.response?.status;
@@ -302,9 +357,10 @@ export async function syncOffFoodDeltaToBackend(
     );
 
     return {
-      foodItemId: undefined,
+      foodItemId: localSavedFood?.id,
       clientSideId,
       queuedOffline: true,
+      foodItem: localSavedFood,
     };
   }
 }

@@ -15,6 +15,12 @@ import {
 import Svg, { Path } from 'react-native-svg';
 import { useOfflineSyncStore, generateClientSideId } from '../../services/offlineSyncQueue';
 import { apiClient } from '../../services/api';
+import { isDatabaseInitialized } from '../../db/client';
+import {
+  createNutritionLog,
+  markNutritionLogSynced,
+} from '../../db/repositories/nutritionLogRepository';
+import { useAuthStore } from '../../stores/authStore';
 import { hapticFeedback } from '../../utils/haptics';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
 import { useExperienceModeStore } from '../../stores/experienceModeStore';
@@ -34,6 +40,7 @@ export interface QuickAddModalProps {
     mealType: 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK';
   }) => void;
   defaultMealType?: 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK';
+  defaultMealSlotId?: string | null;
 }
 
 function CloseIcon({ color, size = 16 }: { color: string; size?: number }) {
@@ -54,6 +61,7 @@ export function QuickAddModal({
   onClose,
   onSuccess,
   defaultMealType = 'LUNCH',
+  defaultMealSlotId = null,
 }: QuickAddModalProps) {
   const colors = useThemeColors();
   const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
@@ -131,12 +139,37 @@ export function QuickAddModal({
     const clientSideId = generateClientSideId();
     const nowIso = new Date().toISOString();
     const foodName = name.trim() || 'Aggiunta rapida';
+    const isStandalone = useAuthStore.getState().appMode === 'STANDALONE';
 
-    const payload = {
+    if (isDatabaseInitialized()) {
+      try {
+        createNutritionLog({
+          id: clientSideId,
+          clientSideId,
+          mealSlotId: defaultMealSlotId ?? null,
+          loggedAt: nowIso,
+          mealType,
+          entryType: 'QUICK_ADD',
+          customFoodName: foodName,
+          quantityG: 100,
+          caloriesConsumed: Math.round(calNum),
+          proteinConsumed: protNum,
+          carbsConsumed: carbsNum,
+          fatConsumed: fatsNum,
+          fiberConsumed: fiberNum,
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+      } catch (dbErr) {
+        console.warn('[QuickAddModal] Errore salvataggio SQLite:', dbErr);
+      }
+    }
+
+    const payload: Record<string, any> = {
       clientSideId,
       clientUpdatedAt: nowIso,
       loggedAt: nowIso,
       mealType,
+      entryType: 'QUICK_ADD',
       customFoodName: foodName,
       caloriesConsumed: Math.round(calNum),
       proteinConsumed: protNum,
@@ -145,25 +178,35 @@ export function QuickAddModal({
       fiberConsumed: fiberNum,
       quantityG: 100,
     };
+    if (defaultMealSlotId) {
+      payload.mealSlotId = defaultMealSlotId;
+    }
 
     try {
-      // 1. Tenta sincronizzazione immediata online
-      try {
-        await apiClient.post('/nutrition/logs', payload);
-      } catch (postErr: any) {
-        const status = postErr?.response?.status;
-        if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-          const msg =
-            postErr?.response?.data?.message ||
-            postErr?.response?.data?.error?.message ||
-            `Impossibile salvare il pasto (HTTP ${status}).`;
-          Alert.alert('Errore salvataggio', msg);
-          return;
+      if (!isStandalone) {
+        // 1. Tenta sincronizzazione immediata online
+        try {
+          const res = await apiClient.post('/nutrition/logs', payload);
+          const envelope = res?.data?.data ?? res?.data;
+          const serverId = typeof envelope?.id === 'string' ? envelope.id : null;
+          if (isDatabaseInitialized() && serverId) {
+            markNutritionLogSynced(clientSideId, serverId);
+          }
+        } catch (postErr: any) {
+          const status = postErr?.response?.status;
+          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            const msg =
+              postErr?.response?.data?.message ||
+              postErr?.response?.data?.error?.message ||
+              `Impossibile salvare il pasto (HTTP ${status}).`;
+            Alert.alert('Errore salvataggio', msg);
+            return;
+          }
+          // 2. Fallback offline-first: inserimento sicuro nella outbox queue con stesso clientSideId
+          await useOfflineSyncStore
+            .getState()
+            .enqueueMutation('CREATE_NUTRITION_LOG', payload, clientSideId);
         }
-        // 2. Fallback offline-first: inserimento sicuro nella outbox queue con stesso clientSideId
-        await useOfflineSyncStore
-          .getState()
-          .enqueueMutation('CREATE_NUTRITION_LOG', payload, clientSideId);
       }
 
       await hapticFeedback.success();

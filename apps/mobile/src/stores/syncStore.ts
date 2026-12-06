@@ -140,7 +140,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
         const startT = Date.now();
         try {
           const res = await apiClient.post(
-            '/workouts/logs',
+            '/workout/logs',
             {
               clientSyncId: workout.clientSyncId,
               workoutPlanId: workout.workoutPlanId,

@@ -19,6 +19,15 @@ import {
   resetDynamicApiBaseUrl,
 } from '../../src/config';
 import { apiClient, setAuthTokens } from '../../src/services/api';
+import {
+  clearUserOwnedLocalData,
+  mergeStandaloneToCloud,
+} from '../../src/services/offlineSyncQueue';
+import { isDatabaseInitialized } from '../../src/db/client';
+import { upsertLocalProfile } from '../../src/db/repositories/profileRepository';
+import { getSettings } from '../../src/db/repositories/settingsRepository';
+import { useAuthStore } from '../../src/stores/authStore';
+import { QrPairingModal } from '../../src/components/pairing/QrPairingModal';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { AltchaChallenge } from '../../src/components/auth/AltchaChallenge';
 import { solveAltcha, AltchaChallenge as IAltchaChallenge } from '../../src/utils/altchaSolver';
@@ -42,6 +51,7 @@ export default function MobileLoginScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [isFocusedEmail, setIsFocusedEmail] = useState(false);
   const [isFocusedPassword, setIsFocusedPassword] = useState(false);
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 
   // Impostazioni server locale
   const [isConfigDrawerOpen, setIsConfigDrawerOpen] = useState(false);
@@ -101,6 +111,34 @@ export default function MobileLoginScreen() {
   const [altchaPayload, setAltchaPayload] = useState<string>('');
   const [altchaResetKey, setAltchaResetKey] = useState<number>(0);
 
+  const finalizeAuthenticatedLogin = async (
+    token: string,
+    refreshToken: string | null,
+    user: { id?: string | null; email?: string | null; role?: string | null } | null,
+    replaceLocalData: boolean,
+  ) => {
+    if (replaceLocalData) {
+      await clearUserOwnedLocalData();
+    }
+    await setAuthTokens(token, refreshToken || null);
+    await useAuthStore.getState().setPairingIdentity(user?.id ?? null, user?.email ?? email.trim());
+    if (isDatabaseInitialized() && (user?.id || user?.email)) {
+      try {
+        upsertLocalProfile({
+          serverUserId: user?.id ?? null,
+          email: user?.email ?? email.trim(),
+          role: user?.role || 'USER',
+          syncStatus: 'SYNCED',
+        });
+      } catch {
+        // Defer to sync pull
+      }
+    }
+    await mergeStandaloneToCloud({ forceFullPull: true }).catch(() => undefined);
+    await hapticFeedback.success();
+    router.replace('/(tabs)');
+  };
+
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
       Alert.alert('Campi mancanti', 'Inserisci sia email che password.');
@@ -138,14 +176,41 @@ export default function MobileLoginScreen() {
       const resData = response.data?.data || response.data;
       const token = resData?.accessToken;
       const refreshToken = resData?.refreshToken;
+      const user = resData?.user ?? null;
       if (!token) {
         throw new Error('Nessun token di accesso ricevuto dal server.');
       }
 
-      await setAuthTokens(token, refreshToken || null);
-      await hapticFeedback.success();
+      const authState = useAuthStore.getState();
+      const existingPairedUserId =
+        authState.pairedUserId ??
+        (isDatabaseInitialized() ? getSettings().pairedUserId : null);
 
-      router.replace('/(tabs)');
+      if (existingPairedUserId && user?.id && existingPairedUserId !== user.id) {
+        Alert.alert(
+          'Account diverso rilevato',
+          `Questo telefono contiene dati collegati in precedenza a ${authState.pairedEmail || 'un altro account'}. Vuoi sostituire i dati locali con quelli del nuovo account oppure unirli?`,
+          [
+            { text: 'Annulla', style: 'cancel' },
+            {
+              text: 'Sostituisci dati',
+              style: 'destructive',
+              onPress: () => {
+                void finalizeAuthenticatedLogin(token, refreshToken || null, user, true);
+              },
+            },
+            {
+              text: 'Unisci dati',
+              onPress: () => {
+                void finalizeAuthenticatedLogin(token, refreshToken || null, user, false);
+              },
+            },
+          ],
+        );
+        return;
+      }
+
+      await finalizeAuthenticatedLogin(token, refreshToken || null, user, false);
     } catch (err: any) {
       const msg =
         err.response?.data?.message ||
@@ -160,6 +225,12 @@ export default function MobileLoginScreen() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleContinueStandalone = async () => {
+    await hapticFeedback.light();
+    await useAuthStore.getState().enterStandaloneMode();
+    router.replace('/(tabs)');
   };
 
   const handleToggleTheme = async () => {
@@ -285,6 +356,31 @@ export default function MobileLoginScreen() {
               <Text style={styles.switchAuthLink}>Crea account</Text>
             </Text>
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.qrShortcutBtn}
+            onPress={() => setIsQrModalOpen(true)}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.qrShortcutText}>Collega tramite QR (Da Web App)</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.standaloneShortcutBtn}
+            onPress={handleContinueStandalone}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.standaloneShortcutText}>
+              Inizia subito sul telefono (Senza server)
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.welcomeBackBtn}
+            onPress={() => router.replace('/(auth)/welcome')}
+          >
+            <Text style={styles.welcomeBackText}>← Torna alla scelta iniziale</Text>
+          </TouchableOpacity>
         </View>
 
         {/* Collapsible Server Config Drawer */}
@@ -382,6 +478,15 @@ export default function MobileLoginScreen() {
           </Text>
         </View>
       </ScrollView>
+
+      <QrPairingModal
+        visible={isQrModalOpen}
+        onClose={() => setIsQrModalOpen(false)}
+        initialServerUrl={serverUrlInput}
+        onPaired={() => {
+          router.replace('/(tabs)');
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -668,5 +773,43 @@ const createStyles = (colors: ThemeColors) =>
     footerSubtext: {
       color: colors.textDim,
       fontSize: 11,
+    },
+    qrShortcutBtn: {
+      marginTop: 12,
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: 14,
+      paddingVertical: 12,
+      alignItems: 'center',
+    },
+    qrShortcutText: {
+      color: colors.primary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    standaloneShortcutBtn: {
+      marginTop: 8,
+      backgroundColor: colors.cardContainer,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 14,
+      paddingVertical: 11,
+      alignItems: 'center',
+    },
+    standaloneShortcutText: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    welcomeBackBtn: {
+      marginTop: 10,
+      alignItems: 'center',
+      paddingVertical: 6,
+    },
+    welcomeBackText: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
     },
   });

@@ -18,7 +18,7 @@ const TypedStack: any = Stack;
 export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
-  const { isAuthenticated, isReady, initializeAuth } = useAuthStore();
+  const { isAuthenticated, appMode, isReady, initializeAuth } = useAuthStore();
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const notificationResponseListener = useRef<{ remove: () => void } | null>(null);
@@ -81,20 +81,25 @@ export default function RootLayout() {
     };
   }, [router, initializeAuth]);
 
-  // 3. Auth Guard reattivo: se l'utente non ha un token, reindirizza al login
+  // 3. AppMode Guard reattivo: UNBOARDED -> welcome, STANDALONE -> (tabs) (consentendo login/register per upgrade), CLOUD_PAIRED -> (tabs)
   useEffect(() => {
     if (!isReady) return;
 
     const inAuthGroup = segments[0] === '(auth)';
+    const currentAuthScreen = (segments as string[])[1];
 
-    if (!isAuthenticated && !inAuthGroup) {
-      // Non autenticato -> reindirizza alla schermata di login
-      router.replace('/(auth)/login');
-    } else if (isAuthenticated && inAuthGroup) {
-      // Autenticato -> reindirizza alla dashboard principale
-      router.replace('/(tabs)');
+    if (appMode === 'CLOUD_PAIRED' || isAuthenticated) {
+      if (inAuthGroup) {
+        router.replace('/(tabs)');
+      }
+    } else if (appMode === 'STANDALONE') {
+      if (inAuthGroup && currentAuthScreen === 'welcome') {
+        router.replace('/(tabs)');
+      }
+    } else if (!inAuthGroup) {
+      router.replace('/(auth)/welcome');
     }
-  }, [isReady, isAuthenticated, segments, router]);
+  }, [isReady, isAuthenticated, appMode, segments, router]);
 
   if (!isReady) {
     return (

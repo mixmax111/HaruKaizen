@@ -11,6 +11,8 @@ import {
   Check,
   Loader2,
   AlertCircle,
+  Smartphone,
+  QrCode,
 } from 'lucide-react';
 import {
   EXPERIENCE_MODE_METADATA,
@@ -20,6 +22,7 @@ import { useAuth } from '../../lib/auth-context';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 import { apiClient } from '../../lib/api';
 import { useQueryClient } from '@tanstack/react-query';
+import { MobilePairingModal } from '../pairing/MobilePairingModal';
 
 interface ProfileSettingsModalProps {
   isOpen: boolean;
@@ -75,9 +78,13 @@ function extractApiError(err: unknown, fallback: string): string {
 function ProfileSettingsDialog({
   onClose,
   initialWeight,
+  isPairingModalOpen,
+  onOpenPairing,
 }: {
   onClose: () => void;
   initialWeight?: number;
+  isPairingModalOpen: boolean;
+  onOpenPairing: () => void;
 }) {
   const { user, refreshProfile } = useAuth();
   const { experienceMode, setExperienceMode, isUpdating: isUpdatingMode } =
@@ -106,13 +113,13 @@ function ProfileSettingsDialog({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isSubmitting) {
+      if (event.key === 'Escape' && !isSubmitting && !isPairingModalOpen) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSubmitting, onClose]);
+  }, [isPairingModalOpen, isSubmitting, onClose]);
 
   // Calcolo dinamico dell'età
   const calculatedAge = useMemo(() => {
@@ -200,11 +207,11 @@ function ProfileSettingsDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-settings-title"
-        className="relative w-full max-w-lg bg-surface-container-low border border-outline-variant rounded-2xl shadow-xl overflow-hidden flex flex-col"
+        className="relative w-full max-w-lg max-h-[90vh] bg-surface-container-low border border-outline-variant rounded-2xl shadow-xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-outline-variant bg-surface-container/60">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-outline-variant bg-surface-container/60 shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-primary/10 text-primary border border-primary/20">
               <User className="w-5 h-5" />
@@ -233,7 +240,7 @@ function ProfileSettingsDialog({
         </div>
 
         {/* Content Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           {errorMessage && (
             <div className="p-3 rounded-xl bg-error-container border border-error/30 text-on-error-container flex items-center gap-2 text-xs font-medium">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -412,6 +419,31 @@ function ProfileSettingsDialog({
             </p>
           </div>
 
+          {/* Collegamento Smartphone (QR) */}
+          <div className="p-3.5 rounded-xl bg-surface-container border border-outline-variant flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2 rounded-xl bg-primary/10 text-primary border border-primary/20 shrink-0">
+                <Smartphone className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-sans text-xs font-semibold text-on-surface">
+                  App Mobile HaruKaizen
+                </p>
+                <p className="font-sans text-[11px] text-on-surface-variant leading-relaxed">
+                  Associa il tuo smartphone inquadrando un QR Code temporaneo.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPairing}
+              className="px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container-high border border-outline-variant text-on-surface text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <QrCode className="w-3.5 h-3.5 text-primary shrink-0" />
+              <span>Collega Smartphone (QR)</span>
+            </button>
+          </div>
+
           {/* Footer Actions */}
           <div className="pt-4 border-t border-outline-variant flex items-center justify-end gap-2.5">
             <button
@@ -446,6 +478,31 @@ function ProfileSettingsDialog({
   );
 }
 
+function ProfileSettingsContainer({
+  onClose,
+  initialWeight,
+}: {
+  onClose: () => void;
+  initialWeight?: number;
+}) {
+  const [isPairingModalOpen, setIsPairingModalOpen] = useState(false);
+
+  return (
+    <>
+      <ProfileSettingsDialog
+        onClose={onClose}
+        initialWeight={initialWeight}
+        isPairingModalOpen={isPairingModalOpen}
+        onOpenPairing={() => setIsPairingModalOpen(true)}
+      />
+      <MobilePairingModal
+        isOpen={isPairingModalOpen}
+        onClose={() => setIsPairingModalOpen(false)}
+      />
+    </>
+  );
+}
+
 export function ProfileSettingsModal({
   isOpen,
   onClose,
@@ -454,6 +511,6 @@ export function ProfileSettingsModal({
   if (!isOpen) return null;
 
   return (
-    <ProfileSettingsDialog onClose={onClose} initialWeight={initialWeight} />
+    <ProfileSettingsContainer onClose={onClose} initialWeight={initialWeight} />
   );
 }

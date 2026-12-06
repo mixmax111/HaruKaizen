@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MediaService } from './media.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DiskStorageService } from './storage/disk-storage.service.js';
@@ -46,11 +46,14 @@ describe('MediaService', () => {
       buffer: Buffer.from('fake-image-content'),
     };
 
+    mockPrisma.progressMedia.findUnique.mockResolvedValueOnce(null);
     mockPrisma.progressMedia.create.mockResolvedValueOnce({
       id: 'media-1',
+      clientSideId: 'offline-sync-123',
       userId: 'user-1',
       mediaUrl: 'test-uuid-photo.jpg',
       mediaType: 'image',
+      category: 'FRONT',
     });
 
     mockPrisma.measurement.create.mockResolvedValueOnce({
@@ -64,13 +67,100 @@ describe('MediaService', () => {
       weightKg: 78.5,
       bodyFatPercentage: 14.2,
       clientSyncId: 'offline-sync-123',
+      category: 'FRONT',
     });
 
+    expect(mockPrisma.progressMedia.findUnique).toHaveBeenCalledWith({
+      where: {
+        userId_clientSideId: {
+          userId: 'user-1',
+          clientSideId: 'offline-sync-123',
+        },
+      },
+    });
     expect(mockStorage.saveFile).toHaveBeenCalledWith(fakeFile);
-    expect(mockPrisma.progressMedia.create).toHaveBeenCalled();
+    expect(mockPrisma.progressMedia.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: 'user-1',
+        clientSideId: 'offline-sync-123',
+        category: 'FRONT',
+      }),
+    });
     expect(mockPrisma.measurement.create).toHaveBeenCalled();
     expect(result.clientSyncId).toBe('offline-sync-123');
+    expect(result.clientSideId).toBe('offline-sync-123');
     expect(result.measurement?.weightKg).toBe(78.5);
+  });
+
+  it('deduplicates idempotently via clientSideId without writing duplicate file on retry', async () => {
+    const fakeFile: UploadedFileDto = {
+      fieldname: 'file',
+      originalname: 'side-pose.jpg',
+      encoding: '7bit',
+      mimetype: 'image/jpeg',
+      size: 512,
+      buffer: Buffer.from('img'),
+    };
+
+    const existingRecord = {
+      id: 'media-existing',
+      userId: 'user-1',
+      clientSideId: 'cs-media-1',
+      mediaUrl: 'existing.jpg',
+      mediaType: 'image',
+      category: 'SIDE',
+    };
+    mockPrisma.progressMedia.findUnique.mockResolvedValueOnce(existingRecord);
+
+    const res = await service.uploadProgressPhoto('user-1', fakeFile, {
+      clientSideId: 'cs-media-1',
+      category: 'SIDE',
+      weightKg: 80,
+    });
+
+    expect(mockStorage.saveFile).not.toHaveBeenCalled();
+    expect(mockPrisma.progressMedia.create).not.toHaveBeenCalled();
+    expect(mockPrisma.measurement.create).not.toHaveBeenCalled();
+    expect(res).toEqual({
+      media: existingRecord,
+      measurement: null,
+      clientSideId: 'cs-media-1',
+      clientSyncId: 'cs-media-1',
+      deduplicated: true,
+    });
+  });
+
+  it('cleans up saved file and returns existing record on concurrent P2002 race', async () => {
+    const fakeFile: UploadedFileDto = {
+      fieldname: 'file',
+      originalname: 'back-pose.jpg',
+      encoding: '7bit',
+      mimetype: 'image/jpeg',
+      size: 512,
+      buffer: Buffer.from('img'),
+    };
+    const existingRecord = {
+      id: 'media-race-winner',
+      userId: 'user-1',
+      clientSideId: 'cs-race-1',
+      mediaUrl: 'winner.jpg',
+      mediaType: 'image',
+      category: 'BACK',
+    };
+
+    mockPrisma.progressMedia.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(existingRecord);
+    mockPrisma.progressMedia.create.mockRejectedValueOnce({ code: 'P2002' });
+
+    const res = await service.uploadProgressPhoto('user-1', fakeFile, {
+      clientSideId: 'cs-race-1',
+      category: 'BACK',
+    });
+
+    expect(mockStorage.deleteFile).toHaveBeenCalledWith('test-uuid-photo.jpg');
+    expect(res.media).toEqual(existingRecord);
+    expect((res as any).deduplicated).toBe(true);
   });
 
   it('should retrieve latest photo for Ghosting Camera', async () => {
@@ -84,3 +174,4 @@ describe('MediaService', () => {
     expect(latest?.id).toBe('latest-media');
   });
 });
+

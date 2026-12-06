@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|---|
 | **Sprint 0** | Prep | Prep / Docs | `M0` | Consolidate `feat/docker-sync-parity` -> `main` (`25c7c46`), update `README*`/`ROADMAP`/`CONTRIBUTING`/`.gitignore`, create `full-development-plan-objective.md` & `docs/sprints/` | **`DONE`** | [`sprint-00.md`](sprint-00.md) |
 | **Sprint 1** | Block 1 | Dev | `M1` | `experienceMode` (`Simple ↔ Avanzata`) across Shared/Prisma/API/Web/Mobile + `expo-sqlite` FTS5 core + `expo-secure-store` + `expo-dev-client` / `eas.json` | **`DONE`** | [`sprint-01.md`](sprint-01.md) |
-| **Sprint 2** | Block 1 | Dev | `M2` | Zero-server Mobile Standalone mode (0 mocks) + Web -> Mobile QR Code Pairing + bidirectional merge + `ProgressMedia` / `@@unique([userId, clientSideId])` migration | `PLANNED` | `sprint-02.md` *(pending)* |
+| **Sprint 2** | Block 1 | Dev | `M2` | Zero-server Mobile Standalone mode (0 mocks) + Web -> Mobile QR Code Pairing + bidirectional merge + `ProgressMedia` / `@@unique([userId, clientSideId])` migration | **`DONE`** | [`sprint-02.md`](sprint-02.md) |
 | **Sprint 3** | Block 1 | **Debug #1** | `M3` / `M4` | Zero ESLint/oxlint errors, close remaining `BUGS/` + `NEW-01..07`, fix CI `SHADOW_DATABASE_URL`, SQLite/Sync tests, API E2E + Playwright Web E2E vs Docker | `PLANNED` | `sprint-03-debug.md` *(pending)* |
 | **Sprint 4** | Block 2 | Dev | `M5` | Nutrition V2 (2s fast logging: Favorites, Recents, Copy meal/day, AI) + Adaptive TDEE V2 + Workout/Rest Day V3 | `PLANNED` | `sprint-04.md` *(deferred)* |
 | **Sprint 5** | Block 2 | Dev | `M6` | Nutrition Health Hub — Hydration tracking, ~18 Micronutrients (`JSONB`, `ADVANCED`), Italian CREA/INRAN catalog | `PLANNED` | `sprint-05.md` *(deferred)* |
@@ -36,7 +36,7 @@
 
 ---
 
-## 3. Verified Live Baseline Counters (`feat/block-1-standalone-sync`, Post-Sprint 1)
+## 3. Verified Live Baseline Counters (`feat/block-1-standalone-sync`, Post-Sprint 2)
 
 ### 3.1 `BUGS/` Audit & Regression Burndown
 
@@ -50,23 +50,23 @@
   - `04-08` (`apps/web/components/auth/login-form.tsx` & `register-form.tsx` missing `!showSplash` redirect guard)
   - `04-10` (`apps/web/lib/altcha-solver.ts` & `apps/mobile/src/utils/altchaSolver.ts` non-UTF-8 `charCodeAt`/`btoa`)
   - `05b-10` (`apps/web/components/nutrition/CreateRecipeModal.tsx` un-debounced search, non-whitelisted `customFoodName`, no reset)
-- **Newly Discovered Regressions on `bf8ff84` / `25c7c46`** (`5` open, `2` closed in Sprint 1):
+- **Newly Discovered Regressions on `bf8ff84` / `25c7c46`** (`2` open, `5` closed across Sprints 1–2):
   - **`NEW-01` (P0)**: `apps/api/src/nutrition/food/food.controller.ts` passes `req.user.id` (`undefined` because `JwtStrategy` returns `sub`), breaking user-scoped food creation (`POST /nutrition/food`), CoW, restore, and private reads.
-  - **`NEW-02` (P1)**: `apps/mobile/app/(tabs)/index.tsx` & `profile.tsx` call `POST /auth/logout` without forwarding `refreshToken`, leaving Redis `auth:rt:${jti}` unrevoked.
-  - **`NEW-03` (P1)**: `apps/mobile/app/(tabs)/workout.tsx` coerces `"80kg"` strings with `Number(...)` -> `NaN` when `weightTargetKg` is absent.
+  - **`NEW-02` (P1 — FIXED Sprint 2)**: `apps/mobile/app/(tabs)/index.tsx` & `profile.tsx` forward `refreshToken` on `POST /auth/logout` so Redis revokes `auth:rt:${jti}` cleanly (verified + hardened further in Sprint 3).
+  - **`NEW-03` (P1 — FIXED Sprint 2)**: `apps/mobile/app/(tabs)/workout.tsx` & `workoutRepository.ts` parse `"80kg"` safely via `parsePrescribedWeightKg` instead of `NaN`.
   - **`NEW-04` (P2 — FIXED Sprint 1)**: All 7 `Math.random()` ID generators across `apps/mobile` replaced with `expo-crypto` `randomUUID()` via `src/utils/uuid.ts`.
-  - **`NEW-05` (P2)**: `schema.prisma` uses global `@unique clientSideId` on `Measurement`, `WorkoutLog`, `WorkoutLogSet`, `UserDocument`, omits `ProgressMedia.clientSideId`/`category`, and defaults `UserSettings.isDarkMode` to `true` (targeted Sprint 2).
-  - **`NEW-06` (P2)**: Remaining Web ESLint errors (`70E/8W`), API `oxlint` warnings (`10W`), empty Web Playwright stubs, and starter API E2E stub (targeted Sprint 3).
+  - **`NEW-05` (P2 — FIXED Sprint 2)**: Formal migration `20261206231800_add_progress_media_sync_and_scoped_client_ids` adds `ProgressMedia.clientSideId`/`category` and switches `clientSideId` to composite `@@unique([userId, clientSideId])` (with `WorkoutLogSet.clientSideId` scoped via `workoutLogId` check in `SyncService`).
+  - **`NEW-06` (P2)**: Remaining Web ESLint errors, API `oxlint` warnings (`10W`), Mobile ESLint cleanup, empty Web Playwright stubs, and starter API E2E stub (targeted Sprint 3).
   - **`NEW-07` (P2 — FIXED Sprint 1)**: `apps/mobile/app.json` updated to `userInterfaceStyle: "automatic"`, Washi `#F7F5F0` splash/icon, `expo-sqlite` FTS5 + `expo-secure-store` + `expo-notifications` + `expo-dev-client`, `expo-camera` `recordAudioAndroid: false`, and pruned `RECORD_AUDIO`/legacy storage permissions.
 
 ### 3.2 Lint & TypeScript Baseline
 
 | Check / Workspace | Errors | Warnings | Notes |
 |---|---:|---:|---|
-| **Web ESLint** (`npm run lint --workspace=web`) | **70** | **8** | 78 total problems (improved `-5E` from `75E/8W`; Sprint 3 target: `0E/0W`) |
-| **API `oxlint`** (`npm run lint --workspace=api`) | **0** | **10** | 157 files checked; 10 pre-existing `no-unused-vars` warnings (Sprint 3 target: `0E/0W`) |
-| **Mobile ESLint** (`eslint-config-expo/flat` probe) | **13** | **9** | Unconfigured (`no eslint.config.js` committed yet; `-2W` via `syncTracer.ts` BOM removal & `api.ts` named `createAxios` import; `0E/0W` on newly authored Sprint 1 files and modified auth files `api.ts`, `authStore.ts`, `secureTokenStorage.ts`, `secureTokenStorage.spec.ts`, `api.spec.ts`, and `0` new diagnostics in modified files, with pre-existing diagnostics retained in 6 modified + 4 unmodified files; Sprint 3 target: commit config & `0E/0W`) |
-| **No-Disabled-Tests** (`npm run lint:no-disabled-tests`) | **0** | **0** | 310 files checked (`vitest/no-disabled-tests`, `jest/no-disabled-tests`) |
+| **Web ESLint** (`npm run lint --workspace=web`) | **70** | **8** | 78 total problems (Sprint 2 added files report `0E/0W`; Sprint 3 target: `0E/0W`) |
+| **API `oxlint`** (`npm run lint --workspace=api`) | **0** | **10** | 159 files checked; 10 pre-existing `no-unused-vars` warnings (Sprint 3 target: `0E/0W`) |
+| **Mobile ESLint** (`eslint-config-expo/flat` probe) | **13** | **9** | Unconfigured (`no eslint.config.js` committed yet; Sprint 3 target: commit config & `0E/0W`) |
+| **No-Disabled-Tests** (`npm run lint:no-disabled-tests`) | **0** | **0** | 327 files checked (`vitest/no-disabled-tests`, `jest/no-disabled-tests`) |
 | **Shared `tsc`** (`packages/shared/tsconfig.json`) | **0** | — | Clean |
 | **API Build `tsc`** (`apps/api/tsconfig.build.json`) | **0** | — | Clean |
 | **API Full `tsc`** (`apps/api/tsconfig.json`) | **22** | — | Solely in test files (`20x TS18048` in `conta-calorie-puro-integration.spec.ts`, `1x TS2554` `exercises.controller.spec.ts`, `1x TS2307` `test/app.e2e-spec.ts`; Sprint 3 target: `0`) |
@@ -78,10 +78,10 @@
 | Suite / Pipeline | Status | Verified Counts |
 |---|---|---|
 | **`@harukaizen/shared` (Vitest)** | **PASS** | **5 files, 64 / 64 passed** (`timer-machine` 23, `expenditure` 17, `eligibility` 12, `weight` 8, `experience-mode` 4) |
-| **`apps/api` Full Vitest (Unit + Live Docker PG17)** | **PASS** | **37 files, 220 / 220 passed** (`33` unit files + `4` live DB integration suites: `conta-calorie-puro-integration` 15, `workout-plans.integration` 5, `set-type.integration` 4, `dedup-global-foods.migration` 1) |
+| **`apps/api` Full Vitest (Unit + Live Docker PG17)** | **PASS** | **38 files, 240 / 240 passed** (`33` unit files + `5` live DB integration suites: `sync.integration` 1, `conta-calorie-puro-integration` 15, `workout-plans.integration` 5, `set-type.integration` 4, `dedup-global-foods.migration` 1) |
 | **`apps/api` E2E (`vitest.config.e2e.ts`)** | **STUB** | **1 starter stub** (`app.e2e-spec.ts`; real Docker E2E suite in Sprint 3) |
-| **`apps/mobile` Vitest (`vitest.config.mts`)** | **PASS** | **6 files, 60 / 60 passed** (`db.spec.ts` 13, `experienceModeStore.spec.ts` 4, `offlineSyncQueue.spec.ts` 9, `secureTokenStorage.spec.ts` 24, `api.spec.ts` 9, `uuid.spec.ts` 1) |
-| **Prisma Migrations (`harukaizen-db` PG17)** | **PASS** | **3 migrations** (`0_init`, `add_calorie_model_v2`, `20261205214113_add_experience_mode`), `0` drift |
+| **`apps/mobile` Vitest (`vitest.config.mts`)** | **PASS** | **9 files, 75 / 75 passed** (`mergeSync.spec.ts` 1, `db.spec.ts` 13, `repositories.spec.ts` 6, `experienceModeStore.spec.ts` 4, `offlineSyncQueue.spec.ts` 9, `secureTokenStorage.spec.ts` 24, `api.spec.ts` 9, `pairingUri.spec.ts` 8, `uuid.spec.ts` 1) |
+| **Prisma Migrations (`harukaizen-db` PG17)** | **PASS** | **4 migrations** (`0_init`, `add_calorie_model_v2`, `20261205214113_add_experience_mode`, `20261206231800_add_progress_media_sync_and_scoped_client_ids`), `0` drift |
 | **Playwright Web E2E** | **STUB** | **0 specs** (`playwright.config.ts` & `e2e/smoke.spec.ts` are 0-byte files; Sprint 3) |
 | **Maestro Mobile E2E** | **PLANNED** | **0 flows** (Sprint 9 & Sprint 12) |
 | **GitHub Actions (`.github/workflows/ci.yml`)** | **FAILING** | Fails at `prisma migrate diff` (`P1001`: missing `SHADOW_DATABASE_URL` on port `5433` — fix scheduled Sprint 3) |

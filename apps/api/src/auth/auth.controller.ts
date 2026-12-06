@@ -2,13 +2,16 @@ import {
   Controller,
   Post,
   Get,
+  Delete,
   Body,
+  Param,
   Req,
   Res,
   HttpCode,
   HttpStatus,
   UseGuards,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -16,6 +19,7 @@ import { AuthService } from './auth.service.js';
 import { AltchaService } from './altcha.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
+import { PairingExchangeDto } from './dto/pairing.dto.js';
 import { Public } from '../common/decorators/public.decorator.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { AuthGuard } from '@nestjs/passport';
@@ -98,6 +102,39 @@ export class AuthController {
     await this.authService.logout(refreshToken);
     this.clearRefreshCookie(res);
     return { message: 'Logout eseguito con successo.' };
+  }
+
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @Post('pairing/create')
+  @HttpCode(HttpStatus.CREATED)
+  async createPairing(@CurrentUser() user: JwtPayload) {
+    return this.authService.createPairing(user);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('pairing/exchange')
+  @HttpCode(HttpStatus.OK)
+  async exchangePairing(
+    @Body() dto: PairingExchangeDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.exchangePairing(dto.code);
+    this.setRefreshCookie(res, result.refreshToken);
+    return {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      user: result.user,
+    };
+  }
+
+  @Delete('pairing/:id')
+  @HttpCode(HttpStatus.OK)
+  async revokePairing(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.authService.revokePairing(user.sub, id);
   }
 
   private isHttpsCookie(): boolean {

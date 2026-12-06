@@ -1,6 +1,6 @@
 import type { SQLiteExecutor } from './client';
 
-export const CURRENT_DB_VERSION = 1;
+export const CURRENT_DB_VERSION = 2;
 
 export const CORE_TABLE_NAMES = [
   'local_profile',
@@ -399,6 +399,18 @@ CREATE INDEX IF NOT EXISTS idx_progress_media_captured ON local_progress_media(c
 CREATE INDEX IF NOT EXISTS idx_outbox_status_created ON outbox_mutations(status, created_at);
 `;
 
+function ensureColumnExists(
+  db: SQLiteExecutor,
+  tableName: string,
+  columnName: string,
+  columnDefinition: string,
+): void {
+  const columns = db.getAllSync<{ name: string }>(`PRAGMA table_info(${tableName});`);
+  if (!columns.some((c) => c.name === columnName)) {
+    db.execSync(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDefinition};`);
+  }
+}
+
 export function getUserVersion(db: SQLiteExecutor): number {
   const row = db.getFirstSync<{ user_version: number }>('PRAGMA user_version;');
   return Number(row?.user_version ?? 0);
@@ -418,6 +430,17 @@ export function runMigrations(db: SQLiteExecutor): number {
     if (versionInTxn < 1) {
       db.execSync(V1_MIGRATION_SQL);
       db.execSync('PRAGMA user_version = 1;');
+    }
+    if (versionInTxn < 2) {
+      ensureColumnExists(
+        db,
+        'local_settings',
+        'app_mode',
+        "TEXT NOT NULL DEFAULT 'UNBOARDED' CHECK (app_mode IN ('UNBOARDED', 'STANDALONE', 'CLOUD_PAIRED'))",
+      );
+      ensureColumnExists(db, 'local_settings', 'paired_user_id', 'TEXT');
+      ensureColumnExists(db, 'local_settings', 'paired_email', 'TEXT');
+      db.execSync('PRAGMA user_version = 2;');
     }
   });
 

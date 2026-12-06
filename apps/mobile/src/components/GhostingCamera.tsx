@@ -19,13 +19,15 @@ import { hapticFeedback } from '../utils/haptics';
 import { BaselineSilhouetteGuide } from './BaselineSilhouetteGuide';
 import { ThemeColors, useThemeColors } from '../stores/themeStore';
 import { RefreshIcon, ScaleIcon } from './ZenIcons';
+import { getAccessToken } from '../services/api';
 
 // Cast per compatibilità typings React 18 e ReactNode in React Native
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const GhostSlider: any = Slider;
 
-interface GhostingCameraProps {
+export interface GhostingCameraProps {
   previousPhotoUri?: string | null;
+  previousPhotoHeaders?: Record<string, string>;
   category: 'FRONT' | 'SIDE' | 'BACK';
   onPhotoCaptured: (persistentUri: string, weightKg?: number) => void;
   onClose: () => void;
@@ -52,6 +54,7 @@ function CloseIcon({ color, size = 18 }: { color: string; size?: number }) {
 
 export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   previousPhotoUri,
+  previousPhotoHeaders,
   category,
   onPhotoCaptured,
   onClose,
@@ -63,6 +66,9 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   const [ghostOpacity, setGhostOpacity] = useState<number>(0.35);
   const [facing, setFacing] = useState<'front' | 'back'>('back');
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
+  const [authHeaders, setAuthHeaders] = useState<Record<string, string> | undefined>(
+    previousPhotoHeaders,
+  );
   const cameraRef = useRef<CameraView>(null);
 
   // Auto-Fade Slider: opacità dello slider che si riduce al 30% dopo 2s di inattività
@@ -76,6 +82,28 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   const [capturedTempUri, setCapturedTempUri] = useState<string | null>(null);
   const [weightInput, setWeightInput] = useState<string>('');
   const [isWeightModalVisible, setIsWeightModalVisible] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    if (previousPhotoHeaders) {
+      setAuthHeaders(previousPhotoHeaders);
+      return;
+    }
+    if (previousPhotoUri && /^https?:\/\//i.test(previousPhotoUri)) {
+      getAccessToken()
+        .then((tok) => {
+          if (active && tok) {
+            setAuthHeaders({ Authorization: `Bearer ${tok}` });
+          }
+        })
+        .catch(() => undefined);
+    } else {
+      setAuthHeaders(undefined);
+    }
+    return () => {
+      active = false;
+    };
+  }, [previousPhotoUri, previousPhotoHeaders]);
 
   useEffect(() => {
     if (showGuideTooltip) {
@@ -204,7 +232,7 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
         {previousPhotoUri ? (
           <View style={[StyleSheet.absoluteFill, { opacity: ghostOpacity }]} pointerEvents="none">
             <Image
-              source={{ uri: previousPhotoUri }}
+              source={authHeaders ? { uri: previousPhotoUri, headers: authHeaders } : { uri: previousPhotoUri }}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               cachePolicy="disk"

@@ -1,9 +1,17 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MutationType, OfflineMutationDto } from './dto/batch-sync.dto.js';
 import {
   CoachTone,
   DocumentCategory,
+  Sex,
+  calculateAge,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
   isExperienceMode,
@@ -13,6 +21,15 @@ import {
   calculateWorkoutExpenditure,
   BiomechanicalSetInput,
 } from '../workout/expenditure/biomechanical-expenditure.js';
+
+export type DeleteRecordEntityType =
+  | 'MEASUREMENT'
+  | 'NUTRITION_LOG'
+  | 'WORKOUT_LOG'
+  | 'WORKOUT_PLAN'
+  | 'RECIPE'
+  | 'MEAL_SLOT'
+  | 'FOOD_ITEM';
 
 export interface MutationResult {
   id: string;
@@ -27,8 +44,33 @@ export interface BatchSyncResponse {
   syncedAt: string;
 }
 
+export interface PullSyncUserProfile {
+  id: string;
+  email: string;
+  heightCm: number | null;
+  birthDate: Date | null;
+  sex: string | null;
+  lifestyleMultiplier: number;
+  updatedAt: Date;
+}
+
+export interface PullSyncProgressMedia {
+  id: string;
+  userId: string;
+  clientSideId: string | null;
+  mediaUrl: string;
+  mediaType: string;
+  mimeType: string;
+  category: string | null;
+  recordedAt: Date;
+  createdAt: Date;
+  deletedAt: Date | null;
+}
+
 export interface PullSyncChanges {
+  userProfile: PullSyncUserProfile | null;
   measurements: any[];
+  progressMedia: PullSyncProgressMedia[];
   workoutPlans: any[];
   workoutLogs: any[];
   mealSlots: any[];
@@ -80,7 +122,9 @@ export class SyncService {
     const initialCutoff = new Date(Date.now() - INITIAL_PULL_WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
     const [
-      measurements,
+      rawUser,
+      rawMeasurements,
+      rawProgressMedia,
       workoutPlans,
       workoutLogs,
       mealSlots,
@@ -89,12 +133,39 @@ export class SyncService {
       nutritionLogs,
       rawSettings,
     ] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          email: true,
+          heightCm: true,
+          birthDate: true,
+          sex: true,
+          lifestyleMultiplier: true,
+          updatedAt: true,
+          deletedAt: true,
+        },
+      }),
       this.prisma.measurement.findMany({
         where: deltaFilter
           ? { userId, ...deltaFilter }
           : { userId, deletedAt: null, recordedAt: { gte: initialCutoff } },
         orderBy: deltaFilter ? { updatedAt: 'asc' } : [{ recordedAt: 'desc' }, { createdAt: 'desc' }],
       }),
+      this.prisma.progressMedia
+        ? this.prisma.progressMedia.findMany({
+            where: sinceDate
+              ? {
+                  userId,
+                  OR: [
+                    { createdAt: { gt: sinceDate } },
+                    { deletedAt: { gt: sinceDate } },
+                  ],
+                }
+              : { userId, deletedAt: null },
+            orderBy: sinceDate ? { createdAt: 'asc' } : { createdAt: 'desc' },
+          })
+        : Promise.resolve([]),
       this.prisma.workoutPlan.findMany({
         where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
         include: {
@@ -162,6 +233,49 @@ export class SyncService {
           }),
     ]);
 
+    let measurements = rawMeasurements;
+    if (!sinceDate && measurements.length === 0) {
+      const latestFallback = await this.prisma.measurement.findFirst({
+        where: { userId, deletedAt: null },
+        orderBy: [{ recordedAt: 'desc' }, { createdAt: 'desc' }],
+      });
+      if (latestFallback) {
+        measurements = [latestFallback];
+      }
+    }
+
+    let userProfile: PullSyncUserProfile | null = null;
+    if (rawUser && !rawUser.deletedAt) {
+      if (!sinceDate || (rawUser.updatedAt && new Date(rawUser.updatedAt) > sinceDate)) {
+        userProfile = this.sanitizeUserProfile(rawUser);
+      }
+    }
+
+    const progressMedia: PullSyncProgressMedia[] = (rawProgressMedia ?? []).map((m: any) => {
+      const lowerUrl = typeof m.mediaUrl === 'string' ? m.mediaUrl.toLowerCase() : '';
+      const mimeType =
+        m.mediaType === 'video'
+          ? 'video/mp4'
+          : lowerUrl.endsWith('.png')
+          ? 'image/png'
+          : lowerUrl.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/jpeg';
+
+      return {
+        id: m.id,
+        userId: m.userId,
+        clientSideId: m.clientSideId ?? null,
+        mediaUrl: m.mediaUrl,
+        mediaType: m.mediaType,
+        mimeType,
+        category: m.category ?? null,
+        recordedAt: m.createdAt,
+        createdAt: m.createdAt,
+        deletedAt: m.deletedAt ?? null,
+      };
+    });
+
     const settings = rawSettings
       ? this.sanitizeSettings(rawSettings as Record<string, any>)
       : null;
@@ -169,7 +283,9 @@ export class SyncService {
     return {
       serverTimestamp,
       changes: {
+        userProfile,
         measurements,
+        progressMedia,
         workoutPlans,
         workoutLogs,
         mealSlots,
@@ -395,17 +511,23 @@ export class SyncService {
 
   private getMutationDependencyWeight(type: MutationType): number {
     switch (type) {
+      case MutationType.UPDATE_PROFILE:
       case MutationType.UPDATE_SETTINGS:
       case MutationType.CREATE_MEAL_SLOT:
       case MutationType.CREATE_FOOD_ITEM:
         return 1;
       case MutationType.CREATE_MEASUREMENT:
+      case MutationType.CREATE_WORKOUT_PLAN:
         return 2;
       case MutationType.CREATE_RECIPE:
+      case MutationType.UPDATE_WORKOUT_PLAN:
         return 3;
       case MutationType.CREATE_NUTRITION_LOG:
       case MutationType.CREATE_WORKOUT_LOG:
       case MutationType.CREATE_DOCUMENT_TEXT:
+        return 4;
+      case MutationType.DELETE_RECORD:
+        return 5;
       default:
         return 4;
     }
@@ -648,13 +770,15 @@ export class SyncService {
 
       case MutationType.CREATE_MEASUREMENT: {
         const existing = await this.prisma.measurement.findUnique({
-          where: { clientSideId },
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId,
+            },
+          },
         });
 
         if (existing) {
-          if (existing.userId !== userId) {
-            throw new ConflictException('Conflitto clientSideId: misurazione già associata a un altro utente.');
-          }
           return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existing.id };
         }
 
@@ -830,13 +954,15 @@ export class SyncService {
 
       case MutationType.CREATE_WORKOUT_LOG: {
         const existing = await this.prisma.workoutLog.findUnique({
-          where: { clientSideId },
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId,
+            },
+          },
         });
 
         if (existing) {
-          if (existing.userId !== userId) {
-            throw new ConflictException('Conflitto clientSideId: workout log già associato a un altro utente.');
-          }
           return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existing.id };
         }
 
@@ -1041,11 +1167,40 @@ export class SyncService {
           finalGrossCalories = null;
         }
 
+        let resolvedPlanId: string | undefined;
+        if (p.planId) {
+          const plan = await this.prisma.workoutPlan.findFirst({
+            where: {
+              id: String(p.planId),
+              deletedAt: null,
+              OR: [{ userId }, { isPublic: true }],
+            },
+          });
+          if (!plan) {
+            throw new ForbiddenException(`Scheda non trovata o non autorizzata (${p.planId}).`);
+          }
+          resolvedPlanId = plan.id;
+        } else if (p.planClientSideId) {
+          const plan = await this.prisma.workoutPlan.findUnique({
+            where: {
+              userId_clientSideId: {
+                userId,
+                clientSideId: String(p.planClientSideId),
+              },
+            },
+          });
+          if (!plan || plan.deletedAt) {
+            throw new BadRequestException(`Scheda offline non trovata (${p.planClientSideId}).`);
+          }
+          resolvedPlanId = plan.id;
+        }
+
         const created = await this.prisma.$transaction(async (tx) => {
           const log = await tx.workoutLog.create({
             data: {
               clientSideId,
               userId,
+              ...(resolvedPlanId && { planId: resolvedPlanId }),
               dayNameSnapshot: p.dayNameSnapshot || p.workoutName || 'Allenamento Offline',
               startedAt,
               finishedAt,
@@ -1071,7 +1226,7 @@ export class SyncService {
               const setData = exData.sets[sIdx];
               await tx.workoutLogSet.create({
                 data: {
-                  clientSideId: `${clientSideId}_set_${exIdx}_${sIdx}`,
+                  clientSideId: `${log.id}_set_${exIdx}_${sIdx}`,
                   workoutLogExerciseId: logEx.id,
                   orderIndex: setData.orderIndex,
                   setType: setData.setType as any,
@@ -1091,13 +1246,15 @@ export class SyncService {
 
       case MutationType.CREATE_DOCUMENT_TEXT: {
         const existing = await this.prisma.userDocument.findUnique({
-          where: { clientSideId },
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId,
+            },
+          },
         });
 
         if (existing) {
-          if (existing.userId !== userId) {
-            throw new ConflictException('Conflitto clientSideId: documento già associato a un altro utente.');
-          }
           return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existing.id };
         }
 
@@ -1153,8 +1310,586 @@ export class SyncService {
         return { id: clientSideId, status: 'SYNCED', serverId: updated.id };
       }
 
+      case MutationType.UPDATE_PROFILE: {
+        const existingUser = await this.prisma.user.findUnique({
+          where: { id: userId },
+          select: {
+            id: true,
+            email: true,
+            heightCm: true,
+            birthDate: true,
+            sex: true,
+            lifestyleMultiplier: true,
+            updatedAt: true,
+            deletedAt: true,
+          },
+        });
+
+        if (!existingUser || existingUser.deletedAt) {
+          throw new NotFoundException('Utente non trovato o disabilitato.');
+        }
+
+        if (existingUser.updatedAt && safeClientUpdatedAt < new Date(existingUser.updatedAt)) {
+          return {
+            id: clientSideId,
+            status: 'REJECTED_STALE',
+            winner: this.sanitizeUserProfile(existingUser),
+          };
+        }
+
+        const safePatch = this.buildValidatedProfilePatch(mutation.payload);
+
+        const updated = await this.prisma.user.update({
+          where: { id: userId },
+          data: safePatch,
+          select: {
+            id: true,
+            email: true,
+            heightCm: true,
+            birthDate: true,
+            sex: true,
+            lifestyleMultiplier: true,
+            updatedAt: true,
+          },
+        });
+
+        return { id: clientSideId, status: 'SYNCED', serverId: updated.id };
+      }
+
+      case MutationType.CREATE_WORKOUT_PLAN: {
+        const p = mutation.payload || {};
+        const planClientSideId =
+          typeof p.clientSideId === 'string' && p.clientSideId.trim()
+            ? p.clientSideId.trim()
+            : clientSideId;
+
+        const existing = await this.prisma.workoutPlan.findUnique({
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId: planClientSideId,
+            },
+          },
+        });
+
+        if (existing) {
+          return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existing.id };
+        }
+
+        const name = typeof p.name === 'string' ? p.name.trim() : '';
+        if (!name) {
+          throw new BadRequestException('Nome della scheda obbligatorio.');
+        }
+
+        const isActive = p.isActive !== undefined ? Boolean(p.isActive) : true;
+        const isPublic = p.isPublic !== undefined ? Boolean(p.isPublic) : false;
+        const rawDays = Array.isArray(p.workoutDays)
+          ? p.workoutDays
+          : Array.isArray(p.days)
+          ? p.days
+          : [];
+
+        const created = await this.prisma.$transaction(async (tx) => {
+          const resolvedDays = await this.resolveWorkoutPlanDays(tx, userId, rawDays);
+
+          if (isActive) {
+            await tx.workoutPlan.updateMany({
+              where: { userId, isActive: true },
+              data: { isActive: false },
+            });
+          }
+
+          return tx.workoutPlan.create({
+            data: {
+              userId,
+              clientSideId: planClientSideId,
+              name,
+              isActive,
+              isPublic,
+              workoutDays: {
+                create: resolvedDays,
+              },
+            },
+          });
+        });
+
+        return { id: clientSideId, status: 'SYNCED', serverId: created.id };
+      }
+
+      case MutationType.UPDATE_WORKOUT_PLAN: {
+        const p = mutation.payload || {};
+        const targetId = p.planId || p.id || p.serverId;
+        const targetClientSideId = p.planClientSideId || p.clientSideId;
+
+        let existing: any = null;
+        if (targetId) {
+          existing = await this.prisma.workoutPlan.findUnique({
+            where: { id: String(targetId) },
+          });
+        } else {
+          const lookupClientId =
+            typeof targetClientSideId === 'string' && targetClientSideId.trim()
+              ? targetClientSideId.trim()
+              : clientSideId;
+          existing = await this.prisma.workoutPlan.findUnique({
+            where: {
+              userId_clientSideId: {
+                userId,
+                clientSideId: lookupClientId,
+              },
+            },
+          });
+        }
+
+        if (!existing) {
+          throw new NotFoundException('Scheda di allenamento non trovata.');
+        }
+        if (existing.userId !== userId) {
+          throw new ForbiddenException('Non puoi modificare questa scheda.');
+        }
+        if (existing.deletedAt) {
+          throw new NotFoundException('Scheda di allenamento non trovata.');
+        }
+
+        if (p.name !== undefined && (typeof p.name !== 'string' || !p.name.trim())) {
+          throw new BadRequestException('Nome della scheda non valido.');
+        }
+
+        const hasDays = p.workoutDays !== undefined || p.days !== undefined;
+        const rawDays = Array.isArray(p.workoutDays)
+          ? p.workoutDays
+          : Array.isArray(p.days)
+          ? p.days
+          : [];
+
+        const updated = await this.prisma.$transaction(async (tx) => {
+          const resolvedDays = hasDays
+            ? await this.resolveWorkoutPlanDays(tx, userId, rawDays)
+            : undefined;
+
+          if (p.isActive === true) {
+            await tx.workoutPlan.updateMany({
+              where: { userId, isActive: true, id: { not: existing.id } },
+              data: { isActive: false },
+            });
+          }
+
+          if (hasDays) {
+            await tx.workoutDay.deleteMany({
+              where: { workoutPlanId: existing.id },
+            });
+          }
+
+          return tx.workoutPlan.update({
+            where: { id: existing.id },
+            data: {
+              ...(p.name !== undefined && { name: p.name.trim() }),
+              ...(p.isActive !== undefined && { isActive: Boolean(p.isActive) }),
+              ...(p.isPublic !== undefined && { isPublic: Boolean(p.isPublic) }),
+              ...(resolvedDays !== undefined && {
+                workoutDays: {
+                  create: resolvedDays,
+                },
+              }),
+            },
+          });
+        });
+
+        return { id: clientSideId, status: 'SYNCED', serverId: updated.id };
+      }
+
+      case MutationType.DELETE_RECORD: {
+        return this.handleDeleteRecord(userId, clientSideId, mutation.payload);
+      }
+
       default:
         throw new Error(`Tipo di mutazione non supportato: ${mutation.type}`);
     }
+  }
+
+  private sanitizeUserProfile(user: Record<string, any>): PullSyncUserProfile {
+    return {
+      id: user.id,
+      email: user.email,
+      heightCm: user.heightCm ?? null,
+      birthDate: user.birthDate ?? null,
+      sex: user.sex ?? null,
+      lifestyleMultiplier: user.lifestyleMultiplier ?? 1.2,
+      updatedAt: user.updatedAt,
+    };
+  }
+
+  private expectFiniteRange(
+    key: string,
+    value: unknown,
+    min: number,
+    max: number,
+    nullable = false,
+  ): number | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null && nullable) return null;
+    if (
+      value === null ||
+      (typeof value === 'string' && value.trim() === '') ||
+      typeof value === 'boolean' ||
+      Array.isArray(value)
+    ) {
+      throw new BadRequestException(`${key} fuori intervallo valido (${min}–${max}).`);
+    }
+    const num = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(num) || num < min || num > max) {
+      throw new BadRequestException(`${key} fuori intervallo valido (${min}–${max}).`);
+    }
+    return num;
+  }
+
+  private buildValidatedProfilePatch(payload: unknown): Record<string, unknown> {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new BadRequestException('Payload profilo non valido.');
+    }
+
+    const p = payload as Record<string, unknown>;
+    const data: Record<string, unknown> = {};
+
+    if (p.heightCm !== undefined) {
+      data.heightCm = this.expectFiniteRange('heightCm', p.heightCm, 50, 300, true);
+    }
+
+    if (p.birthDate !== undefined) {
+      if (p.birthDate === null) {
+        data.birthDate = null;
+      } else {
+        if (typeof p.birthDate !== 'string' || !p.birthDate.trim()) {
+          throw new BadRequestException('birthDate non valida.');
+        }
+        const parsedBirth = new Date(p.birthDate);
+        if (Number.isNaN(parsedBirth.getTime())) {
+          throw new BadRequestException('birthDate non valida.');
+        }
+        const now = new Date();
+        if (parsedBirth.getTime() > now.getTime()) {
+          throw new BadRequestException('birthDate non può essere nel futuro.');
+        }
+        const age = calculateAge(parsedBirth, now);
+        if (age < 10 || age > 120) {
+          throw new BadRequestException('birthDate fuori intervallo età valido (10–120 anni).');
+        }
+        data.birthDate = parsedBirth;
+      }
+    }
+
+    if (p.sex !== undefined) {
+      if (p.sex === null) {
+        data.sex = null;
+      } else if (p.sex !== Sex.MALE && p.sex !== Sex.FEMALE) {
+        throw new BadRequestException('sex non valido (valori consentiti: M, F).');
+      } else {
+        data.sex = p.sex;
+      }
+    }
+
+    if (p.lifestyleMultiplier !== undefined) {
+      data.lifestyleMultiplier = this.expectFiniteRange(
+        'lifestyleMultiplier',
+        p.lifestyleMultiplier,
+        1.0,
+        2.5,
+        false,
+      );
+    }
+
+    if (Object.keys(data).length === 0) {
+      throw new BadRequestException('Nessun campo profilo valido fornito.');
+    }
+
+    return data;
+  }
+
+  private async resolveWorkoutPlanDays(
+    tx: any,
+    userId: string,
+    rawDays: any[],
+  ): Promise<Array<{
+    name: string;
+    orderIndex: number;
+    dayOrder?: number;
+    exercises: {
+      create: Array<{
+        exerciseId: string;
+        orderIndex: number;
+        sets: number;
+        repsTarget: string;
+        weightTarget: string | null;
+        weightTargetKg: number | null;
+        rpeTarget: number | null;
+        restSeconds: number;
+        notes: string | null;
+      }>;
+    };
+  }>> {
+    const resolvedDays = [];
+
+    for (let dayIdx = 0; dayIdx < rawDays.length; dayIdx++) {
+      const day = rawDays[dayIdx] || {};
+      const dayName =
+        typeof day.name === 'string' && day.name.trim()
+          ? day.name.trim()
+          : `Giorno ${dayIdx + 1}`;
+      const dayOrderIndex = Number.isFinite(Number(day.orderIndex))
+        ? Math.max(0, Math.min(100, Math.round(Number(day.orderIndex))))
+        : dayIdx + 1;
+      const dayOrder =
+        day.dayOrder !== undefined &&
+        day.dayOrder !== null &&
+        Number.isFinite(Number(day.dayOrder))
+          ? Math.round(Number(day.dayOrder))
+          : undefined;
+
+      const rawExercises = Array.isArray(day.exercises) ? day.exercises : [];
+      const resolvedExercises = [];
+
+      for (let exIdx = 0; exIdx < rawExercises.length; exIdx++) {
+        const ex = rawExercises[exIdx] || {};
+        let resolvedExerciseId: string | undefined;
+
+        if (ex.exerciseId) {
+          const requestedId = String(ex.exerciseId);
+          const visibleExercise = await tx.exercise.findFirst({
+            where: {
+              id: requestedId,
+              deletedAt: null,
+              OR: [
+                { createdByUserId: null },
+                { isVerified: true },
+                { createdByUserId: userId },
+              ],
+            },
+          });
+
+          if (visibleExercise) {
+            resolvedExerciseId = visibleExercise.id;
+          } else if (typeof ex.exerciseName === 'string' && ex.exerciseName.trim()) {
+            const existingAny = await tx.exercise.findFirst({
+              where: { id: requestedId },
+            });
+            if (existingAny) {
+              throw new ForbiddenException(
+                `Esercizio non trovato o non autorizzato (${requestedId}).`,
+              );
+            }
+
+            const byName = await tx.exercise.findFirst({
+              where: {
+                name: { equals: ex.exerciseName.trim(), mode: 'insensitive' },
+                deletedAt: null,
+                OR: [
+                  { createdByUserId: null },
+                  { isVerified: true },
+                  { createdByUserId: userId },
+                ],
+              },
+            });
+
+            if (byName) {
+              resolvedExerciseId = byName.id;
+            } else if (typeof ex.category === 'string' && ex.category.trim()) {
+              const createdEx = await tx.exercise.create({
+                data: {
+                  name: ex.exerciseName.trim(),
+                  category: ex.category.trim().toUpperCase(),
+                  equipment: typeof ex.equipment === 'string' ? ex.equipment : null,
+                  defaultMetValue: Number.isFinite(Number(ex.defaultMetValue))
+                    ? Number(ex.defaultMetValue)
+                    : 5.0,
+                  createdByUserId: userId,
+                  isVerified: false,
+                },
+              });
+              resolvedExerciseId = createdEx.id;
+            } else {
+              throw new ForbiddenException(
+                `Esercizio non trovato o non autorizzato (${requestedId}).`,
+              );
+            }
+          } else {
+            throw new ForbiddenException(
+              `Esercizio non trovato o non autorizzato (${requestedId}).`,
+            );
+          }
+        } else if (typeof ex.exerciseName === 'string' && ex.exerciseName.trim()) {
+          const byName = await tx.exercise.findFirst({
+            where: {
+              name: { equals: ex.exerciseName.trim(), mode: 'insensitive' },
+              deletedAt: null,
+              OR: [
+                { createdByUserId: null },
+                { isVerified: true },
+                { createdByUserId: userId },
+              ],
+            },
+          });
+
+          if (byName) {
+            resolvedExerciseId = byName.id;
+          } else {
+            const createdEx = await tx.exercise.create({
+              data: {
+                name: ex.exerciseName.trim(),
+                category:
+                  typeof ex.category === 'string' && ex.category.trim()
+                    ? ex.category.trim().toUpperCase()
+                    : 'CHEST',
+                equipment: typeof ex.equipment === 'string' ? ex.equipment : null,
+                defaultMetValue: Number.isFinite(Number(ex.defaultMetValue))
+                  ? Number(ex.defaultMetValue)
+                  : 5.0,
+                createdByUserId: userId,
+                isVerified: false,
+              },
+            });
+            resolvedExerciseId = createdEx.id;
+          }
+        } else {
+          throw new BadRequestException('Esercizio della scheda privo di exerciseId.');
+        }
+
+        const sets = Number.isFinite(Number(ex.sets))
+          ? Math.max(1, Math.min(50, Math.round(Number(ex.sets))))
+          : 3;
+        const orderIndex = Number.isFinite(Number(ex.orderIndex))
+          ? Math.max(0, Math.min(100, Math.round(Number(ex.orderIndex))))
+          : exIdx + 1;
+        const restSeconds = Number.isFinite(Number(ex.restSeconds))
+          ? Math.max(0, Math.min(600, Math.round(Number(ex.restSeconds))))
+          : 90;
+        const weightTargetKg =
+          ex.weightTargetKg !== undefined &&
+          ex.weightTargetKg !== null &&
+          Number.isFinite(Number(ex.weightTargetKg))
+            ? Math.max(0, Math.min(1000, Number(ex.weightTargetKg)))
+            : null;
+        const rpeTarget =
+          ex.rpeTarget !== undefined &&
+          ex.rpeTarget !== null &&
+          Number.isFinite(Number(ex.rpeTarget))
+            ? Math.max(1, Math.min(10, Math.round(Number(ex.rpeTarget))))
+            : null;
+
+        if (!resolvedExerciseId) {
+          throw new BadRequestException('Esercizio della scheda non risolto.');
+        }
+
+        resolvedExercises.push({
+          exerciseId: resolvedExerciseId,
+          orderIndex,
+          sets,
+          repsTarget:
+            typeof ex.repsTarget === 'string' && ex.repsTarget.trim()
+              ? ex.repsTarget.trim()
+              : '8-12',
+          weightTarget:
+            typeof ex.weightTarget === 'string' && ex.weightTarget.trim()
+              ? ex.weightTarget.trim()
+              : null,
+          weightTargetKg,
+          rpeTarget,
+          restSeconds,
+          notes: typeof ex.notes === 'string' ? ex.notes : null,
+        });
+      }
+
+      resolvedDays.push({
+        name: dayName,
+        orderIndex: dayOrderIndex,
+        ...(dayOrder !== undefined && { dayOrder }),
+        exercises: {
+          create: resolvedExercises,
+        },
+      });
+    }
+
+    return resolvedDays;
+  }
+
+  private async handleDeleteRecord(
+    userId: string,
+    clientSideId: string,
+    payload: unknown,
+  ): Promise<MutationResult> {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new BadRequestException('Payload DELETE_RECORD non valido.');
+    }
+
+    const p = payload as Record<string, unknown>;
+    const entityType =
+      typeof p.entityType === 'string' ? p.entityType.trim().toUpperCase() : '';
+
+    const delegateMap: Record<DeleteRecordEntityType, any> = {
+      MEASUREMENT: this.prisma.measurement,
+      NUTRITION_LOG: this.prisma.nutritionLog,
+      WORKOUT_LOG: this.prisma.workoutLog,
+      WORKOUT_PLAN: this.prisma.workoutPlan,
+      RECIPE: this.prisma.recipe,
+      MEAL_SLOT: this.prisma.mealSlot,
+      FOOD_ITEM: this.prisma.foodItem,
+    };
+
+    const delegate = delegateMap[entityType as DeleteRecordEntityType];
+    if (!delegate) {
+      throw new BadRequestException(`entityType non valido per DELETE_RECORD: ${String(p.entityType ?? '')}`);
+    }
+
+    const rawEntityId = p.entityId ?? p.serverId ?? p.id;
+    const targetEntityId =
+      typeof rawEntityId === 'string' && rawEntityId.trim() ? rawEntityId.trim() : '';
+    const targetClientSideId =
+      typeof p.clientSideId === 'string' && p.clientSideId.trim() ? p.clientSideId.trim() : '';
+
+    if (!targetEntityId && !targetClientSideId) {
+      throw new BadRequestException('Specificare entityId o clientSideId per DELETE_RECORD.');
+    }
+
+    let record: any = null;
+    if (targetEntityId) {
+      record = await delegate.findUnique({
+        where: { id: targetEntityId },
+      });
+    }
+    if (!record && targetClientSideId) {
+      record = await delegate.findUnique({
+        where: {
+          userId_clientSideId: {
+            userId,
+            clientSideId: targetClientSideId,
+          },
+        },
+      });
+    }
+
+    if (!record) {
+      return { id: clientSideId, status: 'ALREADY_SYNCED' };
+    }
+
+    if (record.userId !== userId) {
+      throw new ForbiddenException('Non sei autorizzato ad eliminare questo record.');
+    }
+
+    if (record.deletedAt) {
+      return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: record.id };
+    }
+
+    const deleteData: Record<string, unknown> = {
+      deletedAt: new Date(),
+    };
+    if (entityType === 'WORKOUT_PLAN' || entityType === 'MEAL_SLOT') {
+      deleteData.isActive = false;
+    }
+
+    await delegate.update({
+      where: { id: record.id },
+      data: deleteData,
+    });
+
+    return { id: clientSideId, status: 'SYNCED', serverId: record.id };
   }
 }

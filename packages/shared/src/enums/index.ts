@@ -116,3 +116,33 @@ export enum ExperienceMode {
   SIMPLE   = 'SIMPLE',
   ADVANCED = 'ADVANCED',
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MOBILE STANDALONE & CLOUD PAIRING MODE
+// ─────────────────────────────────────────────────────────────────────────────
+
+export enum AppMode {
+  UNBOARDED    = 'UNBOARDED',
+  STANDALONE   = 'STANDALONE',
+  CLOUD_PAIRED = 'CLOUD_PAIRED',
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OFFLINE SYNC MUTATION TYPES
+// ─────────────────────────────────────────────────────────────────────────────
+
+export enum MutationType {
+  CREATE_MEASUREMENT   = 'CREATE_MEASUREMENT',
+  CREATE_MEAL_SLOT     = 'CREATE_MEAL_SLOT',
+  CREATE_FOOD_ITEM     = 'CREATE_FOOD_ITEM',
+  CREATE_RECIPE        = 'CREATE_RECIPE',
+  CREATE_NUTRITION_LOG = 'CREATE_NUTRITION_LOG',
+  CREATE_WORKOUT_LOG   = 'CREATE_WORKOUT_LOG',
+  CREATE_DOCUMENT_TEXT = 'CREATE_DOCUMENT_TEXT',
+  UPDATE_SETTINGS      = 'UPDATE_SETTINGS',
+  UPDATE_PROFILE       = 'UPDATE_PROFILE',
+  CREATE_WORKOUT_PLAN  = 'CREATE_WORKOUT_PLAN',
+  UPDATE_WORKOUT_PLAN  = 'UPDATE_WORKOUT_PLAN',
+  DELETE_RECORD        = 'DELETE_RECORD',
+}
+

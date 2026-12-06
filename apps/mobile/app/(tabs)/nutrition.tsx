@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   Platform,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { BarcodeScannerModal, ScannedFoodResult } from '../../src/components/BarcodeScannerModal';
@@ -18,6 +19,26 @@ import { QuickAddModal } from '../../src/components/nutrition/QuickAddModal';
 import { RecipeEditorModal } from '../../src/components/nutrition/RecipeEditorModal';
 import { generateClientSideId, useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
 import { apiClient } from '../../src/services/api';
+import { isDatabaseInitialized } from '../../src/db/client';
+import { listFoods, searchFoods } from '../../src/db/repositories/foodRepository';
+import {
+  listMealSlots,
+  upsertMealSlotsFromServer,
+} from '../../src/db/repositories/mealSlotRepository';
+import {
+  createNutritionLog,
+  getDailyNutritionSummary,
+  markNutritionLogSynced,
+  softDeleteNutritionLog,
+  upsertNutritionLogFromServer,
+} from '../../src/db/repositories/nutritionLogRepository';
+import {
+  listRecipes,
+  logRecipeServings,
+  softDeleteRecipe,
+  upsertRecipeFromServer,
+} from '../../src/db/repositories/recipeRepository';
+import { useAuthStore } from '../../src/stores/authStore';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { scheduleMealReminder } from '../../src/services/notificationService';
 import { searchFoodsDirect, syncOffFoodDeltaToBackend } from '../../src/services/openFoodFactsDirect';
@@ -28,16 +49,30 @@ import { CameraIcon, FlameIcon } from '../../src/components/ZenIcons';
 const RECENT_FOODS_KEY = '@harukaizen:recent_scanned_foods';
 const MAX_RECENT_FOODS = 15;
 
-// Target Nutrizionali di default (derivabili da TDEE)
-const NUTRITION_TARGETS = {
-  calories: 2250,
-  proteins: 160,
-  carbs: 240,
+interface DynamicNutritionTargets {
+  calories: number;
+  proteins: number;
+  carbs: number;
+  fats: number;
+  fiber: number;
+  profileIncomplete: boolean;
+  fiberDisplay: string;
+}
+
+const FALLBACK_TARGETS: DynamicNutritionTargets = {
+  calories: 2000,
+  proteins: 140,
+  carbs: 220,
   fats: 65,
+  fiber: 28,
+  profileIncomplete: true,
+  fiberDisplay: '0g',
 };
 
 interface LoggedFoodItem {
   id: string;
+  serverId?: string | null;
+  clientSideId?: string | null;
   name: string;
   brand?: string;
   grams: number;
@@ -117,6 +152,8 @@ export default function NutritionScreen() {
   const colors = useThemeColors();
   const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const appMode = useAuthStore((state) => state.appMode);
+  const isStandalone = appMode === 'STANDALONE';
 
   const [activeSegment, setActiveSegment] = useState<'DIARY' | 'RECIPES'>('DIARY');
 
@@ -138,6 +175,7 @@ export default function NutritionScreen() {
   const [recentFoods, setRecentFoods] = useState<ScannedFoodResult[]>([]);
   const [loggedItems, setLoggedItems] = useState<LoggedFoodItem[]>([]);
   const [mealSlots, setMealSlots] = useState<MealSlotOption[]>([]);
+  const [nutritionTargets, setNutritionTargets] = useState<DynamicNutritionTargets>(FALLBACK_TARGETS);
 
   // Stato Ricette
   const [recipes, setRecipes] = useState<any[]>([]);
@@ -151,14 +189,70 @@ export default function NutritionScreen() {
   const [recipeLogSlotId, setRecipeLogSlotId] = useState<string>('');
   const [isLoggingRecipe, setIsLoggingRecipe] = useState(false);
 
-  const loadTodayLogs = useCallback(async () => {
+  const refreshLocalDiaryAndTargets = useCallback(() => {
+    if (!isDatabaseInitialized()) return;
     try {
       const today = new Date().toISOString().split('T')[0];
-      const res = await apiClient.get(`/nutrition/logs?date=${today}`);
-      const logs = res.data?.data || res.data;
-      if (Array.isArray(logs)) {
+      const summary = getDailyNutritionSummary(today);
+      setNutritionTargets({
+        calories: summary.targets.calories,
+        proteins: summary.targets.proteinG,
+        carbs: summary.targets.carbsG,
+        fats: summary.targets.fatG,
+        fiber: summary.targets.fiberG,
+        profileIncomplete: summary.targets.profileIncomplete,
+        fiberDisplay: summary.consumed.fiberDisplay,
+      });
+
+      const allLocalLogs = [
+        ...summary.mealSlots.flatMap((slot) => slot.logs),
+        ...summary.unassignedLogs,
+      ];
+      allLocalLogs.sort((a, b) => b.loggedAt.localeCompare(a.loggedAt));
+
+      setLoggedItems(
+        allLocalLogs.map((log) => ({
+          id: log.id,
+          serverId: log.serverId,
+          clientSideId: log.clientSideId,
+          name: log.foodName,
+          brand: log.foodBrand || '',
+          grams: Number(log.quantityG || 100),
+          calories: Number(log.caloriesConsumed || 0),
+          proteins: Number(log.proteinConsumed || 0),
+          carbs: Number(log.carbsConsumed || 0),
+          fats: Number(log.fatConsumed || 0),
+          mealType: (['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'].includes(log.mealType)
+            ? log.mealType
+            : 'LUNCH') as LoggedFoodItem['mealType'],
+        })),
+      );
+    } catch (err) {
+      console.warn('[Nutrition] Errore caricamento SQLite summary:', err);
+    }
+  }, []);
+
+  const loadTodayLogs = useCallback(async () => {
+    refreshLocalDiaryAndTargets();
+    if (isStandalone) return;
+
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const [logsRes, summaryRes] = await Promise.all([
+        apiClient.get(`/nutrition/logs?date=${today}`).catch(() => ({ data: null })),
+        apiClient.get(`/nutrition/summary?date=${today}`).catch(() => ({ data: null })),
+      ]);
+
+      const logs = logsRes.data?.data || logsRes.data;
+      if (Array.isArray(logs) && isDatabaseInitialized()) {
+        for (const log of logs) {
+          upsertNutritionLogFromServer(log);
+        }
+        refreshLocalDiaryAndTargets();
+      } else if (Array.isArray(logs)) {
         const mapped: LoggedFoodItem[] = logs.map((log: any) => ({
           id: log.id,
+          serverId: log.id,
           name: log.recipeNameSnapshot || log.customFoodName || log.foodItem?.name || 'Alimento',
           brand: log.foodItem?.brand || '',
           grams: Number(log.quantityG || 100),
@@ -170,25 +264,68 @@ export default function NutritionScreen() {
         }));
         setLoggedItems(mapped);
       }
+
+      const apiSummary = summaryRes.data?.data || summaryRes.data;
+      if (apiSummary?.targets) {
+        setNutritionTargets((prev) => ({
+          ...prev,
+          calories: Number(apiSummary.targets.calories ?? prev.calories),
+          proteins: Number(apiSummary.targets.proteinG ?? prev.proteins),
+          carbs: Number(apiSummary.targets.carbsG ?? prev.carbs),
+          fats: Number(apiSummary.targets.fatG ?? prev.fats),
+          fiber: Number(apiSummary.targets.fiberG ?? prev.fiber),
+          fiberDisplay: apiSummary.consumed?.fiberDisplay ?? prev.fiberDisplay,
+        }));
+      }
     } catch {
-      // Fallback silenzioso se offline
+      // Fallback silenzioso sui dati locali SQLite
     }
-  }, []);
+  }, [isStandalone, refreshLocalDiaryAndTargets]);
 
   const loadMealSlots = useCallback(async () => {
+    if (isDatabaseInitialized()) {
+      const localSlots = listMealSlots();
+      if (localSlots.length > 0) {
+        const mapped = localSlots.map((s) => ({
+          id: s.id,
+          name: s.name,
+          slotOrder: s.slotOrder,
+        }));
+        setMealSlots(mapped);
+        setRecipeLogSlotId((prev) =>
+          prev && mapped.some((m) => m.id === prev) ? prev : mapped[0]?.id || '',
+        );
+      }
+    }
+
+    if (isStandalone) return;
+
     try {
       const res = await apiClient.get('/nutrition/meal-slots');
       const list = res.data?.data ?? res.data;
       if (Array.isArray(list)) {
-        const mapped: MealSlotOption[] = list.map((s: any) => ({
-          id: s.id,
-          name: s.name,
-          slotOrder: Number(s.slotOrder ?? 0),
-        }));
-        setMealSlots(mapped);
-        setRecipeLogSlotId((prev) =>
-          prev && mapped.some((m) => m.id === prev) ? prev : mapped[0]?.id || ''
-        );
+        if (isDatabaseInitialized()) {
+          upsertMealSlotsFromServer(list);
+          const refreshed = listMealSlots().map((s) => ({
+            id: s.id,
+            name: s.name,
+            slotOrder: s.slotOrder,
+          }));
+          setMealSlots(refreshed);
+          setRecipeLogSlotId((prev) =>
+            prev && refreshed.some((m) => m.id === prev) ? prev : refreshed[0]?.id || '',
+          );
+        } else {
+          const mapped: MealSlotOption[] = list.map((s: any) => ({
+            id: s.id,
+            name: s.name,
+            slotOrder: Number(s.slotOrder ?? 0),
+          }));
+          setMealSlots(mapped);
+          setRecipeLogSlotId((prev) =>
+            prev && mapped.some((m) => m.id === prev) ? prev : mapped[0]?.id || '',
+          );
+        }
       }
     } catch {
       const pulledSlots = useOfflineSyncStore.getState().pulledSnapshot?.mealSlots;
@@ -202,27 +339,53 @@ export default function NutritionScreen() {
         setRecipeLogSlotId((prev) => prev || mapped[0]?.id || '');
       }
     }
-  }, []);
+  }, [isStandalone]);
 
   const loadRecipes = useCallback(async () => {
+    if (isDatabaseInitialized()) {
+      setRecipes(listRecipes());
+    }
+    if (isStandalone) {
+      setIsLoadingRecipes(false);
+      return;
+    }
+
     setIsLoadingRecipes(true);
     try {
       const res = await apiClient.get('/nutrition/recipes');
       const list = res.data?.data ?? res.data;
       if (Array.isArray(list)) {
-        setRecipes(list);
+        if (isDatabaseInitialized()) {
+          for (const rec of list) {
+            upsertRecipeFromServer(rec);
+          }
+          setRecipes(listRecipes());
+        } else {
+          setRecipes(list);
+        }
       }
     } catch {
-      const pulledRecipes = useOfflineSyncStore.getState().pulledSnapshot?.recipes;
-      if (Array.isArray(pulledRecipes) && pulledRecipes.length > 0) {
-        setRecipes(pulledRecipes);
+      if (!isDatabaseInitialized()) {
+        const pulledRecipes = useOfflineSyncStore.getState().pulledSnapshot?.recipes;
+        if (Array.isArray(pulledRecipes) && pulledRecipes.length > 0) {
+          setRecipes(pulledRecipes);
+        }
       }
     } finally {
       setIsLoadingRecipes(false);
     }
-  }, []);
+  }, [isStandalone]);
 
-  // Carica i log reali di oggi, gli slot pasto e le ricette da backend
+  useFocusEffect(
+    useCallback(() => {
+      refreshLocalDiaryAndTargets();
+      if (isDatabaseInitialized()) {
+        setRecipes(listRecipes());
+      }
+    }, [refreshLocalDiaryAndTargets]),
+  );
+
+  // Carica i log reali di oggi, gli slot pasto e le ricette
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
@@ -275,7 +438,7 @@ export default function NutritionScreen() {
   };
 
   const handleSelectRecentFood = (food: ScannedFoodResult) => {
-    hapticFeedback.light();
+    void hapticFeedback.light();
     setPendingFood(food);
     setServingGrams('100');
     setIsServingModalOpen(true);
@@ -287,7 +450,7 @@ export default function NutritionScreen() {
     const seq = ++searchSeqRef.current;
 
     if (!trimmed) {
-      setSearchResults([]);
+      setSearchResults(isDatabaseInitialized() ? listFoods(15) : []);
       setIsSearching(false);
       setSearchError(null);
       return;
@@ -296,21 +459,25 @@ export default function NutritionScreen() {
     setIsSearching(true);
     setSearchError(null);
     try {
-      // 1. Query diretta a Open Food Facts dal dispositivo (zero chiamate proxy se OFF trova risultati)
-      const directItems = await searchFoodsDirect(trimmed);
+      // 0. Catalogo locale SQLite FTS5 istantaneo (include alimenti seed e scansionati)
+      const localItems = isDatabaseInitialized() ? searchFoods(trimmed, 20) : [];
+
+      // 1. Query diretta a Open Food Facts dal dispositivo
+      const directItems = await searchFoodsDirect(trimmed).catch(() => []);
       if (seq !== searchSeqRef.current) return;
 
-      if (directItems.length > 0) {
-        setSearchResults(directItems);
+      const combined = [...localItems, ...directItems];
+      if (combined.length > 0) {
+        setSearchResults(combined);
         return;
       }
 
-      // 2. Fallback al backend /nutrition/food/search se OFF diretto non restituisce risultati o fallisce
-      const res = await apiClient.get('/nutrition/food/search', { params: { q: trimmed } });
-      if (seq !== searchSeqRef.current) return;
-      const items = res.data?.data || res.data;
-      if (Array.isArray(items)) {
-        setSearchResults(items);
+      // 2. Fallback al backend solo se collegati al server Docker
+      if (!isStandalone) {
+        const res = await apiClient.get('/nutrition/food/search', { params: { q: trimmed } });
+        if (seq !== searchSeqRef.current) return;
+        const items = res.data?.data || res.data;
+        setSearchResults(Array.isArray(items) ? items : []);
       } else {
         setSearchResults([]);
       }
@@ -329,7 +496,7 @@ export default function NutritionScreen() {
   };
 
   const handleSelectSearchResult = (item: any) => {
-    hapticFeedback.light();
+    void hapticFeedback.light();
     setIsSearchModalOpen(false);
     const food: ScannedFoodResult = {
       id: typeof item.id === 'string' ? item.id : undefined,
@@ -369,11 +536,10 @@ export default function NutritionScreen() {
     const clientSyncId = generateClientSideId();
     const nowIso = new Date().toISOString();
 
-    // Persiste il delta dell'alimento OFF sul backend SOLO al momento della registrazione effettiva
     let resolvedFoodItemId = pendingFood.id;
     let offlineFoodClientSideId: string | undefined;
 
-    if (!resolvedFoodItemId && pendingFood.source === 'OPEN_FOOD_FACTS') {
+    if ((!resolvedFoodItemId || isStandalone) && pendingFood.source === 'OPEN_FOOD_FACTS') {
       try {
         const deltaResult = await syncOffFoodDeltaToBackend({
           source: pendingFood.source,
@@ -399,6 +565,30 @@ export default function NutritionScreen() {
 
     const matchedSlotId = matchMealSlotId(selectedMealType, mealSlots);
 
+    if (isDatabaseInitialized()) {
+      try {
+        createNutritionLog({
+          id: clientSyncId,
+          clientSideId: clientSyncId,
+          foodItemId: resolvedFoodItemId ?? offlineFoodClientSideId ?? null,
+          mealSlotId: matchedSlotId ?? null,
+          loggedAt: nowIso,
+          mealType: selectedMealType,
+          entryType: resolvedFoodItemId ? 'FOOD_ITEM' : 'QUICK_ADD',
+          customFoodName: pendingFood.name,
+          quantityG: grams,
+          caloriesConsumed: calculatedCalories,
+          proteinConsumed: calculatedProteins,
+          carbsConsumed: calculatedCarbs,
+          fatConsumed: calculatedFats,
+          fiberConsumed: calculatedFiber ?? null,
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+      } catch (dbErr) {
+        console.warn('[Nutrition] Errore salvataggio SQLite log pasto:', dbErr);
+      }
+    }
+
     const serverPayload: Record<string, any> = {
       clientSideId: clientSyncId,
       clientUpdatedAt: nowIso,
@@ -423,25 +613,32 @@ export default function NutritionScreen() {
       serverPayload.entryType = 'FOOD_ITEM';
     }
 
-    try {
-      await apiClient.post('/nutrition/logs', serverPayload);
-    } catch (err: any) {
-      const status = err?.response?.status;
-      if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-        Alert.alert(
-          'Errore salvataggio',
-          err?.response?.data?.error?.message ||
-            err?.response?.data?.message ||
-            'Impossibile registrare il pasto.'
-        );
-        return;
+    if (!isStandalone) {
+      try {
+        const res = await apiClient.post('/nutrition/logs', serverPayload);
+        const envelope = res?.data?.data ?? res?.data;
+        const srvId = typeof envelope?.id === 'string' ? envelope.id : null;
+        if (isDatabaseInitialized() && srvId) {
+          markNutritionLogSynced(clientSyncId, srvId);
+        }
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          Alert.alert(
+            'Errore salvataggio',
+            err?.response?.data?.error?.message ||
+              err?.response?.data?.message ||
+              'Impossibile registrare il pasto.'
+          );
+          return;
+        }
+        const offlinePayload = offlineFoodClientSideId
+          ? { ...serverPayload, foodItemClientSideId: offlineFoodClientSideId }
+          : serverPayload;
+        await useOfflineSyncStore
+          .getState()
+          .enqueueMutation('CREATE_NUTRITION_LOG', offlinePayload, clientSyncId);
       }
-      const offlinePayload = offlineFoodClientSideId
-        ? { ...serverPayload, foodItemClientSideId: offlineFoodClientSideId }
-        : serverPayload;
-      await useOfflineSyncStore
-        .getState()
-        .enqueueMutation('CREATE_NUTRITION_LOG', offlinePayload, clientSyncId);
     }
 
     // Salva tra i recenti
@@ -449,25 +646,12 @@ export default function NutritionScreen() {
       resolvedFoodItemId ? { ...pendingFood, id: resolvedFoodItemId } : pendingFood
     );
 
-    // Aggiunge localmente alla vista UI
-    const newItem: LoggedFoodItem = {
-      id: clientSyncId,
-      name: pendingFood.name,
-      brand: pendingFood.brand,
-      grams,
-      calories: calculatedCalories,
-      proteins: calculatedProteins,
-      carbs: calculatedCarbs,
-      fats: calculatedFats,
-      mealType: selectedMealType,
-    };
-
-    setLoggedItems((prev) => [newItem, ...prev]);
+    refreshLocalDiaryAndTargets();
     setIsServingModalOpen(false);
     setPendingFood(null);
 
     await hapticFeedback.success();
-    Alert.alert('Alimento registrato', `${newItem.name} (${grams}g) salvato nel diario.`);
+    Alert.alert('Alimento registrato', `${pendingFood.name} (${grams}g) salvato nel diario.`);
   };
 
   const handleDeleteRecipe = (recipe: any) => {
@@ -482,8 +666,26 @@ export default function NutritionScreen() {
           onPress: async () => {
             await hapticFeedback.medium();
             try {
-              if (!recipe.isOfflinePending) {
-                await apiClient.delete(`/nutrition/recipes/${recipe.id}`);
+              if (isDatabaseInitialized()) {
+                softDeleteRecipe(recipe.id);
+              }
+              if (!isStandalone && !recipe.isOfflinePending) {
+                const targetServerId = recipe.serverId || recipe.id;
+                try {
+                  await apiClient.delete(`/nutrition/recipes/${targetServerId}`);
+                } catch {
+                  if (recipe.serverId) {
+                    await useOfflineSyncStore.getState().enqueueMutation(
+                      'DELETE_RECORD',
+                      {
+                        entityType: 'RECIPE',
+                        serverId: recipe.serverId,
+                        clientSideId: recipe.clientSideId || recipe.id,
+                      },
+                      `del-recipe-${recipe.id}`,
+                    );
+                  }
+                }
               }
               setRecipes((prev) => prev.filter((r) => r.id !== recipe.id));
               await hapticFeedback.success();
@@ -502,7 +704,7 @@ export default function NutritionScreen() {
   };
 
   const handleOpenLogRecipeModal = (recipe: any) => {
-    hapticFeedback.light();
+    void hapticFeedback.light();
     setRecipeToLog(recipe);
     setRecipeLogServings('1');
     if (mealSlots.length > 0 && !recipeLogSlotId) {
@@ -524,14 +726,15 @@ export default function NutritionScreen() {
 
     const nowIso = new Date().toISOString();
     const clientSideId = generateClientSideId();
-    const perServing = recipeToLog.calculation?.perServing ?? {
+    const calc = recipeToLog.calculation ?? recipeToLog.nutrition;
+    const perServing = calc?.perServing ?? {
       calories: 0,
       protein: 0,
       carbs: 0,
       fat: 0,
     };
     const totalWeightG =
-      recipeToLog.finishedWeightG ?? recipeToLog.calculation?.totalWeightG ?? 100;
+      recipeToLog.finishedWeightG ?? calc?.totalWeightG ?? 100;
     const defaultServings = Number(recipeToLog.defaultServings || 1);
     const ratio = parsedServings / Math.max(0.1, defaultServings);
 
@@ -542,68 +745,77 @@ export default function NutritionScreen() {
     const consumedGrams = Math.max(1, Math.round(totalWeightG * ratio));
 
     try {
-      let loggedOnline = false;
-      if (!recipeToLog.isOfflinePending) {
+      if (isDatabaseInitialized()) {
         try {
-          await apiClient.post('/nutrition/recipes/log', {
+          logRecipeServings({
             recipeId: recipeToLog.id,
-            ...(recipeLogSlotId ? { mealSlotId: recipeLogSlotId } : {}),
-            portionType: 'SERVING',
-            portionValue: parsedServings,
-            mode: 'SINGLE_ITEM',
+            servings: parsedServings,
+            mealSlotId: recipeLogSlotId || null,
+            mealType: 'LUNCH',
             loggedAt: nowIso,
             clientSideId,
+            syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
           });
-          loggedOnline = true;
-        } catch (postErr: any) {
-          const status = postErr?.response?.status;
-          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-            throw postErr;
-          }
+        } catch (dbErr) {
+          console.warn('[Nutrition] Errore salvataggio SQLite log ricetta:', dbErr);
         }
       }
 
-      if (!loggedOnline) {
-        await useOfflineSyncStore.getState().enqueueMutation(
-          'CREATE_NUTRITION_LOG',
-          {
-            clientSideId,
-            clientUpdatedAt: nowIso,
-            loggedAt: nowIso,
-            entryType: 'RECIPE',
-            ...(recipeToLog.isOfflinePending
-              ? { recipeClientSideId: recipeToLog.clientSideId || recipeToLog.id }
-              : { recipeId: recipeToLog.id }),
-            ...(recipeLogSlotId ? { mealSlotId: recipeLogSlotId } : {}),
-            mealType: 'LUNCH',
-            recipeNameSnapshot: recipeToLog.name,
-            customFoodName: recipeToLog.name,
-            quantityG: consumedGrams,
-            caloriesConsumed: consumedCalories,
-            proteinConsumed: consumedProteins,
-            carbsConsumed: consumedCarbs,
-            fatConsumed: consumedFats,
-          },
-          clientSideId
-        );
+      if (!isStandalone) {
+        let loggedOnline = false;
+        const targetServerRecipeId = recipeToLog.serverId || (!recipeToLog.isOfflinePending ? recipeToLog.id : null);
+        if (targetServerRecipeId) {
+          try {
+            const res = await apiClient.post('/nutrition/recipes/log', {
+              recipeId: targetServerRecipeId,
+              ...(recipeLogSlotId ? { mealSlotId: recipeLogSlotId } : {}),
+              portionType: 'SERVING',
+              portionValue: parsedServings,
+              mode: 'SINGLE_ITEM',
+              loggedAt: nowIso,
+              clientSideId,
+            });
+            loggedOnline = true;
+            const envelope = res?.data?.data ?? res?.data;
+            const srvId = typeof envelope?.id === 'string' ? envelope.id : null;
+            if (isDatabaseInitialized() && srvId) {
+              markNutritionLogSynced(clientSideId, srvId);
+            }
+          } catch (postErr: any) {
+            const status = postErr?.response?.status;
+            if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+              throw postErr;
+            }
+          }
+        }
+
+        if (!loggedOnline) {
+          await useOfflineSyncStore.getState().enqueueMutation(
+            'CREATE_NUTRITION_LOG',
+            {
+              clientSideId,
+              clientUpdatedAt: nowIso,
+              loggedAt: nowIso,
+              entryType: 'RECIPE',
+              ...(targetServerRecipeId
+                ? { recipeId: targetServerRecipeId }
+                : { recipeClientSideId: recipeToLog.clientSideId || recipeToLog.id }),
+              ...(recipeLogSlotId ? { mealSlotId: recipeLogSlotId } : {}),
+              mealType: 'LUNCH',
+              recipeNameSnapshot: recipeToLog.name,
+              customFoodName: recipeToLog.name,
+              quantityG: consumedGrams,
+              caloriesConsumed: consumedCalories,
+              proteinConsumed: consumedProteins,
+              carbsConsumed: consumedCarbs,
+              fatConsumed: consumedFats,
+            },
+            clientSideId
+          );
+        }
       }
 
-      const newLoggedItem: LoggedFoodItem = {
-        id: clientSideId,
-        name: recipeToLog.name,
-        brand: `${parsedServings} ${parsedServings === 1 ? 'porzione' : 'porzioni'}`,
-        grams: consumedGrams,
-        calories: consumedCalories,
-        proteins: consumedProteins,
-        carbs: consumedCarbs,
-        fats: consumedFats,
-        mealType: 'LUNCH',
-      };
-
-      setLoggedItems((prev) => [newLoggedItem, ...prev]);
-      if (loggedOnline) {
-        void loadTodayLogs();
-      }
+      refreshLocalDiaryAndTargets();
       setRecipeToLog(null);
       await hapticFeedback.success();
       Alert.alert(
@@ -622,8 +834,45 @@ export default function NutritionScreen() {
     }
   };
 
+  const handleDeleteLoggedItem = (item: LoggedFoodItem) => {
+    Alert.alert(
+      'Elimina voce diario',
+      `Rimuovere "${item.name}" (${item.grams}g)?`,
+      [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Elimina',
+          style: 'destructive',
+          onPress: async () => {
+            if (isDatabaseInitialized()) {
+              softDeleteNutritionLog(item.id);
+              refreshLocalDiaryAndTargets();
+            } else {
+              setLoggedItems((prev) => prev.filter((x) => x.id !== item.id));
+            }
+            if (!isStandalone && item.serverId) {
+              try {
+                await apiClient.delete(`/nutrition/logs/${item.serverId}`);
+              } catch {
+                await useOfflineSyncStore.getState().enqueueMutation(
+                  'DELETE_RECORD',
+                  {
+                    entityType: 'NUTRITION_LOG',
+                    serverId: item.serverId,
+                    clientSideId: item.clientSideId || item.id,
+                  },
+                  `del-nlog-${item.id}`,
+                );
+              }
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const handleSetReminder = async (hours: number, label: string) => {
-    hapticFeedback.medium();
+    void hapticFeedback.medium();
     setIsReminderModalOpen(false);
     const notifId = await scheduleMealReminder(label, hours * 60);
     if (notifId) {
@@ -633,17 +882,29 @@ export default function NutritionScreen() {
     }
   };
 
-  // Calcoli Somme e Percentuali vs Target TDEE
+  // Calcoli Somme e Percentuali vs Target TDEE reale calcolato da SQLite / @harukaizen/shared
   const totalCalories = loggedItems.reduce((acc, curr) => acc + curr.calories, 0);
   const totalProteins = loggedItems.reduce((acc, curr) => acc + curr.proteins, 0);
   const totalCarbs = loggedItems.reduce((acc, curr) => acc + curr.carbs, 0);
   const totalFats = loggedItems.reduce((acc, curr) => acc + curr.fats, 0);
 
-  const caloriesRemaining = Math.max(0, NUTRITION_TARGETS.calories - totalCalories);
-  const calPercent = Math.min(100, Math.round((totalCalories / NUTRITION_TARGETS.calories) * 100));
-  const protPercent = Math.min(100, Math.round((totalProteins / NUTRITION_TARGETS.proteins) * 100));
-  const carbPercent = Math.min(100, Math.round((totalCarbs / NUTRITION_TARGETS.carbs) * 100));
-  const fatPercent = Math.min(100, Math.round((totalFats / NUTRITION_TARGETS.fats) * 100));
+  const caloriesRemaining = Math.max(0, nutritionTargets.calories - totalCalories);
+  const calPercent =
+    nutritionTargets.calories > 0
+      ? Math.min(100, Math.round((totalCalories / nutritionTargets.calories) * 100))
+      : 0;
+  const protPercent =
+    nutritionTargets.proteins > 0
+      ? Math.min(100, Math.round((totalProteins / nutritionTargets.proteins) * 100))
+      : 0;
+  const carbPercent =
+    nutritionTargets.carbs > 0
+      ? Math.min(100, Math.round((totalCarbs / nutritionTargets.carbs) * 100))
+      : 0;
+  const fatPercent =
+    nutritionTargets.fats > 0
+      ? Math.min(100, Math.round((totalFats / nutritionTargets.fats) * 100))
+      : 0;
 
   return (
     <View style={styles.container}>
@@ -719,7 +980,10 @@ export default function NutritionScreen() {
                 <TouchableOpacity
                   style={styles.btnIconCircle}
                   onPress={() => {
-                    hapticFeedback.light();
+                    void hapticFeedback.light();
+                    if (!searchQuery.trim() && isDatabaseInitialized()) {
+                      setSearchResults(listFoods(15));
+                    }
                     setIsSearchModalOpen(true);
                   }}
                   activeOpacity={0.8}
@@ -731,7 +995,7 @@ export default function NutritionScreen() {
                 <TouchableOpacity
                   style={styles.btnIconCircle}
                   onPress={() => {
-                    hapticFeedback.light();
+                    void hapticFeedback.light();
                     setIsReminderModalOpen(true);
                   }}
                   activeOpacity={0.8}
@@ -743,7 +1007,7 @@ export default function NutritionScreen() {
                 <TouchableOpacity
                   style={styles.btnScan}
                   onPress={() => {
-                    hapticFeedback.light();
+                    void hapticFeedback.light();
                     setIsScannerOpen(true);
                   }}
                   activeOpacity={0.85}
@@ -761,7 +1025,7 @@ export default function NutritionScreen() {
                   <Text style={styles.calLabel}>Calorie giornaliere</Text>
                   <Text style={styles.calValue}>
                     {totalCalories}{' '}
-                    <Text style={styles.calUnit}>/ {NUTRITION_TARGETS.calories} kcal</Text>
+                    <Text style={styles.calUnit}>/ {nutritionTargets.calories} kcal</Text>
                   </Text>
                 </View>
                 <View style={styles.remainingPill}>
@@ -782,7 +1046,7 @@ export default function NutritionScreen() {
                   <Text style={styles.macroName}>Proteine</Text>
                   <Text style={[styles.macroVal, { color: colors.primary }]}>
                     {totalProteins.toFixed(0)}{' '}
-                    <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.proteins}g</Text>
+                    <Text style={styles.macroTargetSmall}>/ {nutritionTargets.proteins}g</Text>
                   </Text>
                   <View style={styles.macroBarBg}>
                     <View
@@ -798,7 +1062,7 @@ export default function NutritionScreen() {
                   <Text style={styles.macroName}>Carboidrati</Text>
                   <Text style={[styles.macroVal, { color: colors.secondary }]}>
                     {totalCarbs.toFixed(0)}{' '}
-                    <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.carbs}g</Text>
+                    <Text style={styles.macroTargetSmall}>/ {nutritionTargets.carbs}g</Text>
                   </Text>
                   <View style={styles.macroBarBg}>
                     <View
@@ -814,7 +1078,7 @@ export default function NutritionScreen() {
                   <Text style={styles.macroName}>Grassi</Text>
                   <Text style={[styles.macroVal, { color: colors.tertiary }]}>
                     {totalFats.toFixed(0)}{' '}
-                    <Text style={styles.macroTargetSmall}>/ {NUTRITION_TARGETS.fats}g</Text>
+                    <Text style={styles.macroTargetSmall}>/ {nutritionTargets.fats}g</Text>
                   </Text>
                   <View style={styles.macroBarBg}>
                     <View
@@ -826,6 +1090,13 @@ export default function NutritionScreen() {
                   </View>
                 </View>
               </View>
+
+              <Text style={[styles.foodBrand, { marginTop: 10 }]}>
+                Fibre: {nutritionTargets.fiberDisplay} / {nutritionTargets.fiber}g
+                {nutritionTargets.profileIncomplete
+                  ? ' · Completa peso/altezza nel Profilo per TDEE su misura'
+                  : ''}
+              </Text>
             </View>
 
             {/* Sezione Alimenti Recenti / Preferiti Rapidi */}
@@ -874,7 +1145,12 @@ export default function NutritionScreen() {
               </View>
             ) : (
               loggedItems.map((item) => (
-                <View key={item.id} style={styles.foodCard}>
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.foodCard}
+                  activeOpacity={0.85}
+                  onLongPress={() => handleDeleteLoggedItem(item)}
+                >
                   <View style={styles.foodMainInfo}>
                     <Text style={styles.foodName}>{item.name}</Text>
                     {item.brand ? <Text style={styles.foodBrand}>{item.brand}</Text> : null}
@@ -888,7 +1164,7 @@ export default function NutritionScreen() {
                       P {item.proteins}g · C {item.carbs}g · G {item.fats}g
                     </Text>
                   </View>
-                </View>
+                </TouchableOpacity>
               ))
             )}
           </>
@@ -905,7 +1181,7 @@ export default function NutritionScreen() {
               <TouchableOpacity
                 style={styles.btnNewRecipe}
                 onPress={() => {
-                  hapticFeedback.light();
+                  void hapticFeedback.light();
                   setEditingRecipe(null);
                   setIsRecipeEditorOpen(true);
                 }}
@@ -930,18 +1206,19 @@ export default function NutritionScreen() {
               </View>
             ) : (
               recipes.map((recipe) => {
-                const perServing = recipe.calculation?.perServing ?? {
+                const calc = recipe.calculation ?? recipe.nutrition;
+                const perServing = calc?.perServing ?? {
                   calories: 0,
                   protein: 0,
                   carbs: 0,
                   fat: 0,
                 };
-                const per100g = recipe.calculation?.per100g;
+                const per100g = calc?.per100g;
                 const ingCount =
                   recipe.ingredientsCount ??
                   recipe._count?.ingredients ??
                   recipe.ingredients?.length ??
-                  recipe.calculation?.ingredients?.length ??
+                  calc?.ingredients?.length ??
                   0;
                 const servingsCount = Number(recipe.defaultServings || 1);
 
@@ -1252,7 +1529,7 @@ export default function NutritionScreen() {
           setEditingRecipe(null);
         }}
         onSaved={(savedRecipe, queuedOffline) => {
-          if (queuedOffline && savedRecipe) {
+          if (queuedOffline && savedRecipe && !isDatabaseInitialized()) {
             setRecipes((prev) => [savedRecipe, ...prev]);
             Alert.alert(
               'Ricetta salvata offline',
@@ -1279,7 +1556,8 @@ export default function NutritionScreen() {
             {(() => {
               const parsedServ = parseFloat(recipeLogServings.replace(',', '.'));
               const mult = Number.isFinite(parsedServ) && parsedServ > 0 ? parsedServ : 1;
-              const basePerServing = recipeToLog?.calculation?.perServing ?? {
+              const calc = recipeToLog?.calculation ?? recipeToLog?.nutrition;
+              const basePerServing = calc?.perServing ?? {
                 calories: 0,
                 protein: 0,
                 carbs: 0,
@@ -1305,7 +1583,7 @@ export default function NutritionScreen() {
                     recipeLogServings === preset && styles.quickServingChipActive,
                   ]}
                   onPress={() => {
-                    hapticFeedback.light();
+                    void hapticFeedback.light();
                     setRecipeLogServings(preset);
                   }}
                   activeOpacity={0.8}
@@ -1341,7 +1619,7 @@ export default function NutritionScreen() {
                       recipeLogSlotId === slot.id && styles.mealTypeBtnActive,
                     ]}
                     onPress={() => {
-                      hapticFeedback.light();
+                      void hapticFeedback.light();
                       setRecipeLogSlotId(slot.id);
                     }}
                     activeOpacity={0.8}
@@ -1398,8 +1676,13 @@ export default function NutritionScreen() {
         visible={isQuickAddOpen}
         onClose={() => setIsQuickAddOpen(false)}
         defaultMealType={selectedMealType}
+        defaultMealSlotId={matchMealSlotId(selectedMealType, mealSlots) ?? null}
         onSuccess={(newItem) => {
-          setLoggedItems((prev) => [newItem, ...prev]);
+          if (isDatabaseInitialized()) {
+            refreshLocalDiaryAndTargets();
+          } else {
+            setLoggedItems((prev) => [newItem, ...prev]);
+          }
         }}
       />
     </View>

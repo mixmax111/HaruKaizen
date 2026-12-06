@@ -32,4 +32,43 @@ describe('RedisService (Graceful Fallback Spec)', () => {
 
     delete process.env.REDIS_URL;
   });
+
+  it('atomically gets and deletes keys via getDel in memory fallback mode', async () => {
+    process.env.REDIS_URL = 'redis://127.0.0.1:6399';
+    service = new RedisService();
+
+    await service.set('pair:one-time', '{"pairingId":"p1"}', 180);
+    expect(await service.getDel('pair:one-time')).toBe('{"pairingId":"p1"}');
+    expect(await service.getDel('pair:one-time')).toBeNull();
+    expect(await service.get('pair:one-time')).toBeNull();
+    expect(await service.getDel('pair:missing')).toBeNull();
+
+    // Expired key returns null and is deleted
+    await service.set('pair:expired', 'stale', 1);
+    (service as any).memoryKv.get('pair:expired').expiresAt = Date.now() - 10;
+    expect(await service.getDel('pair:expired')).toBeNull();
+    expect((service as any).memoryKv.has('pair:expired')).toBe(false);
+
+    delete process.env.REDIS_URL;
+  });
+
+  it('delegates getDel to connected Redis client getdel command', async () => {
+    process.env.REDIS_URL = 'redis://127.0.0.1:6399';
+    service = new RedisService();
+    const mockGetdel = vi.fn().mockResolvedValueOnce('payload-json').mockResolvedValueOnce(null);
+    (service as any).client = {
+      status: 'ready',
+      getdel: mockGetdel,
+      quit: vi.fn().mockResolvedValue('OK'),
+      disconnect: vi.fn(),
+    };
+
+    expect(await service.getDel('auth:pair:hash1')).toBe('payload-json');
+    expect(await service.getDel('auth:pair:hash1')).toBeNull();
+    expect(mockGetdel).toHaveBeenCalledTimes(2);
+    expect(mockGetdel).toHaveBeenCalledWith('auth:pair:hash1');
+
+    delete process.env.REDIS_URL;
+  });
 });
+

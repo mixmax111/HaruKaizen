@@ -7,12 +7,27 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { apiClient } from '../src/services/api';
+import { QrPairingModal } from '../src/components/pairing/QrPairingModal';
+import { initializeDatabase, isDatabaseInitialized } from '../src/db/client';
+import { getSettings, updateLocalSettings } from '../src/db/repositories/settingsRepository';
+import { apiClient, getAccessToken } from '../src/services/api';
+import { getLocalLlmApiKey, setLocalLlmApiKey } from '../src/services/secureTokenStorage';
+import {
+  buildLocalWellnessContext,
+  generateDeterministicStandaloneReport,
+  loadSavedStandaloneReport,
+  saveStandaloneReport,
+  sendStandaloneByokChat,
+  type StandaloneReportData,
+  type StandaloneWellnessSnapshot,
+} from '../src/services/standaloneAiCoach';
+import { useAuthStore } from '../src/stores/authStore';
 import { ThemeColors, useThemeColors } from '../src/stores/themeStore';
 import { useExperienceModeStore } from '../src/stores/experienceModeStore';
 import { hapticFeedback } from '../src/utils/haptics';
@@ -84,7 +99,20 @@ const REPORT_TYPE_LABELS: Record<string, string> = {
   ON_DEMAND: 'Su richiesta',
   WEEKLY: 'Settimanale',
   MONTHLY: 'Mensile',
+  ON_DEVICE: 'Locale (Offline)',
+  BYOK_LOCAL: 'BYOK sul telefono',
 };
+
+function standaloneToInsightReport(rep: StandaloneReportData): InsightReportItem {
+  return {
+    id: `local-${rep.generatedAt}`,
+    timeframeCode: 'Solo telefono',
+    reportType: rep.isByokAi ? 'BYOK_LOCAL' : 'ON_DEVICE',
+    coachMessage: `${rep.summary}\n\nProssimo passo consigliato: ${rep.nextStep}`,
+    actionItems: rep.highlights,
+    createdAt: rep.generatedAt,
+  };
+}
 
 function CheckIcon({ checked, color, size = 16 }: { checked: boolean; color: string; size?: number }) {
   return (
@@ -123,6 +151,7 @@ export default function InsightsScreen() {
   const router = useRouter();
   const colors = useThemeColors();
   const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
+  const appMode = useAuthStore((state) => state.appMode);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [reports, setReports] = useState<InsightReportItem[]>([]);
@@ -144,12 +173,56 @@ export default function InsightsScreen() {
   const [isMissingByokKey, setIsMissingByokKey] = useState(false);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
 
+  // Standalone local snapshot, BYOK chat & pairing modal
+  const [localSnapshot, setLocalSnapshot] = useState<StandaloneWellnessSnapshot | null>(null);
+  const [inlineApiKeyInput, setInlineApiKeyInput] = useState('');
+  const [isSavingInlineKey, setIsSavingInlineKey] = useState(false);
+  const [chatPrompt, setChatPrompt] = useState('');
+  const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const [isSendingChat, setIsSendingChat] = useState(false);
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+
+  const loadStandaloneInsights = useCallback(async () => {
+    if (!isDatabaseInitialized()) {
+      await initializeDatabase();
+    }
+    const snapshot = buildLocalWellnessContext();
+    setLocalSnapshot(snapshot);
+
+    const localSettings = getSettings();
+    const localKey = await getLocalLlmApiKey();
+    const hasKey =
+      Boolean(localKey) ||
+      Boolean(localSettings.hasApiKey) ||
+      localSettings.preferredLlmProvider === 'local_custom';
+    setHasConfiguredAiKey(hasKey);
+    if (hasKey) {
+      setIsMissingByokKey(false);
+    }
+
+    const saved = loadSavedStandaloneReport();
+    const initialStandalone = saved ?? generateDeterministicStandaloneReport(snapshot);
+    const mapped = standaloneToInsightReport(initialStandalone);
+    setReports([mapped]);
+    setSelectedReportId(mapped.id);
+    setWorkoutDrafts([]);
+    setDietDrafts([]);
+  }, []);
+
   const loadInsightsData = useCallback(async (isPullRefresh = false) => {
     if (isPullRefresh) {
       setIsRefreshing(true);
     }
 
     try {
+      const currentMode = useAuthStore.getState().appMode;
+      const token = await getAccessToken();
+
+      if (currentMode !== 'CLOUD_PAIRED' || !token) {
+        await loadStandaloneInsights();
+        return;
+      }
+
       const [reportsRes, draftsRes, settingsRes] = await Promise.all([
         apiClient.get('/ai/insights').catch(() => ({ data: { data: [] } })),
         apiClient.get('/ai/sandbox-drafts').catch(() => ({ data: { data: {} } })),
@@ -157,13 +230,15 @@ export default function InsightsScreen() {
       ]);
 
       const reportList = reportsRes.data?.data ?? reportsRes.data ?? [];
-      if (Array.isArray(reportList)) {
+      if (Array.isArray(reportList) && reportList.length > 0) {
         setReports(reportList);
         setSelectedReportId((prev) =>
           prev && reportList.some((r: any) => r.id === prev)
             ? prev
             : reportList[0]?.id || null
         );
+      } else {
+        setReports([]);
       }
 
       const draftsPayload = draftsRes.data?.data ?? draftsRes.data ?? {};
@@ -184,7 +259,7 @@ export default function InsightsScreen() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [loadStandaloneInsights]);
 
   useEffect(() => {
     let active = true;
@@ -196,12 +271,35 @@ export default function InsightsScreen() {
     return () => {
       active = false;
     };
-  }, [loadInsightsData]);
+  }, [loadInsightsData, appMode]);
 
   const activeReport = useMemo(() => {
     if (reports.length === 0) return null;
     return reports.find((r) => r.id === selectedReportId) || reports[0];
   }, [reports, selectedReportId]);
+
+  const handleSaveInlineKey = async () => {
+    const trimmed = inlineApiKeyInput.trim();
+    if (!trimmed) return;
+    setIsSavingInlineKey(true);
+    setFeedbackError(null);
+    try {
+      if (!isDatabaseInitialized()) {
+        await initializeDatabase();
+      }
+      await setLocalLlmApiKey(trimmed);
+      updateLocalSettings({ hasApiKey: true }, { syncStatus: 'LOCAL_ONLY' });
+      setInlineApiKeyInput('');
+      setHasConfiguredAiKey(true);
+      setIsMissingByokKey(false);
+      setFeedbackSuccess('Chiave BYOK salvata in modo sicuro sul telefono.');
+      await hapticFeedback.success();
+    } catch (err: any) {
+      setFeedbackError(err?.message || 'Impossibile salvare la chiave API.');
+    } finally {
+      setIsSavingInlineKey(false);
+    }
+  };
 
   const handleGenerateAnalysis = async () => {
     if (isGenerating) return;
@@ -212,6 +310,53 @@ export default function InsightsScreen() {
     await hapticFeedback.medium();
 
     try {
+      const currentMode = useAuthStore.getState().appMode;
+      const token = await getAccessToken();
+
+      if (currentMode !== 'CLOUD_PAIRED' || !token) {
+        if (!isDatabaseInitialized()) {
+          await initializeDatabase();
+        }
+        const snapshot = buildLocalWellnessContext();
+        setLocalSnapshot(snapshot);
+        const det = generateDeterministicStandaloneReport(snapshot);
+        const localKey = await getLocalLlmApiKey();
+        const settings = getSettings();
+        const canUseByok = Boolean(localKey) || settings.preferredLlmProvider === 'local_custom';
+
+        let reportToSave = det;
+        if (canUseByok) {
+          try {
+            const aiSummary = await sendStandaloneByokChat({
+              userMessage:
+                'Analizza i miei dati locali (calorie, macro, peso e allenamenti) e dammi un breve resoconto Kaizen con 2 consigli pratici immediati.',
+            });
+            reportToSave = {
+              ...det,
+              headline: 'Analisi BYOK sul telefono',
+              summary: aiSummary,
+              isByokAi: true,
+            };
+          } catch (byokErr: any) {
+            setFeedbackError(
+              byokErr?.message || 'Errore nella chiamata BYOK diretta; mostrato il riepilogo locale.',
+            );
+          }
+        }
+
+        saveStandaloneReport(reportToSave);
+        const mapped = standaloneToInsightReport(reportToSave);
+        setReports([mapped]);
+        setSelectedReportId(mapped.id);
+        setFeedbackSuccess(
+          reportToSave.isByokAi
+            ? 'Analisi AI BYOK completata dai dati sul telefono.'
+            : 'Riepilogo locale aggiornato dai tuoi dati SQLite.',
+        );
+        await hapticFeedback.success();
+        return;
+      }
+
       const res = await apiClient.post('/ai/insights/generate', {
         includeProgressPhotos: isAdvanced ? includeProgressPhotos : false,
       });
@@ -238,6 +383,33 @@ export default function InsightsScreen() {
       await hapticFeedback.warning();
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleAskLocalCoach = async () => {
+    const message = chatPrompt.trim();
+    if (!message || isSendingChat) return;
+    setIsSendingChat(true);
+    setFeedbackError(null);
+    await hapticFeedback.light();
+
+    try {
+      const reply = await sendStandaloneByokChat({
+        userMessage: message,
+        history: chatHistory,
+      });
+      setChatHistory((prev) => [
+        ...prev,
+        { role: 'user', content: message },
+        { role: 'assistant', content: reply },
+      ]);
+      setChatPrompt('');
+      await hapticFeedback.success();
+    } catch (err: any) {
+      setFeedbackError(err?.message || 'Impossibile contattare il modello BYOK.');
+      await hapticFeedback.warning();
+    } finally {
+      setIsSendingChat(false);
     }
   };
 
@@ -318,6 +490,8 @@ export default function InsightsScreen() {
     );
   }
 
+  const isCloudPaired = appMode === 'CLOUD_PAIRED';
+
   return (
     <View style={styles.container}>
       <ScrollView
@@ -339,27 +513,77 @@ export default function InsightsScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.heroTitle}>Coach Kaizen AI</Text>
               <Text style={styles.heroSubtitle}>
-                Analisi personalizzata su allenamenti, nutrizione, peso e documenti clinici
+                {isCloudPaired
+                  ? 'Analisi personalizzata su allenamenti, nutrizione, peso e documenti clinici'
+                  : 'Analisi locale sul dispositivo dai tuoi log SQLite e coach BYOK diretto'}
               </Text>
             </View>
           </View>
 
+          {!isCloudPaired && localSnapshot ? (
+            <View style={styles.localSnapshotGrid}>
+              <View style={styles.localSnapshotPill}>
+                <Text style={styles.localSnapshotLabel}>Oggi</Text>
+                <Text style={styles.localSnapshotValue}>
+                  {localSnapshot.todayCalories}/{localSnapshot.targetCalories} kcal
+                </Text>
+              </View>
+              <View style={styles.localSnapshotPill}>
+                <Text style={styles.localSnapshotLabel}>Peso</Text>
+                <Text style={styles.localSnapshotValue}>
+                  {localSnapshot.latestWeightKg !== null ? `${localSnapshot.latestWeightKg} kg` : '—'}
+                </Text>
+              </View>
+              <View style={styles.localSnapshotPill}>
+                <Text style={styles.localSnapshotLabel}>7 giorni</Text>
+                <Text style={styles.localSnapshotValue}>
+                  {localSnapshot.workoutsLast7d} allen.
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
           {hasConfiguredAiKey === false && !isMissingByokKey ? (
             <View style={styles.noticeCard}>
               <Text style={styles.noticeText}>
-                Nessuna chiave AI personale rilevata. Configura la tua API Key (Gemini, OpenAI, Anthropic, OpenRouter o Ollama locale) nel Profilo prima di generare analisi.
+                {isCloudPaired
+                  ? 'Nessuna chiave AI personale rilevata. Configura la tua API Key nel Profilo prima di generare analisi.'
+                  : 'Senza chiave BYOK viene elaborato il report deterministico offline. Se vuoi dialogare con Gemini, OpenAI o Anthropic direttamente dal telefono, incolla qui sotto la tua API Key.'}
               </Text>
+              {!isCloudPaired ? (
+                <View style={styles.inlineKeyRow}>
+                  <TextInput
+                    style={styles.inlineKeyInput}
+                    value={inlineApiKeyInput}
+                    onChangeText={setInlineApiKeyInput}
+                    placeholder="Incolla API Key BYOK (opzionale)"
+                    placeholderTextColor={colors.textDim}
+                    secureTextEntry
+                    autoCapitalize="none"
+                  />
+                  <TouchableOpacity
+                    style={[
+                      styles.inlineKeyBtn,
+                      (!inlineApiKeyInput.trim() || isSavingInlineKey) && styles.btnDisabled,
+                    ]}
+                    onPress={handleSaveInlineKey}
+                    disabled={!inlineApiKeyInput.trim() || isSavingInlineKey}
+                  >
+                    <Text style={styles.inlineKeyBtnText}>Salva</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
               <TouchableOpacity
                 style={styles.noticeLinkBtn}
                 onPress={() => router.push('/(tabs)/profile' as any)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.noticeLinkText}>Configura nel Profilo →</Text>
+                <Text style={styles.noticeLinkText}>Configura provider AI nel Profilo →</Text>
               </TouchableOpacity>
             </View>
           ) : null}
 
-          {isAdvanced && (
+          {isCloudPaired && isAdvanced && (
             <View style={styles.switchRow}>
               <View style={{ flex: 1, paddingRight: 10 }}>
                 <Text style={styles.switchTitle}>Includi foto progressi</Text>
@@ -393,7 +617,13 @@ export default function InsightsScreen() {
             ) : (
               <>
                 <SparklesIcon size={17} color={colors.onPrimary} />
-                <Text style={styles.btnGenerateText}>Genera nuova analisi</Text>
+                <Text style={styles.btnGenerateText}>
+                  {isCloudPaired
+                    ? 'Genera nuova analisi'
+                    : hasConfiguredAiKey
+                    ? 'Aggiorna analisi (BYOK + Locale)'
+                    : 'Aggiorna riepilogo locale'}
+                </Text>
               </>
             )}
           </TouchableOpacity>
@@ -419,6 +649,85 @@ export default function InsightsScreen() {
             </View>
           ) : null}
         </View>
+
+        {/* Chat BYOK Diretta & Info RAG PDF in modalità Solo Telefono */}
+        {!isCloudPaired ? (
+          <>
+            <View style={styles.reportCard}>
+              <Text style={styles.sectionHeader}>Domanda rapida al Coach (BYOK)</Text>
+              <Text style={styles.sectionSub}>
+                Usa i tuoi dati locali come contesto diretto senza server intermedi.
+              </Text>
+
+              {chatHistory.length > 0 ? (
+                <View style={styles.chatHistoryWrap}>
+                  {chatHistory.slice(-6).map((msg, idx) => (
+                    <View
+                      key={`chat-${idx}`}
+                      style={[
+                        styles.chatBubble,
+                        msg.role === 'user' ? styles.chatBubbleUser : styles.chatBubbleAssistant,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chatBubbleText,
+                          msg.role === 'user' && styles.chatBubbleUserText,
+                        ]}
+                      >
+                        {msg.content}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
+              <View style={styles.inlineKeyRow}>
+                <TextInput
+                  style={styles.inlineKeyInput}
+                  value={chatPrompt}
+                  onChangeText={setChatPrompt}
+                  placeholder="Es. Come distribuisco le proteine stasera?"
+                  placeholderTextColor={colors.textDim}
+                />
+                <TouchableOpacity
+                  style={[
+                    styles.inlineKeyBtn,
+                    (!chatPrompt.trim() || isSendingChat) && styles.btnDisabled,
+                  ]}
+                  onPress={handleAskLocalCoach}
+                  disabled={!chatPrompt.trim() || isSendingChat}
+                >
+                  {isSendingChat ? (
+                    <ActivityIndicator size="small" color={colors.onPrimary} />
+                  ) : (
+                    <Text style={styles.inlineKeyBtnText}>Invia</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.noticeCard}>
+              <View style={styles.heroHeaderRow}>
+                <ShieldCheckIcon size={18} color={colors.primary} />
+                <Text style={styles.actionItemsTitle}>RAG PDF & Bozze Server Docker</Text>
+              </View>
+              <Text style={styles.noticeText}>
+                L&apos;analisi di referti e documenti PDF (RAG), le bozze automatiche di schede/diete e lo storico multi-dispositivo si sbloccano collegando un tuo server HaruKaizen Docker.
+              </Text>
+              <TouchableOpacity
+                style={styles.btnUpgradeQr}
+                onPress={() => {
+                  hapticFeedback.light();
+                  setIsQrModalOpen(true);
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.btnUpgradeQrText}>Collega al server Docker (QR)</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : null}
 
         {/* Report Precedenti */}
         <View style={styles.sectionBlock}>
@@ -524,7 +833,7 @@ export default function InsightsScreen() {
         </View>
 
         {/* Bozze piani AI */}
-        {isAdvanced && (
+        {isCloudPaired && isAdvanced && (
           <View style={styles.sectionBlock}>
             <Text style={styles.sectionHeader}>Bozze piani AI</Text>
             <Text style={styles.sectionSub}>
@@ -731,6 +1040,17 @@ export default function InsightsScreen() {
           </View>
         )}
       </ScrollView>
+
+      <QrPairingModal
+        visible={isQrModalOpen}
+        onClose={() => setIsQrModalOpen(false)}
+        onPaired={async ({ serverUrl }) => {
+          setFeedbackSuccess(
+            `Collegato a ${serverUrl}! Ora puoi caricare PDF per RAG e generare analisi sul server.`,
+          );
+          await loadInsightsData(true);
+        }}
+      />
     </View>
   );
 }
@@ -1162,6 +1482,102 @@ const createStyles = (colors: ThemeColors) =>
     btnPromoteText: {
       color: colors.onPrimary,
       fontSize: 13,
+      fontWeight: '700',
+    },
+    localSnapshotGrid: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    localSnapshotPill: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+    },
+    localSnapshotLabel: {
+      color: colors.textDim,
+      fontSize: 10,
+      fontWeight: '600',
+      textTransform: 'uppercase',
+    },
+    localSnapshotValue: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '700',
+      marginTop: 2,
+      fontVariant: ['tabular-nums'],
+    },
+    inlineKeyRow: {
+      flexDirection: 'row',
+      gap: 8,
+      alignItems: 'center',
+    },
+    inlineKeyInput: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 12,
+      color: colors.text,
+      fontSize: 13,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+    },
+    inlineKeyBtn: {
+      backgroundColor: colors.primary,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    inlineKeyBtnText: {
+      color: colors.onPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    chatHistoryWrap: {
+      gap: 8,
+    },
+    chatBubble: {
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      maxWidth: '92%',
+    },
+    chatBubbleUser: {
+      alignSelf: 'flex-end',
+      backgroundColor: colors.primary,
+    },
+    chatBubbleAssistant: {
+      alignSelf: 'flex-start',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    chatBubbleText: {
+      color: colors.text,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    chatBubbleUserText: {
+      color: colors.onPrimary,
+    },
+    btnUpgradeQr: {
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: 12,
+      paddingVertical: 10,
+      alignItems: 'center',
+      marginTop: 2,
+    },
+    btnUpgradeQrText: {
+      color: colors.primary,
+      fontSize: 12,
       fontWeight: '700',
     },
   });

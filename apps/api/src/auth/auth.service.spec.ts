@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AuthService } from './auth.service.js';
-import { UnauthorizedException, ConflictException } from '@nestjs/common';
+import { AuthController } from './auth.controller.js';
+import { RedisService } from '../common/redis/redis.service.js';
+import {
+  UnauthorizedException,
+  ConflictException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
 
 describe('AuthService (Unit & Security Spec)', () => {
@@ -303,4 +311,199 @@ describe('AuthService (Unit & Security Spec)', () => {
       expect(mockRedis.del).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('QR Pairing Protocol (create, exchange, revoke)', () => {
+    it('creates pairing code with 180s TTL, sha256 Redis key, reverse index, and consumes atomically once', async () => {
+      process.env.REDIS_URL = 'redis://127.0.0.1:6399';
+      const redisService = new RedisService();
+      const setSpy = vi.spyOn(redisService, 'set');
+      const getDelSpy = vi.spyOn(redisService, 'getDel');
+
+      const serviceWithRedis = new AuthService(
+        mockPrismaService as any,
+        mockJwtService as any,
+        mockConfigService as any,
+        redisService,
+      );
+
+      try {
+        const created = await serviceWithRedis.createPairing({
+          sub: 'user-pair-1',
+          email: 'pair@harukaizen.dev',
+          role: 'USER',
+        });
+
+        expect(created.pairingId).toMatch(/^[0-9a-f-]{36}$/);
+        expect(created.code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(created.ttlSeconds).toBe(180);
+        expect(new Date(created.expiresAt).getTime()).toBeGreaterThan(Date.now() + 170_000);
+
+        const expectedHash = createHash('sha256').update(created.code).digest('hex');
+        expect(setSpy).toHaveBeenCalledWith(
+          `auth:pair:${expectedHash}`,
+          JSON.stringify({
+            pairingId: created.pairingId,
+            userId: 'user-pair-1',
+            email: 'pair@harukaizen.dev',
+            role: 'USER',
+          }),
+          180,
+        );
+        expect(setSpy).toHaveBeenCalledWith(
+          `auth:pair:id:${created.pairingId}`,
+          JSON.stringify({
+            userId: 'user-pair-1',
+            codeHash: expectedHash,
+          }),
+          180,
+        );
+
+        mockPrismaService.user.findUnique.mockResolvedValueOnce({
+          id: 'user-pair-1',
+          email: 'pair@harukaizen.dev',
+          role: 'USER',
+          heightCm: 178,
+          birthDate: new Date('1994-03-10'),
+          sex: 'M',
+          lifestyleMultiplier: 1.55,
+          deletedAt: null,
+        });
+
+        const exchanged = await serviceWithRedis.exchangePairing(created.code);
+        expect(getDelSpy).toHaveBeenCalledWith(`auth:pair:${expectedHash}`);
+        expect(exchanged.accessToken).toBe('mocked.jwt.token');
+        expect(exchanged.refreshToken).toBe('mocked.jwt.token');
+        expect(exchanged.user).toEqual({
+          id: 'user-pair-1',
+          email: 'pair@harukaizen.dev',
+          role: 'USER',
+          heightCm: 178,
+          birthDate: new Date('1994-03-10'),
+          sex: 'M',
+          lifestyleMultiplier: 1.55,
+        });
+
+        // Reverse index deleted and code cannot be reused
+        expect(await redisService.get(`auth:pair:id:${created.pairingId}`)).toBeNull();
+        await expect(serviceWithRedis.exchangePairing(created.code)).rejects.toThrow(
+          UnauthorizedException,
+        );
+      } finally {
+        await redisService.onModuleDestroy();
+        delete process.env.REDIS_URL;
+      }
+    });
+
+    it('rejects pairing exchange when user is deleted or missing', async () => {
+      process.env.REDIS_URL = 'redis://127.0.0.1:6399';
+      const redisService = new RedisService();
+      const serviceWithRedis = new AuthService(
+        mockPrismaService as any,
+        mockJwtService as any,
+        mockConfigService as any,
+        redisService,
+      );
+
+      try {
+        const created = await serviceWithRedis.createPairing({
+          sub: 'deleted-user',
+          email: 'gone@harukaizen.dev',
+          role: 'USER',
+        });
+
+        mockPrismaService.user.findUnique.mockResolvedValueOnce({
+          id: 'deleted-user',
+          email: 'gone@harukaizen.dev',
+          role: 'USER',
+          deletedAt: new Date(),
+        });
+
+        await expect(serviceWithRedis.exchangePairing(created.code)).rejects.toThrow(
+          UnauthorizedException,
+        );
+      } finally {
+        await redisService.onModuleDestroy();
+        delete process.env.REDIS_URL;
+      }
+    });
+
+    it('revokes own pairing, rejects foreign user revocation with ForbiddenException, and returns { revoked: false } when expired', async () => {
+      process.env.REDIS_URL = 'redis://127.0.0.1:6399';
+      const redisService = new RedisService();
+      const serviceWithRedis = new AuthService(
+        mockPrismaService as any,
+        mockJwtService as any,
+        mockConfigService as any,
+        redisService,
+      );
+
+      try {
+        const created = await serviceWithRedis.createPairing({
+          sub: 'owner-1',
+          email: 'owner@harukaizen.dev',
+          role: 'USER',
+        });
+
+        await expect(
+          serviceWithRedis.revokePairing('attacker-2', created.pairingId),
+        ).rejects.toThrow(ForbiddenException);
+
+        const revoked = await serviceWithRedis.revokePairing('owner-1', created.pairingId);
+        expect(revoked).toEqual({ revoked: true });
+
+        // Exchanging revoked code must fail
+        await expect(serviceWithRedis.exchangePairing(created.code)).rejects.toThrow(
+          UnauthorizedException,
+        );
+
+        // Idempotent revoke on expired/already-revoked ID returns { revoked: false }
+        expect(await serviceWithRedis.revokePairing('owner-1', created.pairingId)).toEqual({
+          revoked: false,
+        });
+      } finally {
+        await redisService.onModuleDestroy();
+        delete process.env.REDIS_URL;
+      }
+    });
+
+    it('throws ServiceUnavailableException when RedisService is not available', async () => {
+      await expect(
+        authService.createPairing({ sub: 'u1', email: 'u1@test.local', role: 'USER' }),
+      ).rejects.toThrow(ServiceUnavailableException);
+      await expect(authService.exchangePairing('some-code')).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      await expect(
+        authService.revokePairing('u1', '00000000-0000-0000-0000-000000000000'),
+      ).rejects.toThrow(ServiceUnavailableException);
+    });
+
+    it('AuthController exchangePairing sets refresh_token cookie and returns { accessToken, refreshToken, user }', async () => {
+      const mockAuthSvc = {
+        exchangePairing: vi.fn().mockResolvedValueOnce({
+          accessToken: 'acc-1',
+          refreshToken: 'ref-1',
+          user: { id: 'u1', email: 'u1@harukaizen.dev', role: 'USER' },
+        }),
+      };
+      const controller = new AuthController(mockAuthSvc as any, {} as any);
+      const res = { cookie: vi.fn() } as any;
+
+      const response = await controller.exchangePairing({ code: 'pair-code-1' }, res);
+      expect(res.cookie).toHaveBeenCalledWith(
+        'refresh_token',
+        'ref-1',
+        expect.objectContaining({
+          httpOnly: true,
+          path: '/api/v1/auth',
+        }),
+      );
+      expect(response).toEqual({
+        accessToken: 'acc-1',
+        refreshToken: 'ref-1',
+        user: { id: 'u1', email: 'u1@harukaizen.dev', role: 'USER' },
+      });
+    });
+  });
 });
+

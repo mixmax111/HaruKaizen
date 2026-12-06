@@ -1,16 +1,16 @@
-import { IsArray, IsEnum, IsNotEmpty, IsObject, IsString, ValidateNested } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsEnum,
+  IsNotEmpty,
+  IsObject,
+  IsString,
+  ValidateNested,
+} from 'class-validator';
 import { Type } from 'class-transformer';
+import { MutationType } from '@harukaizen/shared';
 
-export enum MutationType {
-  CREATE_MEASUREMENT = 'CREATE_MEASUREMENT',
-  CREATE_MEAL_SLOT = 'CREATE_MEAL_SLOT',
-  CREATE_FOOD_ITEM = 'CREATE_FOOD_ITEM',
-  CREATE_RECIPE = 'CREATE_RECIPE',
-  CREATE_NUTRITION_LOG = 'CREATE_NUTRITION_LOG',
-  CREATE_WORKOUT_LOG = 'CREATE_WORKOUT_LOG',
-  CREATE_DOCUMENT_TEXT = 'CREATE_DOCUMENT_TEXT',
-  UPDATE_SETTINGS = 'UPDATE_SETTINGS',
-}
+export { MutationType };
 
 export class OfflineMutationDto {
   @IsString()
@@ -30,6 +30,7 @@ export class OfflineMutationDto {
 
 export class BatchSyncDto {
   @IsArray()
+  @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => OfflineMutationDto)
   mutations!: OfflineMutationDto[];

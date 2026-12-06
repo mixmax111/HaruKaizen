@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 
 const secureStoreMemory = new Map<string, string>();
 const asyncStorageMemory = new Map<string, string>();
+const fileSystemMemory = new Map<string, string>();
 
 function ensureValidSecureStoreKey(key: string): void {
   if (typeof key !== 'string' || !/^[\w.-]+$/.test(key)) {
@@ -14,6 +15,7 @@ function ensureValidSecureStoreKey(key: string): void {
 export function resetTestStorage(): void {
   secureStoreMemory.clear();
   asyncStorageMemory.clear();
+  fileSystemMemory.clear();
 }
 
 export function getTestAsyncStorageMap(): Map<string, string> {
@@ -22,6 +24,10 @@ export function getTestAsyncStorageMap(): Map<string, string> {
 
 export function getTestSecureStoreMap(): Map<string, string> {
   return secureStoreMemory;
+}
+
+export function getTestFileSystemMap(): Map<string, string> {
+  return fileSystemMemory;
 }
 
 vi.mock('react-native', () => ({
@@ -34,6 +40,12 @@ vi.mock('expo-constants', () => ({
   },
 }));
 
+vi.mock('@react-native-community/netinfo', () => ({
+  default: {
+    fetch: vi.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+  },
+}));
+
 vi.mock('expo-crypto', () => ({
   randomUUID: vi.fn(() => globalThis.crypto.randomUUID()),
 }));
@@ -41,6 +53,24 @@ vi.mock('expo-crypto', () => ({
 vi.mock('expo-sqlite', () => ({
   openDatabaseSync: vi.fn(() => {
     throw new Error('expo-sqlite native openDatabaseSync called in Node test without adapter');
+  }),
+}));
+
+vi.mock('expo-file-system/legacy', () => ({
+  documentDirectory: 'file:///mock-documents/',
+  getInfoAsync: vi.fn(async (fileUri: string) => ({
+    exists: fileSystemMemory.has(fileUri),
+    isDirectory: fileSystemMemory.get(fileUri) === '__DIR__',
+    uri: fileUri,
+  })),
+  makeDirectoryAsync: vi.fn(async (fileUri: string) => {
+    fileSystemMemory.set(fileUri, '__DIR__');
+  }),
+  copyAsync: vi.fn(async ({ from, to }: { from: string; to: string }) => {
+    fileSystemMemory.set(to, fileSystemMemory.get(from) ?? `copied:${from}`);
+  }),
+  deleteAsync: vi.fn(async (fileUri: string) => {
+    fileSystemMemory.delete(fileUri);
   }),
 }));
 

@@ -13,6 +13,10 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { apiClient, setAuthTokens } from '../../src/services/api';
+import { mergeStandaloneToCloud } from '../../src/services/offlineSyncQueue';
+import { isDatabaseInitialized } from '../../src/db/client';
+import { upsertLocalProfile } from '../../src/db/repositories/profileRepository';
+import { useAuthStore } from '../../src/stores/authStore';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { AltchaChallenge } from '../../src/components/auth/AltchaChallenge';
 import { solveAltcha, AltchaChallenge as IAltchaChallenge } from '../../src/utils/altchaSolver';
@@ -96,6 +100,7 @@ export default function MobileRegisterScreen() {
       const resData = response.data?.data || response.data;
       const token = resData?.accessToken;
       const refreshToken = resData?.refreshToken;
+      const user = resData?.user ?? null;
       if (!token) {
         throw new Error('Nessun token di accesso ricevuto dal server.');
       }
@@ -139,8 +144,24 @@ export default function MobileRegisterScreen() {
         }
       }
 
-      // 4. Salva token in locale solo al termine del provisioning
+      // 4. Salva token in locale solo al termine del provisioning e fondi eventuali dati standalone
       await setAuthTokens(token, refreshToken || null);
+      await useAuthStore
+        .getState()
+        .setPairingIdentity(user?.id ?? null, user?.email ?? email.trim());
+      if (isDatabaseInitialized() && (user?.id || user?.email)) {
+        try {
+          upsertLocalProfile({
+            serverUserId: user?.id ?? null,
+            email: user?.email ?? email.trim(),
+            role: user?.role || 'USER',
+            syncStatus: 'SYNCED',
+          });
+        } catch {
+          // Non-fatal
+        }
+      }
+      await mergeStandaloneToCloud({ forceFullPull: true }).catch(() => undefined);
 
       await hapticFeedback.success();
       Alert.alert(
@@ -179,9 +200,11 @@ export default function MobileRegisterScreen() {
         <View style={styles.topBar}>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => router.replace('/(auth)/login')}
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(auth)/welcome')
+            }
           >
-            <Text style={styles.backBtnText}>← Accedi</Text>
+            <Text style={styles.backBtnText}>← Indietro</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.themeToggleBtn}

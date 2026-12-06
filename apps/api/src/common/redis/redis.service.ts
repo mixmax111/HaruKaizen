@@ -185,6 +185,18 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     this.memoryCounters.delete(key);
   }
 
+  async getDel(key: string): Promise<string | null> {
+    if (await this.ensureReady()) {
+      try {
+        return await this.client.getdel(key);
+      } catch {
+        this.lastFailedAttemptAt = Date.now();
+      }
+    }
+
+    return this.getDelFromMemory(key);
+  }
+
   async incrWithPexpire(
     key: string,
     ttlMs: number,
@@ -218,6 +230,18 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
     if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
       this.memoryKv.delete(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  private getDelFromMemory(key: string): string | null {
+    const entry = this.memoryKv.get(key);
+    if (!entry) {
+      return null;
+    }
+    this.memoryKv.delete(key);
+    if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
       return null;
     }
     return entry.value;

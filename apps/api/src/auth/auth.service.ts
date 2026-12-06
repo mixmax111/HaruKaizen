@@ -3,11 +3,13 @@ import {
   Optional,
   ConflictException,
   UnauthorizedException,
+  ForbiddenException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RedisService } from '../common/redis/redis.service.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -18,10 +20,32 @@ const BCRYPT_ROUNDS = 12;
 const ACCESS_TOKEN_TTL = '15m';
 const REFRESH_TOKEN_TTL = '7d';
 export const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 604800
+export const PAIRING_TTL_SECONDS = 180;
 
 export interface AuthTokens {
   accessToken: string;
   refreshToken: string;
+}
+
+export interface CreatePairingResult {
+  pairingId: string;
+  code: string;
+  expiresAt: string;
+  ttlSeconds: number;
+}
+
+export interface PairingUserProfile {
+  id: string;
+  email: string;
+  role: string;
+  heightCm?: number | null;
+  birthDate?: Date | null;
+  sex?: string | null;
+  lifestyleMultiplier?: number;
+}
+
+export interface PairingExchangeResult extends AuthTokens {
+  user: PairingUserProfile;
 }
 
 @Injectable()
@@ -115,6 +139,141 @@ export class AuthService {
     if (jti && (await this.isRedisConnected())) {
       await this.redis!.del(`auth:rt:${jti}`);
     }
+  }
+
+  async createPairing(user: JwtPayload): Promise<CreatePairingResult> {
+    if (!this.redis) {
+      throw new ServiceUnavailableException('Servizio di pairing non disponibile.');
+    }
+
+    const code = randomBytes(32).toString('base64url');
+    const pairingId = randomUUID();
+    const codeHash = this.hashPairingCode(code);
+    const expiresAt = new Date(Date.now() + PAIRING_TTL_SECONDS * 1000).toISOString();
+
+    await Promise.all([
+      this.redis.set(
+        `auth:pair:${codeHash}`,
+        JSON.stringify({
+          pairingId,
+          userId: user.sub,
+          email: user.email,
+          role: user.role,
+        }),
+        PAIRING_TTL_SECONDS,
+      ),
+      this.redis.set(
+        `auth:pair:id:${pairingId}`,
+        JSON.stringify({
+          userId: user.sub,
+          codeHash,
+        }),
+        PAIRING_TTL_SECONDS,
+      ),
+    ]);
+
+    return {
+      pairingId,
+      code,
+      expiresAt,
+      ttlSeconds: PAIRING_TTL_SECONDS,
+    };
+  }
+
+  async exchangePairing(code: string): Promise<PairingExchangeResult> {
+    if (!this.redis) {
+      throw new ServiceUnavailableException('Servizio di pairing non disponibile.');
+    }
+
+    const trimmedCode = typeof code === 'string' ? code.trim() : '';
+    if (!trimmedCode) {
+      throw new UnauthorizedException('Codice di pairing non valido o scaduto.');
+    }
+
+    const codeHash = this.hashPairingCode(trimmedCode);
+    const rawPayload = await this.redis.getDel(`auth:pair:${codeHash}`);
+
+    if (!rawPayload) {
+      throw new UnauthorizedException('Codice di pairing non valido, scaduto o già utilizzato.');
+    }
+
+    let payload: { pairingId?: string; userId?: string; email?: string; role?: string };
+    try {
+      payload = JSON.parse(rawPayload);
+    } catch {
+      throw new UnauthorizedException('Payload di pairing non valido.');
+    }
+
+    if (!payload?.pairingId || !payload?.userId) {
+      throw new UnauthorizedException('Dati di pairing incompleti.');
+    }
+
+    await this.redis.del(`auth:pair:id:${payload.pairingId}`);
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.userId },
+    });
+
+    if (!user || user.deletedAt) {
+      throw new UnauthorizedException('Utente non trovato o disabilitato.');
+    }
+
+    const tokens = await this.generateTokens({
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+    });
+
+    return {
+      ...tokens,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        ...(user.heightCm !== undefined && { heightCm: user.heightCm }),
+        ...(user.birthDate !== undefined && { birthDate: user.birthDate }),
+        ...(user.sex !== undefined && { sex: user.sex }),
+        ...(user.lifestyleMultiplier !== undefined && {
+          lifestyleMultiplier: user.lifestyleMultiplier,
+        }),
+      },
+    };
+  }
+
+  async revokePairing(userId: string, pairingId: string): Promise<{ revoked: boolean }> {
+    if (!this.redis) {
+      throw new ServiceUnavailableException('Servizio di pairing non disponibile.');
+    }
+
+    const indexKey = `auth:pair:id:${pairingId}`;
+    const rawIndex = await this.redis.get(indexKey);
+    if (!rawIndex) {
+      return { revoked: false };
+    }
+
+    let record: { userId?: string; codeHash?: string };
+    try {
+      record = JSON.parse(rawIndex);
+    } catch {
+      await this.redis.del(indexKey);
+      return { revoked: false };
+    }
+
+    if (record.userId !== userId) {
+      throw new ForbiddenException('Non puoi revocare una sessione di pairing di un altro utente.');
+    }
+
+    const deletions: Promise<void>[] = [this.redis.del(indexKey)];
+    if (record.codeHash) {
+      deletions.push(this.redis.del(`auth:pair:${record.codeHash}`));
+    }
+    await Promise.all(deletions);
+
+    return { revoked: true };
+  }
+
+  private hashPairingCode(code: string): string {
+    return createHash('sha256').update(code).digest('hex');
   }
 
   private async isRedisConnected(): Promise<boolean> {

@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // expo-secure-store keys MUST strictly match [A-Za-z0-9._-]+ (never '@' or ':')
 export const SECURE_AUTH_TOKEN_KEY = 'harukaizen.auth_token';
 export const SECURE_REFRESH_TOKEN_KEY = 'harukaizen.refresh_token';
+export const SECURE_LOCAL_LLM_API_KEY = 'harukaizen.local_llm_api_key';
 
 export const LEGACY_AUTH_TOKEN_KEY = '@harukaizen:auth_token';
 export const LEGACY_REFRESH_TOKEN_KEY = '@harukaizen:refresh_token';
@@ -405,4 +406,22 @@ export function resetSecureTokenCacheForTests(): void {
   refreshMutationEpoch = 0;
   storageMutationEpoch = 0;
   pendingWritePromise = null;
+}
+
+export async function getLocalLlmApiKey(): Promise<string | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(SECURE_LOCAL_LLM_API_KEY);
+    return normalizeAuthToken(raw);
+  } catch {
+    return null;
+  }
+}
+
+export async function setLocalLlmApiKey(apiKey: string | null): Promise<void> {
+  const normalized = normalizeAuthToken(apiKey);
+  if (normalized) {
+    await SecureStore.setItemAsync(SECURE_LOCAL_LLM_API_KEY, normalized.trim());
+  } else {
+    await SecureStore.deleteItemAsync(SECURE_LOCAL_LLM_API_KEY);
+  }
 }

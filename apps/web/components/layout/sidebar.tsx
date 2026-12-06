@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -11,10 +11,13 @@ import {
   Sparkles,
   LogOut,
   X,
+  Smartphone,
+  QrCode,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { ThemeToggle } from './theme-toggle';
 import { ExperienceModeToggle } from './experience-mode-toggle';
+import { MobilePairingModal } from '../pairing/MobilePairingModal';
 
 interface SidebarProps {
   isOpen?: boolean;
@@ -57,6 +60,7 @@ const NAV_ITEMS = [
 export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
+  const [isPairingModalOpen, setIsPairingModalOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen || !onClose) return;
@@ -172,10 +176,29 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
           </div>
         </div>
 
-        {/* Footer Controls: Experience Mode, Theme Toggle & User Card */}
+        {/* Footer Controls: Experience Mode, Theme Toggle, Mobile Pairing & User Card */}
         <div className="flex flex-col gap-2.5 pt-4 border-t border-outline-variant/70">
           <ExperienceModeToggle variant="sidebar" />
           <ThemeToggle variant="sidebar" />
+          <button
+            type="button"
+            onClick={() => {
+              onClose?.();
+              setIsPairingModalOpen(true);
+            }}
+            aria-label="Collega Smartphone tramite QR Code"
+            title="Collega l'app mobile HaruKaizen tramite QR Code"
+            className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/80 text-on-surface transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5 text-sm font-medium min-w-0">
+              <Smartphone className="w-4 h-4 text-primary shrink-0" />
+              <span className="truncate">Collega Smartphone</span>
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-container-low border border-outline-variant text-xs font-semibold text-on-surface-variant shrink-0">
+              <QrCode className="w-3 h-3 text-primary" />
+              <span>QR</span>
+            </span>
+          </button>
 
           <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-surface-container border border-outline-variant/70">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -203,6 +226,11 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
           </div>
         </div>
       </aside>
+
+      <MobilePairingModal
+        isOpen={isPairingModalOpen}
+        onClose={() => setIsPairingModalOpen(false)}
+      />
     </>
   );
 }
