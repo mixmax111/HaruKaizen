@@ -17,8 +17,17 @@ let legacyAccessDone = false;
 let legacyRefreshDone = false;
 let accessMutationEpoch = 0;
 let refreshMutationEpoch = 0;
+let storageMutationEpoch = 0;
 let pendingWritePromise: Promise<void> | null = null;
 const writeFailureStageByError = new WeakMap<object, 'access' | 'refresh'>();
+
+export function hasPendingTokenStorageMutation(): boolean {
+  return pendingWritePromise !== null;
+}
+
+export function getTokenStorageMutationEpoch(): number {
+  return storageMutationEpoch;
+}
 
 export function normalizeAuthToken(token: string | null | undefined): string | null {
   if (typeof token !== 'string') return null;
@@ -197,6 +206,7 @@ export async function setStoredAuthTokens(
     ? normalizeAuthToken(refreshToken)
     : undefined;
 
+  storageMutationEpoch += 1;
   accessMutationEpoch += 1;
   const myAccessEpoch = accessMutationEpoch;
 
@@ -303,6 +313,7 @@ export async function setStoredAuthTokens(
 }
 
 export async function clearStoredAuthTokens(): Promise<void> {
+  storageMutationEpoch += 1;
   accessMutationEpoch += 1;
   const myAccessEpoch = accessMutationEpoch;
   refreshMutationEpoch += 1;
@@ -392,5 +403,6 @@ export function resetSecureTokenCacheForTests(): void {
   legacyRefreshDone = false;
   accessMutationEpoch = 0;
   refreshMutationEpoch = 0;
+  storageMutationEpoch = 0;
   pendingWritePromise = null;
 }

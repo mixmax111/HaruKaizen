@@ -34,9 +34,29 @@ interface PersistedAuthSnapshot {
 }
 
 let authStateMutationEpoch = 0;
+let authSessionEpoch = 0;
+let activeSessionTransitionCount = 0;
+let authResetGeneration = 0;
+let inFlightInitializePromise: Promise<boolean> | null = null;
 
 export function getAuthStateMutationEpoch(): number {
   return authStateMutationEpoch;
+}
+
+/**
+ * Restituisce l'epoca della sessione consolidata, oppure `null` mentre è in corso
+ * una transizione di sessione (`initializeAuth`, `setTokens`, `setAuthTokens`, `logout`).
+ */
+export function getSettledAuthSessionEpoch(): number | null {
+  return activeSessionTransitionCount > 0 ? null : authSessionEpoch;
+}
+
+export function resetAuthStoreForTests(): void {
+  authStateMutationEpoch = 0;
+  authSessionEpoch = 0;
+  activeSessionTransitionCount = 0;
+  authResetGeneration += 1;
+  inFlightInitializePromise = null;
 }
 
 async function readPersistedAuthSnapshot(): Promise<PersistedAuthSnapshot> {
@@ -53,12 +73,26 @@ async function readPersistedAuthSnapshot(): Promise<PersistedAuthSnapshot> {
   };
 }
 
+interface PersistTokensOptions {
+  isSessionTransition?: boolean;
+}
+
 async function persistAndCommitTokens(
   accessToken: string | null,
   refreshToken: string | null | undefined,
   set: (partial: Partial<AuthState>) => void,
+  options: PersistTokensOptions = {},
 ): Promise<{ failureStage: 'access' | 'refresh' | null; error: unknown }> {
+  const isSessionTransition = options.isSessionTransition ?? true;
   const myEpoch = ++authStateMutationEpoch;
+  const resetGen = authResetGeneration;
+
+  if (isSessionTransition) {
+    authSessionEpoch += 1;
+    activeSessionTransitionCount += 1;
+    inFlightInitializePromise = null;
+  }
+
   try {
     const saved = await setStoredAuthTokens(accessToken, refreshToken);
     const normalizedAccess = normalizeAuthToken(saved.accessToken);
@@ -94,6 +128,10 @@ async function persistAndCommitTokens(
       (snapshot && snapshot.token === normalizedTargetAccess ? 'refresh' : 'access');
 
     return { failureStage, error: err };
+  } finally {
+    if (isSessionTransition && authResetGeneration === resetGen) {
+      activeSessionTransitionCount = Math.max(0, activeSessionTransitionCount - 1);
+    }
   }
 }
 
@@ -104,41 +142,69 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isReady: false,
 
   initializeAuth: async () => {
-    const myEpoch = ++authStateMutationEpoch;
-    try {
-      await initApiBaseUrl();
-      await migrateLegacyTokensIfNeeded();
-      const snapshot = await readPersistedAuthSnapshot();
-
-      if (myEpoch === authStateMutationEpoch) {
-        set({
-          ...snapshot,
-          isReady: true,
-        });
-        return snapshot.isAuthenticated;
-      }
-      return get().isAuthenticated;
-    } catch (err) {
-      console.warn('[AuthStore] Errore inizializzazione autenticazione:', err);
-      if (myEpoch === authStateMutationEpoch) {
-        set({
-          token: null,
-          refreshToken: null,
-          isAuthenticated: false,
-          isReady: true,
-        });
-        return false;
-      }
-      return get().isAuthenticated;
+    if (inFlightInitializePromise) {
+      return inFlightInitializePromise;
     }
+
+    const myEpoch = ++authStateMutationEpoch;
+    authSessionEpoch += 1;
+    activeSessionTransitionCount += 1;
+    const resetGen = authResetGeneration;
+
+    let initPromise: Promise<boolean> | null = null;
+    initPromise = (async (): Promise<boolean> => {
+      try {
+        await initApiBaseUrl();
+        await migrateLegacyTokensIfNeeded();
+        const snapshot = await readPersistedAuthSnapshot();
+
+        if (myEpoch === authStateMutationEpoch) {
+          set({
+            ...snapshot,
+            isReady: true,
+          });
+          return snapshot.isAuthenticated;
+        }
+        return get().isAuthenticated;
+      } catch (err) {
+        console.warn('[AuthStore] Errore inizializzazione autenticazione:', err);
+        if (myEpoch === authStateMutationEpoch) {
+          set({
+            token: null,
+            refreshToken: null,
+            isAuthenticated: false,
+            isReady: true,
+          });
+          return false;
+        }
+        return get().isAuthenticated;
+      } finally {
+        if (authResetGeneration === resetGen) {
+          if (inFlightInitializePromise === initPromise) {
+            inFlightInitializePromise = null;
+          }
+          activeSessionTransitionCount = Math.max(0, activeSessionTransitionCount - 1);
+        }
+      }
+    })();
+
+    inFlightInitializePromise = initPromise;
+    return initPromise;
   },
 
   setTokens: async (accessToken: string | null, refreshToken?: string | null) => {
-    await persistAndCommitTokens(accessToken, refreshToken, set);
+    await persistAndCommitTokens(accessToken, refreshToken, set, {
+      isSessionTransition: true,
+    });
   },
 
   logout: async () => {
     const myEpoch = ++authStateMutationEpoch;
+    authSessionEpoch += 1;
+    activeSessionTransitionCount += 1;
+    inFlightInitializePromise = null;
+    const resetGen = authResetGeneration;
+
     try {
       await clearStoredAuthTokens();
       const snapshot = await readPersistedAuthSnapshot();
@@ -161,6 +227,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } catch (reconcileErr) {
         console.warn('[AuthStore] Errore riconciliazione token durante logout:', reconcileErr);
       }
+    } finally {
+      if (authResetGeneration === resetGen) {
+        activeSessionTransitionCount = Math.max(0, activeSessionTransitionCount - 1);
+      }
     }
   },
 }));
@@ -173,6 +243,22 @@ export async function setAuthTokensInStore(
     accessToken,
     refreshToken,
     useAuthStore.setState,
+    { isSessionTransition: true },
+  );
+  if (result.failureStage === 'access') {
+    throw result.error;
+  }
+}
+
+export async function setRefreshedAuthTokensInStore(
+  accessToken: string | null,
+  refreshToken?: string | null,
+): Promise<void> {
+  const result = await persistAndCommitTokens(
+    accessToken,
+    refreshToken,
+    useAuthStore.setState,
+    { isSessionTransition: false },
   );
   if (result.failureStage === 'access') {
     throw result.error;

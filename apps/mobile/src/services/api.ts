@@ -9,12 +9,17 @@ import {
   AUTH_TOKEN_KEY,
   REFRESH_TOKEN_KEY,
   getAuthStateMutationEpoch,
+  getSettledAuthSessionEpoch,
+  resetAuthStoreForTests,
   setAuthTokensInStore,
+  setRefreshedAuthTokensInStore,
   useAuthStore,
 } from '../stores/authStore';
 import {
   getStoredAccessToken,
   getStoredRefreshToken,
+  getTokenStorageMutationEpoch,
+  hasPendingTokenStorageMutation,
   normalizeAuthToken,
 } from './secureTokenStorage';
 
@@ -22,14 +27,39 @@ export { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY };
 
 interface ActiveRefreshState {
   epoch: number;
+  sessionEpoch: number;
   promise: Promise<string | null>;
 }
 
-// Mutex condiviso per evitare collisioni nei refresh concorrenti, legato all'epoca auth corrente
+type AuthStampedRequestConfig = InternalAxiosRequestConfig & {
+  _retry?: boolean;
+  _authSessionEpoch?: number | null;
+};
+
+// Mutex condiviso per evitare collisioni nei refresh concorrenti, legato all'epoca auth e sessione corrente
 let activeRefreshState: ActiveRefreshState | null = null;
 
 export function resetApiAuthStateForTests(): void {
   activeRefreshState = null;
+  resetAuthStoreForTests();
+}
+
+function setAuthorizationHeader(
+  config: InternalAxiosRequestConfig,
+  token: string,
+): void {
+  const bearer = `Bearer ${token}`;
+  if (config.headers) {
+    if (typeof config.headers.set === 'function') {
+      config.headers.set('Authorization', bearer);
+    } else {
+      config.headers.Authorization = bearer;
+    }
+  } else {
+    config.headers = AxiosHeaders.from({
+      Authorization: bearer,
+    }) as InternalAxiosRequestConfig['headers'];
+  }
 }
 
 export const setAuthTokens = async (
@@ -65,14 +95,28 @@ export const apiClient = createAxios({
   },
 });
 
-// Interceptor Richiesta: inietta Bearer Token e allinea baseURL dinamico
+// Interceptor Richiesta: inietta Bearer Token, timbra la sessione consolidata e allinea baseURL dinamico
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
     config.baseURL = API_BASE_URL;
 
+    const stampedConfig = config as AuthStampedRequestConfig;
+    const isRetry = Boolean(stampedConfig._retry);
+    if (isRetry) {
+      return config;
+    }
+
+    const dispatchSessionEpoch = getSettledAuthSessionEpoch();
     const token = await getAccessToken();
-    if (token && config.headers) {
-      config.headers.Authorization = `Bearer ${token}`;
+    const settledAfterRead = getSettledAuthSessionEpoch();
+
+    stampedConfig._authSessionEpoch =
+      dispatchSessionEpoch !== null && dispatchSessionEpoch === settledAfterRead
+        ? dispatchSessionEpoch
+        : null;
+
+    if (token && stampedConfig._authSessionEpoch !== null) {
+      setAuthorizationHeader(config, token);
     }
     return config;
   },
@@ -83,7 +127,7 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
-    const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+    const originalRequest = error.config as AuthStampedRequestConfig | undefined;
 
     // Se non è un errore 401 o non c'è config, inoltra l'errore senza intercettare
     if (!originalRequest || error.response?.status !== 401) {
@@ -105,24 +149,64 @@ apiClient.interceptors.response.use(
 
     originalRequest._retry = true;
 
+    const currentSessionEpoch = getSettledAuthSessionEpoch();
+    const requestSessionEpoch = originalRequest._authSessionEpoch;
+
+    // Interrompi subito se è in corso una transizione di sessione o se la richiesta appartiene
+    // a una sessione precedente o non consolidata
+    if (
+      currentSessionEpoch === null ||
+      (requestSessionEpoch !== undefined && requestSessionEpoch !== currentSessionEpoch)
+    ) {
+      return Promise.reject(error);
+    }
+
     const currentEpoch = getAuthStateMutationEpoch();
-    if (!activeRefreshState || activeRefreshState.epoch !== currentEpoch) {
+    let refreshStateToAwait: ActiveRefreshState;
+
+    if (
+      activeRefreshState !== null &&
+      activeRefreshState.epoch === currentEpoch &&
+      activeRefreshState.sessionEpoch === currentSessionEpoch
+    ) {
+      refreshStateToAwait = activeRefreshState;
+    } else {
+      if (hasPendingTokenStorageMutation()) {
+        return Promise.reject(error);
+      }
+
       const refreshStartEpoch = currentEpoch;
+      const refreshStartSessionEpoch = currentSessionEpoch;
+      const refreshStartStorageEpoch = getTokenStorageMutationEpoch();
       let expectedMutationEpoch = refreshStartEpoch;
+      let expectedStorageEpoch = refreshStartStorageEpoch;
+
       const state: ActiveRefreshState = {
         epoch: refreshStartEpoch,
+        sessionEpoch: refreshStartSessionEpoch,
         promise: Promise.resolve(null),
       };
       activeRefreshState = state;
+      refreshStateToAwait = state;
 
       state.promise = (async () => {
         try {
           const refreshToken = await getRefreshToken();
-          if (getAuthStateMutationEpoch() !== refreshStartEpoch) {
+          if (
+            getAuthStateMutationEpoch() !== refreshStartEpoch ||
+            getSettledAuthSessionEpoch() !== refreshStartSessionEpoch ||
+            getTokenStorageMutationEpoch() !== refreshStartStorageEpoch ||
+            hasPendingTokenStorageMutation()
+          ) {
             return null;
           }
           if (!refreshToken) {
-            if (getAuthStateMutationEpoch() === refreshStartEpoch) {
+            if (
+              getAuthStateMutationEpoch() === refreshStartEpoch &&
+              getSettledAuthSessionEpoch() === refreshStartSessionEpoch &&
+              getTokenStorageMutationEpoch() === refreshStartStorageEpoch &&
+              !hasPendingTokenStorageMutation()
+            ) {
               await clearAuthTokens();
             }
             return null;
@@ -141,8 +225,14 @@ apiClient.interceptors.response.use(
             },
           );
 
-          // Se nel frattempo l'utente ha effettuato logout/nuovo login, interrompi senza resuscitare la sessione
-          if (getAuthStateMutationEpoch() !== refreshStartEpoch) {
+          // Se nel frattempo l'utente ha avviato logout/nuovo login o una mutazione storage diretta,
+          // interrompi senza resuscitare o sovrascrivere la sessione
+          if (
+            getAuthStateMutationEpoch() !== refreshStartEpoch ||
+            getSettledAuthSessionEpoch() !== refreshStartSessionEpoch ||
+            getTokenStorageMutationEpoch() !== refreshStartStorageEpoch ||
+            hasPendingTokenStorageMutation()
+          ) {
             return null;
           }
 
@@ -162,24 +252,41 @@ apiClient.interceptors.response.use(
             ) ?? undefined;
 
           if (newToken) {
-            // Sincronizza subito l'epoca attesa con l'avvio di setAuthTokens così eventuali 401 concorrenti convergono qui
-            const persistPromise = setAuthTokens(newToken, newRefreshToken);
+            // Sincronizza l'epoca attesa senza incrementare authSessionEpoch così eventuali 401
+            // concorrenti della stessa sessione convergono qui (Attack 3C)
+            const persistPromise = setRefreshedAuthTokensInStore(newToken, newRefreshToken);
             expectedMutationEpoch = getAuthStateMutationEpoch();
+            expectedStorageEpoch = getTokenStorageMutationEpoch();
             state.epoch = expectedMutationEpoch;
             await persistPromise;
 
-            if (getAuthStateMutationEpoch() !== expectedMutationEpoch) {
+            if (
+              getAuthStateMutationEpoch() !== expectedMutationEpoch ||
+              getSettledAuthSessionEpoch() !== refreshStartSessionEpoch ||
+              getTokenStorageMutationEpoch() !== expectedStorageEpoch ||
+              hasPendingTokenStorageMutation()
+            ) {
               return null;
             }
             return newToken;
           }
 
-          if (getAuthStateMutationEpoch() === refreshStartEpoch) {
+          if (
+            getAuthStateMutationEpoch() === refreshStartEpoch &&
+            getSettledAuthSessionEpoch() === refreshStartSessionEpoch &&
+            getTokenStorageMutationEpoch() === refreshStartStorageEpoch &&
+            !hasPendingTokenStorageMutation()
+          ) {
             await clearAuthTokens();
           }
           return null;
         } catch (err) {
-          if (getAuthStateMutationEpoch() === expectedMutationEpoch) {
+          if (
+            getAuthStateMutationEpoch() === expectedMutationEpoch &&
+            getSettledAuthSessionEpoch() === refreshStartSessionEpoch &&
+            getTokenStorageMutationEpoch() === expectedStorageEpoch &&
+            !hasPendingTokenStorageMutation()
+          ) {
             await clearAuthTokens();
           }
           throw err;
@@ -191,21 +298,15 @@ apiClient.interceptors.response.use(
       })();
     }
 
-    const refreshStateToAwait = activeRefreshState;
     try {
       const refreshedToken = await refreshStateToAwait.promise;
-      if (refreshedToken && getAuthStateMutationEpoch() === refreshStateToAwait.epoch) {
-        if (originalRequest.headers) {
-          if (typeof originalRequest.headers.set === 'function') {
-            originalRequest.headers.set('Authorization', `Bearer ${refreshedToken}`);
-          } else {
-            originalRequest.headers.Authorization = `Bearer ${refreshedToken}`;
-          }
-        } else {
-          originalRequest.headers = AxiosHeaders.from({
-            Authorization: `Bearer ${refreshedToken}`,
-          }) as InternalAxiosRequestConfig['headers'];
-        }
+      if (
+        refreshedToken &&
+        getAuthStateMutationEpoch() === refreshStateToAwait.epoch &&
+        getSettledAuthSessionEpoch() === refreshStateToAwait.sessionEpoch &&
+        !hasPendingTokenStorageMutation()
+      ) {
+        setAuthorizationHeader(originalRequest, refreshedToken);
         return apiClient(originalRequest);
       }
 

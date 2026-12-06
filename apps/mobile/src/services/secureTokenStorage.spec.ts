@@ -10,6 +10,8 @@ import {
   clearStoredAuthTokens,
   getStoredAccessToken,
   getStoredRefreshToken,
+  getTokenStorageMutationEpoch,
+  hasPendingTokenStorageMutation,
   migrateLegacyTokensIfNeeded,
   normalizeAuthToken,
   resetSecureTokenCacheForTests,
@@ -17,6 +19,7 @@ import {
 } from './secureTokenStorage';
 import { resetApiAuthStateForTests, setAuthTokens } from './api';
 import { setAuthTokensInStore, useAuthStore } from '../stores/authStore';
+import * as configModule from '../config';
 
 describe('SecureTokenStorage & AuthStore Unified Persistence', () => {
   beforeEach(() => {
@@ -1089,5 +1092,209 @@ describe('SecureTokenStorage & AuthStore Unified Persistence', () => {
       isAuthenticated: true,
       isReady: true,
     });
+  });
+
+  it('Attack 4C: coalesces concurrent initializeAuth() calls consistently across success, unauthenticated, and error paths', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+
+    // Case 1: legacy tokens present -> both concurrent callers resolve true & migrate once
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'leg-init-acc');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'leg-init-ref');
+
+    let reachedGetItem!: () => void;
+    const getItemReached = new Promise<void>((resolve) => {
+      reachedGetItem = resolve;
+    });
+    let releaseGetItem!: (val: string | null) => void;
+
+    vi.mocked(SecureStore.getItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseGetItem = resolve;
+          reachedGetItem();
+        }),
+    );
+
+    const p1 = useAuthStore.getState().initializeAuth();
+    const p2 = useAuthStore.getState().initializeAuth();
+    await getItemReached;
+    releaseGetItem(null);
+
+    const [res1, res2] = await Promise.all([p1, p2]);
+    expect(res1).toBe(true);
+    expect(res2).toBe(true);
+    const getItemKeys = vi.mocked(AsyncStorage.getItem).mock.calls.map(([k]) => k);
+    expect(getItemKeys.filter((k) => k === LEGACY_AUTH_TOKEN_KEY || k === LEGACY_REFRESH_TOKEN_KEY)).toHaveLength(2);
+    expect(AsyncStorage.getItem).toHaveBeenCalledTimes(3);
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('leg-init-acc');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('leg-init-ref');
+    expect(useAuthStore.getState()).toMatchObject({
+      token: 'leg-init-acc',
+      refreshToken: 'leg-init-ref',
+      isAuthenticated: true,
+      isReady: true,
+    });
+
+    // Case 2: unauthenticated cold start -> both return false
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    resetApiAuthStateForTests();
+    vi.clearAllMocks();
+    useAuthStore.setState({
+      token: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      isReady: false,
+    });
+
+    const [unauth1, unauth2] = await Promise.all([
+      useAuthStore.getState().initializeAuth(),
+      useAuthStore.getState().initializeAuth(),
+    ]);
+    expect(unauth1).toBe(false);
+    expect(unauth2).toBe(false);
+    expect(useAuthStore.getState()).toMatchObject({
+      token: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      isReady: true,
+    });
+
+    // Case 3: error inside initializeAuth() returns false to both concurrent callers and cleans up for retry
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    resetApiAuthStateForTests();
+    vi.clearAllMocks();
+    useAuthStore.setState({
+      token: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      isReady: false,
+    });
+    secureMap.set(SECURE_AUTH_TOKEN_KEY, 'recovered-acc');
+    secureMap.set(SECURE_REFRESH_TOKEN_KEY, 'recovered-ref');
+
+    let reachedInitCfg!: () => void;
+    const initCfgReached = new Promise<void>((resolve) => {
+      reachedInitCfg = resolve;
+    });
+    let rejectInitCfg!: (err: Error) => void;
+
+    const initCfgSpy = vi.spyOn(configModule, 'initApiBaseUrl').mockImplementationOnce(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          rejectInitCfg = reject;
+          reachedInitCfg();
+        }),
+    );
+
+    const errP1 = useAuthStore.getState().initializeAuth();
+    const errP2 = useAuthStore.getState().initializeAuth();
+    await initCfgReached;
+    rejectInitCfg(new Error('Config init failure'));
+
+    const [errRes1, errRes2] = await Promise.all([errP1, errP2]);
+    expect(errRes1).toBe(false);
+    expect(errRes2).toBe(false);
+    expect(useAuthStore.getState()).toMatchObject({
+      token: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      isReady: true,
+    });
+
+    initCfgSpy.mockRestore();
+
+    const retryRes = await useAuthStore.getState().initializeAuth();
+    expect(retryRes).toBe(true);
+    expect(useAuthStore.getState()).toMatchObject({
+      token: 'recovered-acc',
+      refreshToken: 'recovered-ref',
+      isAuthenticated: true,
+      isReady: true,
+    });
+  });
+
+  it('tracks hasPendingTokenStorageMutation() and monotonic getTokenStorageMutationEpoch() across writes, deletes, failures, and resets', async () => {
+    const secureMap = getTestSecureStoreMap();
+
+    expect(hasPendingTokenStorageMutation()).toBe(false);
+    expect(getTokenStorageMutationEpoch()).toBe(0);
+
+    // Reads & legacy migration do not bump storageMutationEpoch
+    await migrateLegacyTokensIfNeeded();
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+    expect(hasPendingTokenStorageMutation()).toBe(false);
+    expect(getTokenStorageMutationEpoch()).toBe(0);
+
+    // Suspended setStoredAuthTokens -> pending true, epoch 1, then false on resolve
+    let reachedSet!: () => void;
+    const setReached = new Promise<void>((resolve) => {
+      reachedSet = resolve;
+    });
+    let releaseSet!: () => void;
+
+    vi.mocked(SecureStore.setItemAsync)
+      .mockImplementationOnce(
+        (key: string, value: string) =>
+          new Promise<void>((resolve) => {
+            releaseSet = () => {
+              secureMap.set(key, value);
+              resolve();
+            };
+            reachedSet();
+          }),
+      )
+      .mockImplementationOnce(async (key: string, value: string) => {
+        secureMap.set(key, value);
+      });
+
+    const writePromise = setStoredAuthTokens('acc-vis', 'ref-vis');
+    await setReached;
+    expect(hasPendingTokenStorageMutation()).toBe(true);
+    expect(getTokenStorageMutationEpoch()).toBe(1);
+
+    releaseSet();
+    await writePromise;
+    expect(hasPendingTokenStorageMutation()).toBe(false);
+    expect(getTokenStorageMutationEpoch()).toBe(1);
+
+    // Failing write still clears pending flag in finally and bumps epoch to 2
+    vi.mocked(SecureStore.setItemAsync).mockRejectedValueOnce(new Error('Write failed'));
+    await expect(setStoredAuthTokens('bad-acc', 'bad-ref')).rejects.toThrow('Write failed');
+    expect(hasPendingTokenStorageMutation()).toBe(false);
+    expect(getTokenStorageMutationEpoch()).toBe(2);
+
+    // Suspended clearStoredAuthTokens -> pending true, epoch 3, then false on reject
+    let reachedDelete!: () => void;
+    const deleteReached = new Promise<void>((resolve) => {
+      reachedDelete = resolve;
+    });
+    let rejectDelete!: (err: Error) => void;
+
+    vi.mocked(SecureStore.deleteItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectDelete = reject;
+          reachedDelete();
+        }),
+    );
+
+    const clearPromise = clearStoredAuthTokens();
+    await deleteReached;
+    expect(hasPendingTokenStorageMutation()).toBe(true);
+    expect(getTokenStorageMutationEpoch()).toBe(3);
+
+    rejectDelete(new Error('Delete failed'));
+    await expect(clearPromise).rejects.toThrow('Delete failed');
+    expect(hasPendingTokenStorageMutation()).toBe(false);
+    expect(getTokenStorageMutationEpoch()).toBe(3);
+
+    // Test reset clears epoch back to 0
+    resetSecureTokenCacheForTests();
+    expect(hasPendingTokenStorageMutation()).toBe(false);
+    expect(getTokenStorageMutationEpoch()).toBe(0);
   });
 });

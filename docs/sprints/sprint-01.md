@@ -105,7 +105,7 @@ All checks below ran verbatim **after the final code edit**:
 - **Mobile (`apps/mobile`)**:
   - `npx tsc --noEmit -p apps/mobile/tsconfig.json`: **PASS (`0` errors)**
   - `npx tsc --noEmit -p apps/mobile/tsconfig.test.json`: **PASS (`0` errors)**
-  - `npm test --workspace=mobile` (`vitest run --config vitest.config.mts`): **PASS — `6` test files, `53 / 53` tests passed** (`db.spec.ts` 13, `experienceModeStore.spec.ts` 4, `offlineSyncQueue.spec.ts` 9, `secureTokenStorage.spec.ts` 22, `api.spec.ts` 4, `uuid.spec.ts` 1)
+  - `npm test --workspace=mobile` (`vitest run --config vitest.config.mts`): **PASS — `6` test files, `60 / 60` tests passed** (`db.spec.ts` 13, `experienceModeStore.spec.ts` 4, `offlineSyncQueue.spec.ts` 9, `secureTokenStorage.spec.ts` 24, `api.spec.ts` 9, `uuid.spec.ts` 1)
   - `npx expo config --json`: **PASS** (SDK `58.0.0`, `expo-sqlite` FTS, `expo-secure-store`, `expo-notifications`, `expo-dev-client`, `expo-camera` `recordAudioAndroid: false`)
   - `npx expo export --platform android --no-bytecode`: **PASS** (`1449` modules, `26` assets, `entry-*.js` `2.3MB`)
   - Mobile ESLint (`eslint-config-expo/flat` probe): `13` errors, `9` warnings across `61` source/test files (down `-2W` from `13E/11W` baseline via `syncTracer.ts` BOM removal and `api.ts` named `createAxios` import; newly authored Sprint 1 files and modified auth files report `0E/0W`, and modified Mobile files introduced `0` new errors/warnings, while 6 modified pre-existing files retain pre-existing diagnostics tracked for Sprint 3 `F-03-01`)
