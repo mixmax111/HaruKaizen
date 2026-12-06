@@ -11,16 +11,19 @@ import {
   getStoredAccessToken,
   getStoredRefreshToken,
   migrateLegacyTokensIfNeeded,
+  normalizeAuthToken,
   resetSecureTokenCacheForTests,
   setStoredAuthTokens,
 } from './secureTokenStorage';
-import { useAuthStore } from '../stores/authStore';
+import { resetApiAuthStateForTests, setAuthTokens } from './api';
+import { setAuthTokensInStore, useAuthStore } from '../stores/authStore';
 
 describe('SecureTokenStorage & AuthStore Unified Persistence', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetTestStorage();
     resetSecureTokenCacheForTests();
+    resetApiAuthStateForTests();
     useAuthStore.setState({
       token: null,
       refreshToken: null,
@@ -882,5 +885,209 @@ describe('SecureTokenStorage & AuthStore Unified Persistence', () => {
     expect(useAuthStore.getState().refreshToken).toBe('persisted-ref');
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
     expect(useAuthStore.getState().isReady).toBe(true);
+  });
+
+  it('ISSUE-04: normalizes empty and whitespace-only tokens to null across writes, cold reads, and legacy migration', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+
+    expect(normalizeAuthToken('')).toBeNull();
+    expect(normalizeAuthToken('   \t\n ')).toBeNull();
+    expect(normalizeAuthToken('valid-tok')).toBe('valid-tok');
+
+    // Empty strings delete existing keys and cache null (not '') in RAM
+    await setStoredAuthTokens('old-acc', 'old-ref');
+    const emptyResult = await setStoredAuthTokens('', '');
+    expect(emptyResult).toEqual({ accessToken: null, refreshToken: null });
+    expect(secureMap.has(SECURE_AUTH_TOKEN_KEY)).toBe(false);
+    expect(secureMap.has(SECURE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+
+    resetSecureTokenCacheForTests();
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+
+    // Whitespace-only strings also delete keys, cache null, and leave AuthStore unauthenticated
+    await setStoredAuthTokens('old-acc-2', 'old-ref-2');
+    await useAuthStore.getState().setTokens('   ', '\t\n ');
+    expect(secureMap.has(SECURE_AUTH_TOKEN_KEY)).toBe(false);
+    expect(secureMap.has(SECURE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+    expect(useAuthStore.getState().token).toBeNull();
+    expect(useAuthStore.getState().refreshToken).toBeNull();
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().isReady).toBe(true);
+
+    // Cold read normalizes stale empty/whitespace values residing in SecureStore
+    resetSecureTokenCacheForTests();
+    secureMap.set(SECURE_AUTH_TOKEN_KEY, '');
+    secureMap.set(SECURE_REFRESH_TOKEN_KEY, '   ');
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+    const getItemCallsAfterColdRead = vi.mocked(SecureStore.getItemAsync).mock.calls.length;
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+    expect(vi.mocked(SecureStore.getItemAsync).mock.calls.length).toBe(getItemCallsAfterColdRead);
+
+    // Legacy migration ignores whitespace-only legacy tokens while removing dead legacy keys,
+    // and repairs whitespace residue in SecureStore when valid legacy tokens exist
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, '   ');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, '');
+    await migrateLegacyTokensIfNeeded();
+    expect(secureMap.has(SECURE_AUTH_TOKEN_KEY)).toBe(false);
+    expect(secureMap.has(SECURE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
+    expect(asyncMap.has(LEGACY_REFRESH_TOKEN_KEY)).toBe(false);
+
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    secureMap.set(SECURE_AUTH_TOKEN_KEY, '   ');
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'repaired-legacy-acc');
+    await migrateLegacyTokensIfNeeded();
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('repaired-legacy-acc');
+    expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
+  });
+
+  it('ISSUE-03 (Attack 1A): useAuthStore.setTokens guards try-branch state commit against concurrent logout emissions', async () => {
+    const secureMap = getTestSecureStoreMap();
+    const emissions: {
+      phase: string;
+      token: string | null;
+      refreshToken: string | null;
+      isAuthenticated: boolean;
+    }[] = [];
+    let logoutInvoked = false;
+
+    const unsubscribe = useAuthStore.subscribe((state) => {
+      emissions.push({
+        phase: logoutInvoked ? 'after-logout' : 'before-logout',
+        token: state.token,
+        refreshToken: state.refreshToken,
+        isAuthenticated: state.isAuthenticated,
+      });
+    });
+
+    let reachedSet!: () => void;
+    const setReached = new Promise<void>((resolve) => {
+      reachedSet = resolve;
+    });
+    let releaseSet!: () => void;
+
+    vi.mocked(SecureStore.setItemAsync).mockImplementationOnce(
+      (key: string, value: string) =>
+        new Promise<void>((resolve) => {
+          releaseSet = () => {
+            secureMap.set(key, value);
+            resolve();
+          };
+          reachedSet();
+        }),
+    );
+
+    const pendingSetTokens = useAuthStore.getState().setTokens('acc-1', 'ref-1');
+    await setReached;
+
+    logoutInvoked = true;
+    const pendingLogout = useAuthStore.getState().logout();
+    releaseSet();
+
+    await Promise.all([pendingSetTokens, pendingLogout]);
+    unsubscribe();
+
+    const postLogoutAuthedEmissions = emissions.filter(
+      (e) => e.phase === 'after-logout' && e.isAuthenticated,
+    );
+    expect(postLogoutAuthedEmissions).toEqual([]);
+    expect(useAuthStore.getState()).toMatchObject({
+      token: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      isReady: true,
+    });
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+  });
+
+  it('ISSUE-01 (Attack 2): api.setAuthTokens racing with useAuthStore.logout converges Zustand and SecureStore via shared epoch', async () => {
+    const secureMap = getTestSecureStoreMap();
+    await setAuthTokens('old-acc', 'old-ref');
+
+    let reachedRefreshDelete!: () => void;
+    const refreshDeleteReached = new Promise<void>((resolve) => {
+      reachedRefreshDelete = resolve;
+    });
+    let releaseRefreshDelete!: () => void;
+
+    vi.mocked(SecureStore.deleteItemAsync)
+      .mockImplementationOnce(async (key: string) => {
+        secureMap.delete(key);
+      })
+      .mockImplementationOnce(
+        (key: string) =>
+          new Promise<void>((resolve) => {
+            releaseRefreshDelete = () => {
+              secureMap.delete(key);
+              resolve();
+            };
+            reachedRefreshDelete();
+          }),
+      );
+
+    const pendingLogout = useAuthStore.getState().logout();
+    await refreshDeleteReached;
+
+    const pendingLogin = setAuthTokens('new-acc', 'new-ref');
+    releaseRefreshDelete();
+
+    await Promise.all([pendingLogout, pendingLogin]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('new-acc');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('new-ref');
+    expect(await getStoredAccessToken()).toBe('new-acc');
+    expect(await getStoredRefreshToken()).toBe('new-ref');
+    expect(useAuthStore.getState()).toMatchObject({
+      token: 'new-acc',
+      refreshToken: 'new-ref',
+      isAuthenticated: true,
+      isReady: true,
+    });
+  });
+
+  it('returns settled authentication state when initializeAuth is superseded mid-boot by setAuthTokensInStore', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-acc');
+
+    let reachedGetItem!: () => void;
+    const getItemReached = new Promise<void>((resolve) => {
+      reachedGetItem = resolve;
+    });
+    let releaseGetItem!: (val: string | null) => void;
+
+    vi.mocked(SecureStore.getItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseGetItem = resolve;
+          reachedGetItem();
+        }),
+    );
+
+    const initPromise = useAuthStore.getState().initializeAuth();
+    await getItemReached;
+
+    const loginPromise = setAuthTokensInStore('fresh-acc', 'fresh-ref');
+    releaseGetItem(null);
+
+    const [authed] = await Promise.all([initPromise, loginPromise]);
+    expect(authed).toBe(true);
+    expect(useAuthStore.getState()).toMatchObject({
+      token: 'fresh-acc',
+      refreshToken: 'fresh-ref',
+      isAuthenticated: true,
+      isReady: true,
+    });
   });
 });

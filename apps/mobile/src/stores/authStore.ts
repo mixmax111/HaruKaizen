@@ -6,7 +6,9 @@ import {
   clearStoredAuthTokens,
   getStoredAccessToken,
   getStoredRefreshToken,
+  getStoredWriteFailureStage,
   migrateLegacyTokensIfNeeded,
+  normalizeAuthToken,
   setStoredAuthTokens,
 } from '../services/secureTokenStorage';
 
@@ -25,25 +27,77 @@ interface AuthState {
   logout: () => Promise<void>;
 }
 
-let authStateMutationEpoch = 0;
-
-async function readPersistedAuthSnapshot(): Promise<{
+interface PersistedAuthSnapshot {
   token: string | null;
   refreshToken: string | null;
   isAuthenticated: boolean;
-}> {
+}
+
+let authStateMutationEpoch = 0;
+
+export function getAuthStateMutationEpoch(): number {
+  return authStateMutationEpoch;
+}
+
+async function readPersistedAuthSnapshot(): Promise<PersistedAuthSnapshot> {
   const [token, refreshToken] = await Promise.all([
     getStoredAccessToken(),
     getStoredRefreshToken(),
   ]);
+  const normalizedToken = normalizeAuthToken(token);
+  const normalizedRefreshToken = normalizeAuthToken(refreshToken);
   return {
-    token,
-    refreshToken,
-    isAuthenticated: Boolean(token && token.trim() !== ''),
+    token: normalizedToken,
+    refreshToken: normalizedRefreshToken,
+    isAuthenticated: Boolean(normalizedToken),
   };
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+async function persistAndCommitTokens(
+  accessToken: string | null,
+  refreshToken: string | null | undefined,
+  set: (partial: Partial<AuthState>) => void,
+): Promise<{ failureStage: 'access' | 'refresh' | null; error: unknown }> {
+  const myEpoch = ++authStateMutationEpoch;
+  try {
+    const saved = await setStoredAuthTokens(accessToken, refreshToken);
+    const normalizedAccess = normalizeAuthToken(saved.accessToken);
+    const normalizedRefresh = normalizeAuthToken(saved.refreshToken);
+    if (myEpoch === authStateMutationEpoch) {
+      set({
+        token: normalizedAccess,
+        refreshToken: normalizedRefresh,
+        isAuthenticated: Boolean(normalizedAccess),
+        isReady: true,
+      });
+    }
+    return { failureStage: null, error: null };
+  } catch (err) {
+    console.warn('[AuthStore] Errore salvataggio token:', err);
+    let snapshot: PersistedAuthSnapshot | null = null;
+    try {
+      snapshot = await readPersistedAuthSnapshot();
+      if (myEpoch === authStateMutationEpoch) {
+        set({
+          ...snapshot,
+          isReady: true,
+        });
+      }
+    } catch (reconcileErr) {
+      console.warn('[AuthStore] Errore riconciliazione token:', reconcileErr);
+    }
+
+    const recordedStage = getStoredWriteFailureStage(err);
+    const normalizedTargetAccess = normalizeAuthToken(accessToken);
+    const failureStage: 'access' | 'refresh' =
+      recordedStage ??
+      (snapshot && snapshot.token === normalizedTargetAccess ? 'refresh' : 'access');
+
+    return { failureStage, error: err };
+  }
+}
+
+export const useAuthStore = create<AuthState>((set, get) => ({
   token: null,
   refreshToken: null,
   isAuthenticated: false,
@@ -61,8 +115,9 @@ export const useAuthStore = create<AuthState>((set) => ({
           ...snapshot,
           isReady: true,
         });
+        return snapshot.isAuthenticated;
       }
-      return snapshot.isAuthenticated;
+      return get().isAuthenticated;
     } catch (err) {
       console.warn('[AuthStore] Errore inizializzazione autenticazione:', err);
       if (myEpoch === authStateMutationEpoch) {
@@ -72,36 +127,14 @@ export const useAuthStore = create<AuthState>((set) => ({
           isAuthenticated: false,
           isReady: true,
         });
+        return false;
       }
-      return false;
+      return get().isAuthenticated;
     }
   },
 
   setTokens: async (accessToken: string | null, refreshToken?: string | null) => {
-    const myEpoch = ++authStateMutationEpoch;
-    try {
-      const saved = await setStoredAuthTokens(accessToken, refreshToken);
-      const isAuthed = Boolean(saved.accessToken && saved.accessToken.trim() !== '');
-      set({
-        token: saved.accessToken,
-        refreshToken: saved.refreshToken,
-        isAuthenticated: isAuthed,
-        isReady: true,
-      });
-    } catch (err) {
-      console.warn('[AuthStore] Errore salvataggio token:', err);
-      try {
-        const snapshot = await readPersistedAuthSnapshot();
-        if (myEpoch === authStateMutationEpoch) {
-          set({
-            ...snapshot,
-            isReady: true,
-          });
-        }
-      } catch (reconcileErr) {
-        console.warn('[AuthStore] Errore riconciliazione token:', reconcileErr);
-      }
-    }
+    await persistAndCommitTokens(accessToken, refreshToken, set);
   },
 
   logout: async () => {
@@ -131,3 +164,17 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 }));
+
+export async function setAuthTokensInStore(
+  accessToken: string | null,
+  refreshToken?: string | null,
+): Promise<void> {
+  const result = await persistAndCommitTokens(
+    accessToken,
+    refreshToken,
+    useAuthStore.setState,
+  );
+  if (result.failureStage === 'access') {
+    throw result.error;
+  }
+}

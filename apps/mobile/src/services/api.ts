@@ -1,27 +1,42 @@
-import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+import axios, {
+  AxiosError,
+  AxiosHeaders,
+  InternalAxiosRequestConfig,
+  create as createAxios,
+} from 'axios';
 import { API_BASE_URL } from '../config';
-import { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, useAuthStore } from '../stores/authStore';
+import {
+  AUTH_TOKEN_KEY,
+  REFRESH_TOKEN_KEY,
+  getAuthStateMutationEpoch,
+  setAuthTokensInStore,
+  useAuthStore,
+} from '../stores/authStore';
 import {
   getStoredAccessToken,
   getStoredRefreshToken,
-  setStoredAuthTokens,
+  normalizeAuthToken,
 } from './secureTokenStorage';
 
 export { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY };
+
+interface ActiveRefreshState {
+  epoch: number;
+  promise: Promise<string | null>;
+}
+
+// Mutex condiviso per evitare collisioni nei refresh concorrenti, legato all'epoca auth corrente
+let activeRefreshState: ActiveRefreshState | null = null;
+
+export function resetApiAuthStateForTests(): void {
+  activeRefreshState = null;
+}
 
 export const setAuthTokens = async (
   accessToken: string | null,
   refreshToken?: string | null,
 ): Promise<void> => {
-  const saved = await setStoredAuthTokens(accessToken, refreshToken);
-
-  // Notifica reattiva di Zustand per aggiornare la navigazione in RootLayout senza ritardi
-  useAuthStore.setState({
-    token: saved.accessToken,
-    refreshToken: saved.refreshToken,
-    isAuthenticated: Boolean(saved.accessToken && saved.accessToken.trim() !== ''),
-    isReady: true,
-  });
+  await setAuthTokensInStore(accessToken, refreshToken);
 };
 
 export const getAccessToken = async (): Promise<string | null> => {
@@ -33,6 +48,7 @@ export const getRefreshToken = async (): Promise<string | null> => {
 };
 
 export const clearAuthTokens = async (): Promise<void> => {
+  activeRefreshState = null;
   try {
     await useAuthStore.getState().logout();
   } catch (err) {
@@ -40,7 +56,7 @@ export const clearAuthTokens = async (): Promise<void> => {
   }
 };
 
-export const apiClient = axios.create({
+export const apiClient = createAxios({
   baseURL: API_BASE_URL,
   timeout: 15000,
   headers: {
@@ -62,9 +78,6 @@ apiClient.interceptors.request.use(
   },
   (error) => Promise.reject(error),
 );
-
-// Mutex condiviso per evitare collisioni nei refresh concorrenti
-let refreshPromise: Promise<string | null> | null = null;
 
 // Interceptor Risposta: Refresh Mutex & Anti-Loop Protection
 apiClient.interceptors.response.use(
@@ -92,61 +105,112 @@ apiClient.interceptors.response.use(
 
     originalRequest._retry = true;
 
-    try {
-      if (!refreshPromise) {
-        refreshPromise = (async () => {
-          try {
-            const refreshToken = await getRefreshToken();
-            if (!refreshToken) {
+    const currentEpoch = getAuthStateMutationEpoch();
+    if (!activeRefreshState || activeRefreshState.epoch !== currentEpoch) {
+      const refreshStartEpoch = currentEpoch;
+      let expectedMutationEpoch = refreshStartEpoch;
+      const state: ActiveRefreshState = {
+        epoch: refreshStartEpoch,
+        promise: Promise.resolve(null),
+      };
+      activeRefreshState = state;
+
+      state.promise = (async () => {
+        try {
+          const refreshToken = await getRefreshToken();
+          if (getAuthStateMutationEpoch() !== refreshStartEpoch) {
+            return null;
+          }
+          if (!refreshToken) {
+            if (getAuthStateMutationEpoch() === refreshStartEpoch) {
               await clearAuthTokens();
+            }
+            return null;
+          }
+
+          const refreshRes = await axios.post(
+            `${API_BASE_URL}/auth/refresh`,
+            { refreshToken },
+            {
+              headers: {
+                'Content-Type': 'application/json',
+                'x-refresh-token': refreshToken,
+                Authorization: `Bearer ${refreshToken}`,
+              },
+              timeout: 8000,
+            },
+          );
+
+          // Se nel frattempo l'utente ha effettuato logout/nuovo login, interrompi senza resuscitare la sessione
+          if (getAuthStateMutationEpoch() !== refreshStartEpoch) {
+            return null;
+          }
+
+          const rawNewToken =
+            refreshRes.data?.data?.accessToken ||
+            refreshRes.data?.accessToken;
+          const rawNewRefreshToken =
+            refreshRes.data?.data?.refreshToken ||
+            refreshRes.data?.refreshToken;
+
+          const newToken = normalizeAuthToken(
+            typeof rawNewToken === 'string' ? rawNewToken : null,
+          );
+          const newRefreshToken =
+            normalizeAuthToken(
+              typeof rawNewRefreshToken === 'string' ? rawNewRefreshToken : null,
+            ) ?? undefined;
+
+          if (newToken) {
+            // Sincronizza subito l'epoca attesa con l'avvio di setAuthTokens così eventuali 401 concorrenti convergono qui
+            const persistPromise = setAuthTokens(newToken, newRefreshToken);
+            expectedMutationEpoch = getAuthStateMutationEpoch();
+            state.epoch = expectedMutationEpoch;
+            await persistPromise;
+
+            if (getAuthStateMutationEpoch() !== expectedMutationEpoch) {
               return null;
             }
-
-            const refreshRes = await axios.post(
-              `${API_BASE_URL}/auth/refresh`,
-              { refreshToken },
-              {
-                headers: {
-                  'Content-Type': 'application/json',
-                  'x-refresh-token': refreshToken,
-                  Authorization: `Bearer ${refreshToken}`,
-                },
-                timeout: 8000,
-              },
-            );
-
-            const newToken =
-              refreshRes.data?.data?.accessToken ||
-              refreshRes.data?.accessToken;
-            const newRefreshToken =
-              refreshRes.data?.data?.refreshToken ||
-              refreshRes.data?.refreshToken;
-
-            if (newToken) {
-              await setAuthTokens(newToken, newRefreshToken || undefined);
-              return newToken;
-            }
-
-            await clearAuthTokens();
-            return null;
-          } catch (err) {
-            await clearAuthTokens();
-            throw err;
-          } finally {
-            refreshPromise = null;
+            return newToken;
           }
-        })();
-      }
 
-      const refreshedToken = await refreshPromise;
-      if (refreshedToken && originalRequest.headers) {
-        originalRequest.headers.Authorization = `Bearer ${refreshedToken}`;
+          if (getAuthStateMutationEpoch() === refreshStartEpoch) {
+            await clearAuthTokens();
+          }
+          return null;
+        } catch (err) {
+          if (getAuthStateMutationEpoch() === expectedMutationEpoch) {
+            await clearAuthTokens();
+          }
+          throw err;
+        } finally {
+          if (activeRefreshState === state) {
+            activeRefreshState = null;
+          }
+        }
+      })();
+    }
+
+    const refreshStateToAwait = activeRefreshState;
+    try {
+      const refreshedToken = await refreshStateToAwait.promise;
+      if (refreshedToken && getAuthStateMutationEpoch() === refreshStateToAwait.epoch) {
+        if (originalRequest.headers) {
+          if (typeof originalRequest.headers.set === 'function') {
+            originalRequest.headers.set('Authorization', `Bearer ${refreshedToken}`);
+          } else {
+            originalRequest.headers.Authorization = `Bearer ${refreshedToken}`;
+          }
+        } else {
+          originalRequest.headers = AxiosHeaders.from({
+            Authorization: `Bearer ${refreshedToken}`,
+          }) as InternalAxiosRequestConfig['headers'];
+        }
         return apiClient(originalRequest);
       }
 
       return Promise.reject(error);
     } catch (refreshErr) {
-      await clearAuthTokens();
       return Promise.reject(refreshErr);
     }
   },

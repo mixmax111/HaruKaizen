@@ -18,6 +18,25 @@ let legacyRefreshDone = false;
 let accessMutationEpoch = 0;
 let refreshMutationEpoch = 0;
 let pendingWritePromise: Promise<void> | null = null;
+const writeFailureStageByError = new WeakMap<object, 'access' | 'refresh'>();
+
+export function normalizeAuthToken(token: string | null | undefined): string | null {
+  if (typeof token !== 'string') return null;
+  return token.trim() === '' ? null : token;
+}
+
+export function getStoredWriteFailureStage(err: unknown): 'access' | 'refresh' | null {
+  if (typeof err === 'object' && err !== null) {
+    return writeFailureStageByError.get(err) ?? null;
+  }
+  return null;
+}
+
+function recordWriteFailureStage(err: unknown, stage: 'access' | 'refresh'): void {
+  if (typeof err === 'object' && err !== null) {
+    writeFailureStageByError.set(err, stage);
+  }
+}
 
 async function removeLegacyKeys(
   keys: readonly string[] = [LEGACY_AUTH_TOKEN_KEY, LEGACY_REFRESH_TOKEN_KEY],
@@ -43,6 +62,8 @@ export async function migrateLegacyTokensIfNeeded(): Promise<void> {
         legacyAccessDone ? Promise.resolve(null) : AsyncStorage.getItem(LEGACY_AUTH_TOKEN_KEY),
         legacyRefreshDone ? Promise.resolve(null) : AsyncStorage.getItem(LEGACY_REFRESH_TOKEN_KEY),
       ]);
+      const normalizedLegacyAccess = normalizeAuthToken(legacyAccess);
+      const normalizedLegacyRefresh = normalizeAuthToken(legacyRefresh);
 
       let allMigratedCleanly = true;
       let markAccessDone = false;
@@ -50,14 +71,19 @@ export async function migrateLegacyTokensIfNeeded(): Promise<void> {
       const keysToRemove: string[] = [];
 
       if (!legacyAccessDone && accessMutationEpoch === startAccessEpoch) {
-        if (!legacyAccess) {
+        if (!normalizedLegacyAccess) {
           markAccessDone = true;
+          if (legacyAccess !== null) {
+            keysToRemove.push(LEGACY_AUTH_TOKEN_KEY);
+          }
         } else {
           try {
-            const existingSecureAccess = await SecureStore.getItemAsync(SECURE_AUTH_TOKEN_KEY);
+            const existingSecureAccess = normalizeAuthToken(
+              await SecureStore.getItemAsync(SECURE_AUTH_TOKEN_KEY),
+            );
             if (accessMutationEpoch === startAccessEpoch) {
               if (!existingSecureAccess) {
-                await SecureStore.setItemAsync(SECURE_AUTH_TOKEN_KEY, legacyAccess);
+                await SecureStore.setItemAsync(SECURE_AUTH_TOKEN_KEY, normalizedLegacyAccess);
               }
               if (accessMutationEpoch === startAccessEpoch) {
                 markAccessDone = true;
@@ -72,14 +98,19 @@ export async function migrateLegacyTokensIfNeeded(): Promise<void> {
       }
 
       if (!legacyRefreshDone && refreshMutationEpoch === startRefreshEpoch) {
-        if (!legacyRefresh) {
+        if (!normalizedLegacyRefresh) {
           markRefreshDone = true;
+          if (legacyRefresh !== null) {
+            keysToRemove.push(LEGACY_REFRESH_TOKEN_KEY);
+          }
         } else {
           try {
-            const existingSecureRefresh = await SecureStore.getItemAsync(SECURE_REFRESH_TOKEN_KEY);
+            const existingSecureRefresh = normalizeAuthToken(
+              await SecureStore.getItemAsync(SECURE_REFRESH_TOKEN_KEY),
+            );
             if (refreshMutationEpoch === startRefreshEpoch) {
               if (!existingSecureRefresh) {
-                await SecureStore.setItemAsync(SECURE_REFRESH_TOKEN_KEY, legacyRefresh);
+                await SecureStore.setItemAsync(SECURE_REFRESH_TOKEN_KEY, normalizedLegacyRefresh);
               }
               if (refreshMutationEpoch === startRefreshEpoch) {
                 markRefreshDone = true;
@@ -122,13 +153,13 @@ export async function getStoredAccessToken(): Promise<string | null> {
 
   const readEpoch = accessMutationEpoch;
   try {
-    const token = await SecureStore.getItemAsync(SECURE_AUTH_TOKEN_KEY);
+    const token = normalizeAuthToken(await SecureStore.getItemAsync(SECURE_AUTH_TOKEN_KEY));
     if (!hasLoadedAccess && accessMutationEpoch === readEpoch) {
-      cachedAccessToken = token ?? null;
+      cachedAccessToken = token;
       hasLoadedAccess = true;
       return cachedAccessToken;
     }
-    return hasLoadedAccess ? cachedAccessToken : (token ?? null);
+    return hasLoadedAccess ? cachedAccessToken : token;
   } catch (err) {
     console.warn('[SecureTokenStorage] Errore lettura access token:', err);
     return null;
@@ -143,13 +174,13 @@ export async function getStoredRefreshToken(): Promise<string | null> {
 
   const readEpoch = refreshMutationEpoch;
   try {
-    const token = await SecureStore.getItemAsync(SECURE_REFRESH_TOKEN_KEY);
+    const token = normalizeAuthToken(await SecureStore.getItemAsync(SECURE_REFRESH_TOKEN_KEY));
     if (!hasLoadedRefresh && refreshMutationEpoch === readEpoch) {
-      cachedRefreshToken = token ?? null;
+      cachedRefreshToken = token;
       hasLoadedRefresh = true;
       return cachedRefreshToken;
     }
-    return hasLoadedRefresh ? cachedRefreshToken : (token ?? null);
+    return hasLoadedRefresh ? cachedRefreshToken : token;
   } catch (err) {
     console.warn('[SecureTokenStorage] Errore lettura refresh token:', err);
     return null;
@@ -160,11 +191,17 @@ export async function setStoredAuthTokens(
   accessToken: string | null,
   refreshToken?: string | null,
 ): Promise<{ accessToken: string | null; refreshToken: string | null }> {
+  const normalizedAccessToken = normalizeAuthToken(accessToken);
+  const hasRefreshArg = refreshToken !== undefined;
+  const normalizedRefreshToken = hasRefreshArg
+    ? normalizeAuthToken(refreshToken)
+    : undefined;
+
   accessMutationEpoch += 1;
   const myAccessEpoch = accessMutationEpoch;
 
   let myRefreshEpoch: number | null = null;
-  if (refreshToken !== undefined) {
+  if (hasRefreshArg) {
     refreshMutationEpoch += 1;
     myRefreshEpoch = refreshMutationEpoch;
   }
@@ -188,8 +225,8 @@ export async function setStoredAuthTokens(
 
     if (accessMutationEpoch === myAccessEpoch) {
       try {
-        if (accessToken) {
-          await SecureStore.setItemAsync(SECURE_AUTH_TOKEN_KEY, accessToken);
+        if (normalizedAccessToken) {
+          await SecureStore.setItemAsync(SECURE_AUTH_TOKEN_KEY, normalizedAccessToken);
         } else {
           await SecureStore.deleteItemAsync(SECURE_AUTH_TOKEN_KEY);
         }
@@ -198,11 +235,12 @@ export async function setStoredAuthTokens(
           cachedAccessToken = null;
           hasLoadedAccess = false;
         }
+        recordWriteFailureStage(err, 'access');
         throw err;
       }
 
       if (accessMutationEpoch === myAccessEpoch) {
-        cachedAccessToken = accessToken;
+        cachedAccessToken = normalizedAccessToken;
         hasLoadedAccess = true;
       } else {
         cachedAccessToken = null;
@@ -213,10 +251,10 @@ export async function setStoredAuthTokens(
     }
 
     try {
-      if (refreshToken !== undefined && myRefreshEpoch !== null && refreshMutationEpoch === myRefreshEpoch) {
+      if (hasRefreshArg && myRefreshEpoch !== null && refreshMutationEpoch === myRefreshEpoch) {
         try {
-          if (refreshToken) {
-            await SecureStore.setItemAsync(SECURE_REFRESH_TOKEN_KEY, refreshToken);
+          if (normalizedRefreshToken) {
+            await SecureStore.setItemAsync(SECURE_REFRESH_TOKEN_KEY, normalizedRefreshToken);
           } else {
             await SecureStore.deleteItemAsync(SECURE_REFRESH_TOKEN_KEY);
           }
@@ -225,11 +263,12 @@ export async function setStoredAuthTokens(
             cachedRefreshToken = null;
             hasLoadedRefresh = false;
           }
+          recordWriteFailureStage(err, 'refresh');
           throw err;
         }
 
         if (refreshMutationEpoch === myRefreshEpoch) {
-          cachedRefreshToken = refreshToken;
+          cachedRefreshToken = normalizedRefreshToken ?? null;
           hasLoadedRefresh = true;
         } else {
           cachedRefreshToken = null;

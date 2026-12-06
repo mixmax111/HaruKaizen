@@ -65,8 +65,8 @@
 |---|---:|---:|---|
 | **Web ESLint** (`npm run lint --workspace=web`) | **70** | **8** | 78 total problems (improved `-5E` from `75E/8W`; Sprint 3 target: `0E/0W`) |
 | **API `oxlint`** (`npm run lint --workspace=api`) | **0** | **10** | 157 files checked; 10 pre-existing `no-unused-vars` warnings (Sprint 3 target: `0E/0W`) |
-| **Mobile ESLint** (`eslint-config-expo/flat` probe) | **13** | **10** | Unconfigured (`no eslint.config.js` committed yet; `-1W` via `syncTracer.ts` BOM removal; `0E/0W` on newly authored Sprint 1 files and `0` new diagnostics in modified files, with pre-existing diagnostics retained in 6 modified + 4 unmodified files; Sprint 3 target: commit config & `0E/0W`) |
-| **No-Disabled-Tests** (`npm run lint:no-disabled-tests`) | **0** | **0** | 309 files checked (`vitest/no-disabled-tests`, `jest/no-disabled-tests`) |
+| **Mobile ESLint** (`eslint-config-expo/flat` probe) | **13** | **9** | Unconfigured (`no eslint.config.js` committed yet; `-2W` via `syncTracer.ts` BOM removal & `api.ts` named `createAxios` import; `0E/0W` on newly authored Sprint 1 files and modified auth files `api.ts`, `authStore.ts`, `secureTokenStorage.ts`, `secureTokenStorage.spec.ts`, `api.spec.ts`, and `0` new diagnostics in modified files, with pre-existing diagnostics retained in 6 modified + 4 unmodified files; Sprint 3 target: commit config & `0E/0W`) |
+| **No-Disabled-Tests** (`npm run lint:no-disabled-tests`) | **0** | **0** | 310 files checked (`vitest/no-disabled-tests`, `jest/no-disabled-tests`) |
 | **Shared `tsc`** (`packages/shared/tsconfig.json`) | **0** | — | Clean |
 | **API Build `tsc`** (`apps/api/tsconfig.build.json`) | **0** | — | Clean |
 | **API Full `tsc`** (`apps/api/tsconfig.json`) | **22** | — | Solely in test files (`20x TS18048` in `conta-calorie-puro-integration.spec.ts`, `1x TS2554` `exercises.controller.spec.ts`, `1x TS2307` `test/app.e2e-spec.ts`; Sprint 3 target: `0`) |
@@ -80,7 +80,7 @@
 | **`@harukaizen/shared` (Vitest)** | **PASS** | **5 files, 64 / 64 passed** (`timer-machine` 23, `expenditure` 17, `eligibility` 12, `weight` 8, `experience-mode` 4) |
 | **`apps/api` Full Vitest (Unit + Live Docker PG17)** | **PASS** | **37 files, 220 / 220 passed** (`33` unit files + `4` live DB integration suites: `conta-calorie-puro-integration` 15, `workout-plans.integration` 5, `set-type.integration` 4, `dedup-global-foods.migration` 1) |
 | **`apps/api` E2E (`vitest.config.e2e.ts`)** | **STUB** | **1 starter stub** (`app.e2e-spec.ts`; real Docker E2E suite in Sprint 3) |
-| **`apps/mobile` Vitest (`vitest.config.mts`)** | **PASS** | **5 files, 45 / 45 passed** (`db.spec.ts` 13, `experienceModeStore.spec.ts` 4, `offlineSyncQueue.spec.ts` 9, `secureTokenStorage.spec.ts` 18, `uuid.spec.ts` 1) |
+| **`apps/mobile` Vitest (`vitest.config.mts`)** | **PASS** | **6 files, 53 / 53 passed** (`db.spec.ts` 13, `experienceModeStore.spec.ts` 4, `offlineSyncQueue.spec.ts` 9, `secureTokenStorage.spec.ts` 22, `api.spec.ts` 4, `uuid.spec.ts` 1) |
 | **Prisma Migrations (`harukaizen-db` PG17)** | **PASS** | **3 migrations** (`0_init`, `add_calorie_model_v2`, `20261205214113_add_experience_mode`), `0` drift |
 | **Playwright Web E2E** | **STUB** | **0 specs** (`playwright.config.ts` & `e2e/smoke.spec.ts` are 0-byte files; Sprint 3) |
 | **Maestro Mobile E2E** | **PLANNED** | **0 flows** (Sprint 9 & Sprint 12) |
