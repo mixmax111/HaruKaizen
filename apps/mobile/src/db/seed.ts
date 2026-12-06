@@ -260,11 +260,24 @@ export function seedDatabase(db: SQLiteExecutor): {
     for (const ex of SEED_EXERCISES) {
       const id = buildSeedExerciseId(ex.name);
       db.runSync(
-        `INSERT OR IGNORE INTO local_exercises (
+        `INSERT INTO local_exercises (
           id, client_side_id, server_id, name, category, equipment,
           default_met_value, is_verified, sync_status, client_updated_at,
           created_at, updated_at, deleted_at
-        ) VALUES (?, NULL, ?, ?, ?, ?, ?, 1, 'SYNCED', NULL, ?, ?, NULL)`,
+        ) VALUES (?, NULL, ?, ?, ?, ?, ?, 1, 'SYNCED', NULL, ?, ?, NULL)
+        ON CONFLICT(id) DO UPDATE SET
+          server_id = COALESCE(local_exercises.server_id, excluded.server_id),
+          name = excluded.name,
+          category = excluded.category,
+          equipment = excluded.equipment,
+          default_met_value = excluded.default_met_value,
+          is_verified = 1,
+          updated_at = excluded.updated_at
+        WHERE local_exercises.is_verified = 0
+           OR local_exercises.name != excluded.name
+           OR local_exercises.category != excluded.category
+           OR COALESCE(local_exercises.equipment, '') != COALESCE(excluded.equipment, '')
+           OR local_exercises.default_met_value != excluded.default_met_value`,
         [id, id, ex.name, ex.category, ex.equipment, ex.defaultMetValue, now, now],
       );
     }

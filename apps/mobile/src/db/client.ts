@@ -84,11 +84,21 @@ export async function initializeDatabase(
     const db: SQLiteExecutor = dbOverride ?? activeDb ?? openDatabaseSync(DATABASE_NAME);
     applyPragmas(db);
     runMigrations(db);
+    if (!options?.skipLegacyMigration) {
+      try {
+        const migrationResult = await migrateLegacyAsyncStorage(db);
+        if (!migrationResult.migrated && !migrationResult.alreadyMigrated && migrationResult.error) {
+          console.warn(
+            '[DB] Migrazione legacy AsyncStorage rimandata per errore di lettura:',
+            migrationResult.error,
+          );
+        }
+      } catch (err) {
+        console.warn('[DB] Migrazione legacy AsyncStorage fallita (verrà ritentata al prossimo avvio):', err);
+      }
+    }
     if (!options?.skipSeed) {
       seedDatabase(db);
-    }
-    if (!options?.skipLegacyMigration) {
-      await migrateLegacyAsyncStorage(db);
     }
     activeDb = db;
     isBootComplete = true;

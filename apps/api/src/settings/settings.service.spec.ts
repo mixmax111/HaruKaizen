@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, ValidationPipe } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { ExperienceMode } from '@harukaizen/shared';
@@ -156,6 +156,76 @@ describe('SettingsService', () => {
       const props = errors.map((e) => e.property);
       expect(props).toContain('experienceMode');
       expect(props).toContain('clientUpdatedAt');
+    });
+
+    it('rejects null on experienceMode and all non-nullable UserSettings fields via validate() and ValidationPipe (HTTP 400)', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+      const nonNullableFields = [
+        'experienceMode',
+        'timezone',
+        'locale',
+        'isDarkMode',
+        'targetMode',
+        'goalType',
+        'deficitPct',
+        'surplusPct',
+        'proteinPerKg',
+        'fatPct',
+        'calorieBalanceMode',
+        'burnedCalorieRecoveryPct',
+        'isPregnant',
+        'isLactating',
+        'aiDailyRequestLimit',
+        'clientUpdatedAt',
+      ] as const;
+
+      for (const field of nonNullableFields) {
+        const dto = plainToInstance(UpdateSettingsDto, { [field]: null });
+        const errors = await validate(dto);
+        expect(errors.map((e) => e.property)).toContain(field);
+
+        await expect(
+          pipe.transform({ [field]: null }, { type: 'body', metatype: UpdateSettingsDto }),
+        ).rejects.toThrow(BadRequestException);
+      }
+    });
+
+    it('accepts undefined optionality and preserves null clearing on nullable UserSettings fields', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const emptyDto = plainToInstance(UpdateSettingsDto, {});
+      expect(await validate(emptyDto)).toHaveLength(0);
+
+      const nullablePayload = {
+        llmApiKey: null,
+        preferredLlmProvider: null,
+        preferredLlmModel: null,
+        customLlmBaseUrl: null,
+        targetWeightKg: null,
+        fcmPushToken: null,
+        targetCalories: null,
+        targetProteinG: null,
+        targetCarbsG: null,
+        targetFatG: null,
+        targetFiberG: null,
+      };
+      const nullableDto = plainToInstance(UpdateSettingsDto, nullablePayload);
+      expect(await validate(nullableDto)).toHaveLength(0);
+
+      const transformed = await pipe.transform(nullablePayload, {
+        type: 'body',
+        metatype: UpdateSettingsDto,
+      });
+      expect(transformed.customLlmBaseUrl).toBeNull();
+      expect(transformed.targetWeightKg).toBeNull();
     });
   });
 });

@@ -933,7 +933,7 @@ export default function LiveGymLoggerPage() {
                         ({liveExpenditure.eligibilityMessage})
                       </span>
                     )}
-                    {isAdvanced && liveExpenditure.weightWarning && (
+                    {liveExpenditure.weightWarning && (
                       <span className="text-[11px] text-on-tertiary-container ml-1">
                         ({liveExpenditure.weightWarning})
                       </span>

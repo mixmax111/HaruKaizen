@@ -1,4 +1,15 @@
-import { IsOptional, IsString, IsNumber, IsBoolean, IsPositive, IsIn, IsDateString, Min, Max } from 'class-validator';
+import {
+  IsOptional,
+  ValidateIf,
+  IsString,
+  IsNumber,
+  IsBoolean,
+  IsPositive,
+  IsIn,
+  IsDateString,
+  Min,
+  Max,
+} from 'class-validator';
 import { EXPERIENCE_MODE_VALUES, ExperienceMode } from '@harukaizen/shared';
 
 export class UpdateSettingsDto {
@@ -18,11 +29,11 @@ export class UpdateSettingsDto {
   @IsString()
   customLlmBaseUrl?: string;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   timezone?: string;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsString()
   locale?: string;
 
@@ -31,7 +42,7 @@ export class UpdateSettingsDto {
   @IsPositive()
   targetWeightKg?: number;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsBoolean()
   isDarkMode?: boolean;
 
@@ -40,7 +51,7 @@ export class UpdateSettingsDto {
   fcmPushToken?: string;
 
   // Conta Calorie PURO - Nuovi parametri nutrizionali e target
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsIn(['AUTO', 'MANUAL'])
   targetMode?: 'AUTO' | 'MANUAL';
 
@@ -69,63 +80,63 @@ export class UpdateSettingsDto {
   @IsPositive()
   targetFiberG?: number;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsIn(['CUT', 'MAINTENANCE', 'BULK'])
   goalType?: 'CUT' | 'MAINTENANCE' | 'BULK';
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsNumber()
   @Min(10)
   @Max(25)
   deficitPct?: number;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsNumber()
   @Min(5)
   @Max(10)
   surplusPct?: number;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsNumber()
   @Min(1.6)
   @Max(2.2)
   proteinPerKg?: number;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsNumber()
   @Min(20)
   @Max(35)
   fatPct?: number;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsIn(['SIMPLE', 'ACTIVE'])
   calorieBalanceMode?: 'SIMPLE' | 'ACTIVE';
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsNumber()
   @Min(0)
   @Max(100)
   burnedCalorieRecoveryPct?: number;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsBoolean()
   isPregnant?: boolean;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsBoolean()
   isLactating?: boolean;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsNumber()
   @Min(1)
   @Max(100)
   aiDailyRequestLimit?: number;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsIn(EXPERIENCE_MODE_VALUES)
   experienceMode?: ExperienceMode;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsDateString()
   clientUpdatedAt?: string;
 }

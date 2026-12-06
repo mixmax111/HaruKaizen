@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
+import { getTestAsyncStorageMap, resetTestStorage } from '../../test/setup';
 import {
   CORE_TABLE_NAMES,
   CURRENT_DB_VERSION,
@@ -38,6 +40,8 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
   let adapter: NodeSqliteAdapter;
 
   beforeEach(() => {
+    vi.clearAllMocks();
+    resetTestStorage();
     resetDatabaseForTests();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-sqlite-test-'));
     dbPath = path.join(tmpDir, 'harukaizen-test.db');
@@ -46,6 +50,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
 
   afterEach(() => {
     resetDatabaseForTests();
+    resetTestStorage();
     try {
       adapter.closeSync();
     } catch {
@@ -444,10 +449,268 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
 
     // Re-running migration must be a strict no-op (zero duplicates)
     const res2 = await migrateLegacyAsyncStorage(adapter, fakeStorage);
+    expect(res1.migrated).toBe(true);
+    expect(res2.migrated).toBe(false);
     expect(res2.alreadyMigrated).toBe(true);
     expect(listPendingOutboxMutations(50, adapter)).toHaveLength(3);
     expect(
       adapter.getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM local_measurements`),
     ).toEqual({ c: 1 });
+  });
+
+  it('prevents 4 -> 8 meal slot duplication across initializeDatabase() and seedDatabase() -> migrateLegacyAsyncStorage()', async () => {
+    const serverMealSlots = [
+      { id: 'srv-slot-colazione', name: 'Colazione', slotOrder: 0, isActive: true },
+      { id: 'srv-slot-pranzo', name: 'Pranzo', slotOrder: 1, isActive: true },
+      { id: 'srv-slot-cena', name: 'Cena', slotOrder: 2, isActive: true },
+      { id: 'srv-slot-spuntini', name: 'Spuntini', slotOrder: 3, isActive: true },
+    ];
+
+    // Path 1: real boot initializeDatabase() when @harukaizen:pulled_snapshot has 4 server mealSlots
+    const asyncMap = getTestAsyncStorageMap();
+    asyncMap.set(
+      LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT,
+      JSON.stringify({
+        mealSlots: serverMealSlots,
+        workoutPlans: [
+          {
+            id: 'plan-upgrade-1',
+            name: 'Full Body',
+            workoutDays: [
+              {
+                id: 'day-upgrade-1',
+                name: 'Day A',
+                orderIndex: 1,
+                exercises: [
+                  {
+                    id: 'dex-upgrade-1',
+                    exerciseId: 'seed-panca-piana-con-bilanciere',
+                    sets: 3,
+                    repsTarget: '8-10',
+                    restSeconds: 90,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    asyncMap.set(LEGACY_ASYNC_KEYS.THEME, 'dark');
+
+    await initializeDatabase(adapter);
+
+    const bootSlots = listMealSlots(adapter);
+    expect(bootSlots).toHaveLength(4);
+    expect(bootSlots.map((s) => s.id)).toEqual([
+      'srv-slot-colazione',
+      'srv-slot-pranzo',
+      'srv-slot-cena',
+      'srv-slot-spuntini',
+    ]);
+    expect(bootSlots.some((s) => s.id.startsWith('seed-slot-'))).toBe(false);
+
+    // Ensure seedDatabase() after legacyMigration upgraded canonical seed exercise and preserved theme
+    const bench = listExercises('CHEST', adapter).find(
+      (e) => e.id === 'seed-panca-piana-con-bilanciere',
+    );
+    expect(bench?.name).toBe('Panca Piana con Bilanciere');
+    expect(bench?.isVerified).toBe(true);
+    const settingsRow = adapter.getFirstSync<{ is_dark_mode: number }>(
+      `SELECT is_dark_mode FROM local_settings LIMIT 1`,
+    );
+    expect(settingsRow?.is_dark_mode).toBe(1);
+
+    // Path 2: explicit seedDatabase() followed by migrateLegacyAsyncStorage() on a fresh DB
+    const dbPath2 = path.join(tmpDir, 'harukaizen-seed-then-migrate.db');
+    const adapter2 = new NodeSqliteAdapter(dbPath2);
+    try {
+      applyPragmas(adapter2);
+      runMigrations(adapter2);
+      seedDatabase(adapter2);
+      expect(listMealSlots(adapter2)).toHaveLength(4);
+
+      const res = await migrateLegacyAsyncStorage(adapter2, {
+        getItem: async (key: string) =>
+          key === LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT
+            ? JSON.stringify({ mealSlots: serverMealSlots })
+            : null,
+      });
+      expect(res.migrated).toBe(true);
+      expect(res.migratedCounts.mealSlots).toBe(4);
+
+      const slotsAfter = listMealSlots(adapter2);
+      expect(slotsAfter).toHaveLength(4);
+      expect(slotsAfter.map((s) => s.id)).toEqual([
+        'srv-slot-colazione',
+        'srv-slot-pranzo',
+        'srv-slot-cena',
+        'srv-slot-spuntini',
+      ]);
+
+      // Path 3: if a seed-slot-* row IS referenced by a local_nutrition_logs entry, preserve it and delete only unreferenced seed-slot-* rows
+      const dbPath3 = path.join(tmpDir, 'harukaizen-referenced-seed-slot.db');
+      const adapter3 = new NodeSqliteAdapter(dbPath3);
+      try {
+        applyPragmas(adapter3);
+        runMigrations(adapter3);
+        seedDatabase(adapter3);
+        adapter3.runSync(
+          `INSERT INTO local_nutrition_logs (
+            id, meal_slot_id, logged_at, meal_type, entry_type,
+            quantity_g, calories_consumed, created_at, updated_at
+          ) VALUES ('nlog-ref-1', 'seed-slot-colazione', '2026-12-05T08:00:00.000Z', 'BREAKFAST', 'CUSTOM', 100, 300, '2026-12-05T08:00:00.000Z', '2026-12-05T08:00:00.000Z')`,
+        );
+
+        await migrateLegacyAsyncStorage(adapter3, {
+          getItem: async (key: string) =>
+            key === LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT
+              ? JSON.stringify({ mealSlots: serverMealSlots })
+              : null,
+        });
+
+        const slots3 = listMealSlots(adapter3).map((s) => s.id);
+        expect(slots3).toContain('seed-slot-colazione');
+        expect(slots3).not.toContain('seed-slot-pranzo');
+        expect(slots3).not.toContain('seed-slot-cena');
+        expect(slots3).not.toContain('seed-slot-spuntini');
+        expect(slots3).toHaveLength(5);
+      } finally {
+        adapter3.closeSync();
+      }
+    } finally {
+      adapter2.closeSync();
+    }
+  });
+
+  it('aborts without marking migration done on AsyncStorage read failure and retries cleanly on next boot', async () => {
+    const legacySnapshot = JSON.stringify({
+      mealSlots: [
+        { id: 'srv-slot-1', name: 'Colazione Server', slotOrder: 0, isActive: true },
+        { id: 'srv-slot-2', name: 'Pranzo Server', slotOrder: 1, isActive: true },
+      ],
+      measurements: [{ id: 'meas-retry-1', weightKg: 74.2, recordedAt: '2026-12-05' }],
+    });
+    const legacyOutbox = JSON.stringify([
+      {
+        id: 'retry-cid-1',
+        type: 'CREATE_MEASUREMENT',
+        timestamp: '2026-12-05T10:00:00.000Z',
+        payload: { weightKg: 74.2 },
+      },
+    ]);
+
+    // 1. Direct call with throwing storage reader
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    const failedRes = await migrateLegacyAsyncStorage(adapter, {
+      getItem: async () => {
+        throw new Error('AsyncStorage I/O read failure');
+      },
+    });
+    expect(failedRes.migrated).toBe(false);
+    expect(failedRes.alreadyMigrated).toBe(false);
+    expect(failedRes.error).toContain('AsyncStorage I/O read failure');
+    expect(getSyncState(LEGACY_MIGRATION_DONE_KEY, adapter)).toBeNull();
+    expect(listPendingOutboxMutations(50, adapter)).toHaveLength(0);
+
+    // 2. Subsequent call succeeds and migrates all records cleanly
+    const retryRes = await migrateLegacyAsyncStorage(adapter, {
+      getItem: async (key: string) => {
+        if (key === LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT) return legacySnapshot;
+        if (key === LEGACY_ASYNC_KEYS.OFFLINE_OUTBOX) return legacyOutbox;
+        return null;
+      },
+    });
+    expect(retryRes.migrated).toBe(true);
+    expect(retryRes.alreadyMigrated).toBe(false);
+    expect(retryRes.migratedCounts.mealSlots).toBe(2);
+    expect(retryRes.migratedCounts.measurements).toBe(1);
+    expect(retryRes.migratedCounts.outbox).toBe(1);
+    expect(getSyncState(LEGACY_MIGRATION_DONE_KEY, adapter)).toBe('1');
+    expect(listPendingOutboxMutations(50, adapter)).toHaveLength(1);
+
+    // 3. Boot-level initializeDatabase() does not crash when AsyncStorage fails and retries on next boot
+    const dbPathBoot = path.join(tmpDir, 'harukaizen-boot-retry.db');
+    const adapterBoot1 = new NodeSqliteAdapter(dbPathBoot);
+    try {
+      vi.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error('Storage temporarily locked'));
+      await expect(initializeDatabase(adapterBoot1)).resolves.toBeDefined();
+      expect(getSyncState(LEGACY_MIGRATION_DONE_KEY, adapterBoot1)).toBeNull();
+      expect(listMealSlots(adapterBoot1)).toHaveLength(4);
+    } finally {
+      resetDatabaseForTests();
+      try {
+        adapterBoot1.closeSync();
+      } catch {
+        // already closed by resetDatabaseForTests
+      }
+    }
+
+    const asyncMap = getTestAsyncStorageMap();
+    asyncMap.set(LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT, legacySnapshot);
+    asyncMap.set(LEGACY_ASYNC_KEYS.OFFLINE_OUTBOX, legacyOutbox);
+
+    const adapterBoot2 = new NodeSqliteAdapter(dbPathBoot);
+    try {
+      await initializeDatabase(adapterBoot2);
+      expect(getSyncState(LEGACY_MIGRATION_DONE_KEY, adapterBoot2)).toBe('1');
+      expect(listPendingOutboxMutations(50, adapterBoot2)).toHaveLength(1);
+      expect(listMealSlots(adapterBoot2).map((s) => s.id)).toEqual([
+        'srv-slot-1',
+        'srv-slot-2',
+      ]);
+    } finally {
+      resetDatabaseForTests();
+      try {
+        adapterBoot2.closeSync();
+      } catch {
+        // already closed by resetDatabaseForTests
+      }
+    }
+  });
+
+  it('normalizes NFD combining diacritics in sanitizeFtsQuery() and matches both NFC and NFD food rows', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+
+    expect(sanitizeFtsQuery('Cre\u0300me')).toBe('"Crème"*');
+    expect(sanitizeFtsQuery('Cafe\u0301')).toBe('"Café"*');
+    expect(sanitizeFtsQuery('\u0301')).toBeNull();
+
+    const nfcFood = upsertFoodItem(
+      {
+        id: 'food-nfc-creme',
+        name: 'Café Crème Brûlée Caffè',
+        brand: 'Maison Doré',
+        calories100g: 320,
+        protein100g: 5,
+        carbs100g: 30,
+        fat100g: 20,
+      },
+      adapter,
+    );
+
+    // NFD queries match NFC indexed food
+    expect(searchFoods('Cre\u0300me', 20, adapter).map((f) => f.id)).toContain(nfcFood.id);
+    expect(searchFoods('Cafe\u0301', 20, adapter).map((f) => f.id)).toContain(nfcFood.id);
+    expect(searchFoods('Dore\u0301', 20, adapter).map((f) => f.id)).toContain(nfcFood.id);
+
+    // Raw NFD-stored food row (simulating external/legacy insert) also matches both NFD and NFC queries
+    const now = '2026-12-05T12:00:00.000Z';
+    adapter.runSync(
+      `INSERT INTO local_food_items (
+        id, client_side_id, server_id, name, brand, barcode,
+        calories_100g, protein_100g, carbs_100g, fat_100g,
+        is_verified, is_user_edited, source, sync_status, created_at, updated_at
+      ) VALUES ('food-raw-nfd', NULL, NULL, 'Cafe\u0301 Cre\u0300me Raw', 'Pa\u0302tisserie', NULL, 250, 4, 25, 14, 0, 0, 'LOCAL', 'LOCAL_ONLY', ?, ?)`,
+      [now, now],
+    );
+
+    expect(searchFoods('Cre\u0300me', 20, adapter).map((f) => f.id)).toContain('food-raw-nfd');
+    expect(searchFoods('Crème', 20, adapter).map((f) => f.id)).toContain('food-raw-nfd');
+    expect(searchFoods('Cafe\u0301', 20, adapter).map((f) => f.id)).toContain('food-raw-nfd');
+    expect(searchFoods('Café', 20, adapter).map((f) => f.id)).toContain('food-raw-nfd');
   });
 });

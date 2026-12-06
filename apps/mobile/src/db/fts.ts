@@ -12,7 +12,10 @@ export function sanitizeFtsQuery(rawQuery: string | null | undefined): string | 
     return null;
   }
 
-  const normalized = rawQuery.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const normalized = rawQuery
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim();
   if (!normalized) {
     return null;
   }
@@ -20,7 +23,12 @@ export function sanitizeFtsQuery(rawQuery: string | null | undefined): string | 
   const tokens = normalized
     .split(/\s+/)
     .map((token) => token.replace(/"/g, '').trim())
-    .filter((token) => token.length > 0 && !FTS5_BOOLEAN_OPERATORS.has(token));
+    .filter(
+      (token) =>
+        token.length > 0 &&
+        /[\p{L}\p{N}]/u.test(token) &&
+        !FTS5_BOOLEAN_OPERATORS.has(token),
+    );
 
   if (tokens.length === 0) {
     return null;

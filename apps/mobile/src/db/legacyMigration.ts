@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { SQLiteExecutor } from './client';
 import { getSyncState, setSyncState } from './repositories/syncStateRepository';
-import { upsertSettingsFromServer } from './repositories/settingsRepository';
+import { ensureDefaultSettingsRow, upsertSettingsFromServer } from './repositories/settingsRepository';
 import { generateUuid } from '../utils/uuid';
 
 export const LEGACY_MIGRATION_DONE_KEY = 'legacy_async_migration_v1_done';
@@ -21,7 +21,9 @@ export interface LegacyStorageReader {
 }
 
 export interface LegacyMigrationResult {
+  migrated: boolean;
   alreadyMigrated: boolean;
+  error?: string;
   migratedCounts: {
     outbox: number;
     mealSlots: number;
@@ -65,7 +67,7 @@ export async function migrateLegacyAsyncStorage(
   };
 
   if (getSyncState(LEGACY_MIGRATION_DONE_KEY, db) === '1') {
-    return { alreadyMigrated: true, migratedCounts: emptyCounts };
+    return { migrated: false, alreadyMigrated: true, migratedCounts: emptyCounts };
   }
 
   let outboxRaw: string | null = null;
@@ -95,14 +97,23 @@ export async function migrateLegacyAsyncStorage(
       storage.getItem(LEGACY_ASYNC_KEYS.RECENT_FOODS),
     ]);
   } catch (err) {
-    console.warn('[LegacyMigration] Impossibile leggere AsyncStorage:', err);
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('[LegacyMigration] Impossibile leggere AsyncStorage (migrazione rimandata):', err);
+    return {
+      migrated: false,
+      alreadyMigrated: false,
+      error: message,
+      migratedCounts: emptyCounts,
+    };
   }
 
   const now = new Date().toISOString();
   const counts = { ...emptyCounts };
+  let skippedAlreadyDoneInTxn = false;
 
   db.withTransactionSync(() => {
     if (getSyncState(LEGACY_MIGRATION_DONE_KEY, db) === '1') {
+      skippedAlreadyDoneInTxn = true;
       return;
     }
 
@@ -229,10 +240,14 @@ export async function migrateLegacyAsyncStorage(
         upsertSettingsFromServer(snapshot.settings, db);
       }
 
+      let hasActiveServerMealSlots = false;
       if (Array.isArray(snapshot.mealSlots)) {
         for (const slot of snapshot.mealSlots) {
           if (!slot || !slot.id || !slot.name) continue;
           const id = String(slot.id);
+          if (!slot.deletedAt && slot.isActive !== false) {
+            hasActiveServerMealSlots = true;
+          }
           const res = db.runSync(
             `INSERT OR IGNORE INTO local_meal_slots (
               id, client_side_id, server_id, name, slot_order, is_active,
@@ -255,6 +270,18 @@ export async function migrateLegacyAsyncStorage(
         }
       }
 
+      if (hasActiveServerMealSlots) {
+        db.runSync(
+          `DELETE FROM local_meal_slots
+           WHERE id LIKE 'seed-slot-%'
+             AND server_id IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM local_nutrition_logs nl
+               WHERE nl.meal_slot_id = local_meal_slots.id
+             )`,
+        );
+      }
+
       if (Array.isArray(snapshot.foodItems)) {
         for (const food of snapshot.foodItems) {
           if (!food || !food.id || !food.name) continue;
@@ -271,8 +298,8 @@ export async function migrateLegacyAsyncStorage(
               id,
               food.clientSideId ?? null,
               id,
-              String(food.name),
-              food.brand ?? null,
+              String(food.name).normalize('NFC'),
+              typeof food.brand === 'string' ? food.brand.normalize('NFC') : null,
               food.barcode ?? null,
               Number(food.calories100g ?? 0),
               Number(food.protein100g ?? 0),
@@ -663,9 +690,10 @@ export async function migrateLegacyAsyncStorage(
     // 5. @harukaizen:theme -> local_settings.is_dark_mode
     if (themeRaw === 'dark' || themeRaw === 'light') {
       const darkFlag = themeRaw === 'dark' ? 1 : 0;
+      const defaultRow = ensureDefaultSettingsRow(db);
       db.runSync(
-        `UPDATE local_settings SET is_dark_mode = ?, updated_at = ?`,
-        [darkFlag, now],
+        `UPDATE local_settings SET is_dark_mode = ?, updated_at = ? WHERE id = ?`,
+        [darkFlag, now, defaultRow.id],
       );
     }
 
@@ -673,5 +701,9 @@ export async function migrateLegacyAsyncStorage(
     setSyncState(LEGACY_MIGRATION_DONE_KEY, '1', db);
   });
 
-  return { alreadyMigrated: false, migratedCounts: counts };
+  if (skippedAlreadyDoneInTxn) {
+    return { migrated: false, alreadyMigrated: true, migratedCounts: emptyCounts };
+  }
+
+  return { migrated: true, alreadyMigrated: false, migratedCounts: counts };
 }

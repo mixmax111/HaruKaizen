@@ -86,4 +86,79 @@ describe('SecureTokenStorage & AuthStore Unified Persistence', () => {
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SECURE_AUTH_TOKEN_KEY);
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SECURE_REFRESH_TOKEN_KEY);
   });
+
+  it('never overwrites fresh setStoredAuthTokens values when an in-flight legacy migration resumes', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'stale-legacy-access');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'stale-legacy-refresh');
+
+    let reachedGetItem!: () => void;
+    const getItemReached = new Promise<void>((resolve) => {
+      reachedGetItem = resolve;
+    });
+    let releaseGetItem!: (value: string | null) => void;
+
+    vi.mocked(SecureStore.getItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseGetItem = resolve;
+          reachedGetItem();
+        }),
+    );
+
+    const inflightMigration = migrateLegacyTokensIfNeeded();
+    await getItemReached;
+
+    const concurrentLogin = setStoredAuthTokens('fresh-login-access', 'fresh-login-refresh');
+    releaseGetItem(null);
+
+    await Promise.all([inflightMigration, concurrentLogin]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('fresh-login-access');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('fresh-login-refresh');
+    expect(await getStoredAccessToken()).toBe('fresh-login-access');
+    expect(await getStoredRefreshToken()).toBe('fresh-login-refresh');
+    expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
+    expect(asyncMap.has(LEGACY_REFRESH_TOKEN_KEY)).toBe(false);
+  });
+
+  it('awaits in-flight migration SecureStore writes and guarantees concurrent clearStoredAuthTokens wins', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'stale-legacy-access');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'stale-legacy-refresh');
+
+    let reachedSetItem!: () => void;
+    const setItemReached = new Promise<void>((resolve) => {
+      reachedSetItem = resolve;
+    });
+    let releaseSetItem!: () => void;
+
+    vi.mocked(SecureStore.setItemAsync).mockImplementationOnce(
+      (key: string, value: string) =>
+        new Promise<void>((resolve) => {
+          releaseSetItem = () => {
+            secureMap.set(key, value);
+            resolve();
+          };
+          reachedSetItem();
+        }),
+    );
+
+    const inflightMigration = migrateLegacyTokensIfNeeded();
+    await setItemReached;
+
+    const concurrentLogout = clearStoredAuthTokens();
+    releaseSetItem();
+
+    await Promise.all([inflightMigration, concurrentLogout]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBeUndefined();
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBeUndefined();
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBeNull();
+    expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
+    expect(asyncMap.has(LEGACY_REFRESH_TOKEN_KEY)).toBe(false);
+  });
 });
