@@ -80,7 +80,7 @@
 | **`@harukaizen/shared` (Vitest)** | **PASS** | **5 files, 64 / 64 passed** (`timer-machine` 23, `expenditure` 17, `eligibility` 12, `weight` 8, `experience-mode` 4) |
 | **`apps/api` Full Vitest (Unit + Live Docker PG17)** | **PASS** | **37 files, 220 / 220 passed** (`33` unit files + `4` live DB integration suites: `conta-calorie-puro-integration` 15, `workout-plans.integration` 5, `set-type.integration` 4, `dedup-global-foods.migration` 1) |
 | **`apps/api` E2E (`vitest.config.e2e.ts`)** | **STUB** | **1 starter stub** (`app.e2e-spec.ts`; real Docker E2E suite in Sprint 3) |
-| **`apps/mobile` Vitest (`vitest.config.mts`)** | **PASS** | **5 files, 29 / 29 passed** (`db.spec.ts` 9, `experienceModeStore.spec.ts` 4, `offlineSyncQueue.spec.ts` 9, `secureTokenStorage.spec.ts` 6, `uuid.spec.ts` 1) |
+| **`apps/mobile` Vitest (`vitest.config.mts`)** | **PASS** | **5 files, 37 / 37 passed** (`db.spec.ts` 13, `experienceModeStore.spec.ts` 4, `offlineSyncQueue.spec.ts` 9, `secureTokenStorage.spec.ts` 10, `uuid.spec.ts` 1) |
 | **Prisma Migrations (`harukaizen-db` PG17)** | **PASS** | **3 migrations** (`0_init`, `add_calorie_model_v2`, `20261205214113_add_experience_mode`), `0` drift |
 | **Playwright Web E2E** | **STUB** | **0 specs** (`playwright.config.ts` & `e2e/smoke.spec.ts` are 0-byte files; Sprint 3) |
 | **Maestro Mobile E2E** | **PLANNED** | **0 flows** (Sprint 9 & Sprint 12) |

@@ -323,12 +323,16 @@ export function seedDatabase(db: SQLiteExecutor): {
     );
     if (Number(slotCountRow?.count ?? 0) === 0) {
       for (const slot of SEED_MEAL_SLOTS) {
+        const clientSideIdTaken = db.getFirstSync<{ id: string }>(
+          `SELECT id FROM local_meal_slots WHERE client_side_id = ? AND id != ? LIMIT 1`,
+          [slot.id, slot.id],
+        );
         const res = db.runSync(
           `INSERT OR IGNORE INTO local_meal_slots (
             id, client_side_id, server_id, name, slot_order, is_active,
             sync_status, client_updated_at, created_at, updated_at, deleted_at
           ) VALUES (?, ?, NULL, ?, ?, 1, 'LOCAL_ONLY', ?, ?, ?, NULL)`,
-          [slot.id, slot.id, slot.name, slot.slotOrder, now, now, now],
+          [slot.id, clientSideIdTaken ? null : slot.id, slot.name, slot.slotOrder, now, now, now],
         );
         mealSlotsInserted += res.changes;
       }

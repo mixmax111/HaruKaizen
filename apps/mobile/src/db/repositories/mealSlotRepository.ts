@@ -70,7 +70,13 @@ export function upsertMealSlot(
   db: SQLiteExecutor = getDatabase(),
 ): LocalMealSlotRecord {
   const now = new Date().toISOString();
-  const id = input.id || input.clientSideId || generateUuid();
+  const normalizedClientSideId =
+    typeof input.clientSideId === 'string'
+      ? input.clientSideId.trim() || null
+      : input.clientSideId === null
+        ? null
+        : undefined;
+  const id = input.id || normalizedClientSideId || generateUuid();
 
   db.runSync(
     `INSERT INTO local_meal_slots (
@@ -89,7 +95,7 @@ export function upsertMealSlot(
       deleted_at = excluded.deleted_at`,
     [
       id,
-      input.clientSideId ?? id,
+      normalizedClientSideId === undefined ? id : normalizedClientSideId,
       input.serverId ?? null,
       input.name,
       input.slotOrder,

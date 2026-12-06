@@ -37,8 +37,10 @@ export interface SQLiteExecutor {
 }
 
 let activeDb: SQLiteExecutor | null = null;
+let inFlightDb: SQLiteExecutor | null = null;
 let initializedPromise: Promise<SQLiteExecutor> | null = null;
 let isBootComplete = false;
+let initGeneration = 0;
 
 export function applyPragmas(db: SQLiteExecutor): void {
   db.execSync(`
@@ -66,54 +68,81 @@ export function getDatabase(): SQLiteExecutor {
   return db;
 }
 
-export async function initializeDatabase(
+export function initializeDatabase(
   dbOverride?: SQLiteExecutor,
   options?: { skipSeed?: boolean; skipLegacyMigration?: boolean },
 ): Promise<SQLiteExecutor> {
-  if (dbOverride && activeDb !== dbOverride) {
-    activeDb = null;
-    initializedPromise = null;
-    isBootComplete = false;
+  if (dbOverride) {
+    const currentTarget = inFlightDb ?? activeDb;
+    if (currentTarget !== null && currentTarget !== dbOverride) {
+      activeDb = null;
+      inFlightDb = null;
+      initializedPromise = null;
+      isBootComplete = false;
+      initGeneration += 1;
+    }
   }
 
   if (initializedPromise) {
     return initializedPromise;
   }
 
-  initializedPromise = (async () => {
-    const db: SQLiteExecutor = dbOverride ?? activeDb ?? openDatabaseSync(DATABASE_NAME);
-    applyPragmas(db);
-    runMigrations(db);
-    if (!options?.skipLegacyMigration) {
-      try {
-        const migrationResult = await migrateLegacyAsyncStorage(db);
-        if (!migrationResult.migrated && !migrationResult.alreadyMigrated && migrationResult.error) {
-          console.warn(
-            '[DB] Migrazione legacy AsyncStorage rimandata per errore di lettura:',
-            migrationResult.error,
-          );
-        }
-      } catch (err) {
-        console.warn('[DB] Migrazione legacy AsyncStorage fallita (verrà ritentata al prossimo avvio):', err);
+  const myGeneration = ++initGeneration;
+  if (dbOverride) {
+    inFlightDb = dbOverride;
+  }
+
+  let failedSynchronously = false;
+  const pending = (async () => {
+    try {
+      const db: SQLiteExecutor = dbOverride ?? activeDb ?? openDatabaseSync(DATABASE_NAME);
+      if (myGeneration === initGeneration) {
+        inFlightDb = db;
       }
+      applyPragmas(db);
+      runMigrations(db);
+      if (!options?.skipLegacyMigration) {
+        try {
+          const migrationResult = await migrateLegacyAsyncStorage(db);
+          if (!migrationResult.migrated && !migrationResult.alreadyMigrated && migrationResult.error) {
+            console.warn(
+              '[DB] Migrazione legacy AsyncStorage rimandata per errore di lettura:',
+              migrationResult.error,
+            );
+          }
+        } catch (err) {
+          console.warn('[DB] Migrazione legacy AsyncStorage fallita (verrà ritentata al prossimo avvio):', err);
+        }
+      }
+      if (!options?.skipSeed) {
+        seedDatabase(db);
+      }
+      if (myGeneration === initGeneration) {
+        activeDb = db;
+        inFlightDb = null;
+        isBootComplete = true;
+      }
+      return db;
+    } catch (err) {
+      failedSynchronously = true;
+      if (myGeneration === initGeneration) {
+        inFlightDb = null;
+        initializedPromise = null;
+        isBootComplete = false;
+      }
+      throw err;
     }
-    if (!options?.skipSeed) {
-      seedDatabase(db);
-    }
-    activeDb = db;
-    isBootComplete = true;
-    return db;
   })();
 
-  try {
-    return await initializedPromise;
-  } catch (err) {
-    initializedPromise = null;
-    throw err;
+  if (!failedSynchronously && myGeneration === initGeneration) {
+    initializedPromise = pending;
   }
+
+  return pending;
 }
 
 export function resetDatabaseForTests(): void {
+  initGeneration += 1;
   if (activeDb && typeof activeDb.closeSync === 'function') {
     try {
       activeDb.closeSync();
@@ -122,6 +151,7 @@ export function resetDatabaseForTests(): void {
     }
   }
   activeDb = null;
+  inFlightDb = null;
   initializedPromise = null;
   isBootComplete = false;
 }

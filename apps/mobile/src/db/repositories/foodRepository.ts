@@ -171,7 +171,9 @@ export function upsertFoodItem(
   db: SQLiteExecutor = getDatabase(),
 ): LocalFoodItemRecord {
   const now = new Date().toISOString();
-  const id = input.id || input.clientSideId || generateUuid();
+  const normalizedClientSideId =
+    typeof input.clientSideId === 'string' ? input.clientSideId.trim() || null : null;
+  const id = input.id || normalizedClientSideId || generateUuid();
 
   db.runSync(
     `INSERT INTO local_food_items (
@@ -206,7 +208,7 @@ export function upsertFoodItem(
       deleted_at = excluded.deleted_at`,
     [
       id,
-      input.clientSideId ?? null,
+      normalizedClientSideId,
       input.serverId ?? null,
       input.name.normalize('NFC'),
       typeof input.brand === 'string' ? input.brand.normalize('NFC') : null,

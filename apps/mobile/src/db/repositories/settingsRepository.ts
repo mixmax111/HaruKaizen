@@ -207,22 +207,42 @@ export function markSettingsSynced(
   );
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function normalizeValidTimestamp(value: unknown): string | null {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const ms = new Date(trimmed).getTime();
+  return Number.isFinite(ms) ? trimmed : null;
+}
+
 export function upsertSettingsFromServer(
   settings: Record<string, any>,
   db: SQLiteExecutor = getDatabase(),
 ): LocalSettingsRecord {
   const existing = ensureDefaultSettingsRow(db);
-  const incomingClientUpdatedAt =
-    typeof settings.clientUpdatedAt === 'string' ? settings.clientUpdatedAt : null;
+  const incomingClientUpdatedAt = normalizeValidTimestamp(settings.clientUpdatedAt);
 
-  // Respect LWW if a pending local modification is strictly newer than server's clientUpdatedAt
-  if (
-    existing.sync_status === 'PENDING' &&
-    existing.client_updated_at &&
-    incomingClientUpdatedAt &&
-    new Date(existing.client_updated_at).getTime() > new Date(incomingClientUpdatedAt).getTime()
-  ) {
-    return mapRow(existing);
+  // Respect LWW if a pending local modification exists:
+  // - Never overwrite un-synced local PENDING settings with a null/empty/invalid server timestamp
+  // - When both timestamps are valid, preserve local PENDING if strictly newer
+  if (existing.sync_status === 'PENDING') {
+    if (!incomingClientUpdatedAt) {
+      return mapRow(existing);
+    }
+    const existingMs = existing.client_updated_at
+      ? new Date(existing.client_updated_at).getTime()
+      : NaN;
+    const incomingMs = new Date(incomingClientUpdatedAt).getTime();
+    if (Number.isFinite(existingMs) && existingMs > incomingMs) {
+      return mapRow(existing);
+    }
   }
 
   const now = new Date().toISOString();
@@ -273,33 +293,33 @@ export function upsertSettingsFromServer(
       typeof settings.timezone === 'string' ? settings.timezone : null,
       typeof settings.locale === 'string' ? settings.locale : null,
       settings.targetWeightKg !== undefined ? 1 : 0,
-      typeof settings.targetWeightKg === 'number' ? settings.targetWeightKg : null,
+      isFiniteNumber(settings.targetWeightKg) ? settings.targetWeightKg : null,
       typeof settings.coachTone === 'string' ? settings.coachTone : null,
       typeof settings.isDarkMode === 'boolean' ? 1 : 0,
       settings.isDarkMode ? 1 : 0,
       typeof settings.targetMode === 'string' ? settings.targetMode : null,
       settings.targetCalories !== undefined ? 1 : 0,
-      typeof settings.targetCalories === 'number' ? Math.round(settings.targetCalories) : null,
+      isFiniteNumber(settings.targetCalories) ? Math.round(settings.targetCalories) : null,
       settings.targetProteinG !== undefined ? 1 : 0,
-      typeof settings.targetProteinG === 'number' ? settings.targetProteinG : null,
+      isFiniteNumber(settings.targetProteinG) ? settings.targetProteinG : null,
       settings.targetCarbsG !== undefined ? 1 : 0,
-      typeof settings.targetCarbsG === 'number' ? settings.targetCarbsG : null,
+      isFiniteNumber(settings.targetCarbsG) ? settings.targetCarbsG : null,
       settings.targetFatG !== undefined ? 1 : 0,
-      typeof settings.targetFatG === 'number' ? settings.targetFatG : null,
+      isFiniteNumber(settings.targetFatG) ? settings.targetFatG : null,
       settings.targetFiberG !== undefined ? 1 : 0,
-      typeof settings.targetFiberG === 'number' ? settings.targetFiberG : null,
+      isFiniteNumber(settings.targetFiberG) ? settings.targetFiberG : null,
       typeof settings.goalType === 'string' ? settings.goalType : null,
-      typeof settings.deficitPct === 'number' ? settings.deficitPct : null,
-      typeof settings.surplusPct === 'number' ? settings.surplusPct : null,
-      typeof settings.proteinPerKg === 'number' ? settings.proteinPerKg : null,
-      typeof settings.fatPct === 'number' ? settings.fatPct : null,
+      isFiniteNumber(settings.deficitPct) ? settings.deficitPct : null,
+      isFiniteNumber(settings.surplusPct) ? settings.surplusPct : null,
+      isFiniteNumber(settings.proteinPerKg) ? settings.proteinPerKg : null,
+      isFiniteNumber(settings.fatPct) ? settings.fatPct : null,
       typeof settings.calorieBalanceMode === 'string' ? settings.calorieBalanceMode : null,
-      typeof settings.burnedCalorieRecoveryPct === 'number' ? settings.burnedCalorieRecoveryPct : null,
+      isFiniteNumber(settings.burnedCalorieRecoveryPct) ? settings.burnedCalorieRecoveryPct : null,
       typeof settings.isPregnant === 'boolean' ? 1 : 0,
       settings.isPregnant ? 1 : 0,
       typeof settings.isLactating === 'boolean' ? 1 : 0,
       settings.isLactating ? 1 : 0,
-      typeof settings.aiDailyRequestLimit === 'number' ? settings.aiDailyRequestLimit : null,
+      isFiniteNumber(settings.aiDailyRequestLimit) ? Math.trunc(settings.aiDailyRequestLimit) : null,
       typeof settings.hasApiKey === 'boolean' ? 1 : 0,
       settings.hasApiKey ? 1 : 0,
       incomingClientUpdatedAt,

@@ -161,4 +161,158 @@ describe('SecureTokenStorage & AuthStore Unified Persistence', () => {
     expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
     expect(asyncMap.has(LEGACY_REFRESH_TOKEN_KEY)).toBe(false);
   });
+
+  it('preserves refresh token when suspended migration races with setStoredAuthTokens(login, refresh) followed by access-only update', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-acc');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-ref');
+
+    let reachedGetItem!: () => void;
+    const getItemReached = new Promise<void>((resolve) => {
+      reachedGetItem = resolve;
+    });
+    let releaseGetItem!: (value: string | null) => void;
+
+    vi.mocked(SecureStore.getItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseGetItem = resolve;
+          reachedGetItem();
+        }),
+    );
+
+    const inflightMigration = migrateLegacyTokensIfNeeded();
+    await getItemReached;
+
+    const call1 = setStoredAuthTokens('login-access', 'login-refresh');
+    const call2 = setStoredAuthTokens('refreshed-access');
+
+    releaseGetItem(null);
+    await Promise.all([inflightMigration, call1, call2]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('refreshed-access');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('login-refresh');
+    expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
+    expect(asyncMap.has(LEGACY_REFRESH_TOKEN_KEY)).toBe(false);
+
+    // Cold restart simulation
+    resetSecureTokenCacheForTests();
+    expect(await getStoredAccessToken()).toBe('refreshed-access');
+    expect(await getStoredRefreshToken()).toBe('login-refresh');
+  });
+
+  it('persists queued refresh token when suspended setStoredAuthTokens(acc0, ref0) chains into (acc1, ref1) and access-only (acc2)', async () => {
+    const secureMap = getTestSecureStoreMap();
+
+    let reachedFirstSet!: () => void;
+    const firstSetReached = new Promise<void>((resolve) => {
+      reachedFirstSet = resolve;
+    });
+    let releaseFirstSet!: () => void;
+
+    vi.mocked(SecureStore.setItemAsync).mockImplementationOnce(
+      (key: string, value: string) =>
+        new Promise<void>((resolve) => {
+          releaseFirstSet = () => {
+            secureMap.set(key, value);
+            resolve();
+          };
+          reachedFirstSet();
+        }),
+    );
+
+    const call0 = setStoredAuthTokens('acc-0', 'ref-0');
+    await firstSetReached;
+
+    const call1 = setStoredAuthTokens('acc-1', 'ref-1');
+    const call2 = setStoredAuthTokens('acc-2');
+
+    releaseFirstSet();
+    await Promise.all([call0, call1, call2]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('acc-2');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('ref-1');
+
+    // Cold restart simulation
+    resetSecureTokenCacheForTests();
+    expect(await getStoredAccessToken()).toBe('acc-2');
+    expect(await getStoredRefreshToken()).toBe('ref-1');
+  });
+
+  it('deletes refresh token from SecureStore when suspended setStoredAuthTokens(acc0, ref0) chains into (acc1, null) and access-only (acc2)', async () => {
+    const secureMap = getTestSecureStoreMap();
+
+    let reachedFirstSet!: () => void;
+    const firstSetReached = new Promise<void>((resolve) => {
+      reachedFirstSet = resolve;
+    });
+    let releaseFirstSet!: () => void;
+
+    vi.mocked(SecureStore.setItemAsync).mockImplementationOnce(
+      (key: string, value: string) =>
+        new Promise<void>((resolve) => {
+          releaseFirstSet = () => {
+            secureMap.set(key, value);
+            resolve();
+          };
+          reachedFirstSet();
+        }),
+    );
+
+    const call0 = setStoredAuthTokens('acc-0', 'ref-0');
+    await firstSetReached;
+
+    const call1 = setStoredAuthTokens('acc-1', null);
+    const call2 = setStoredAuthTokens('acc-2');
+
+    releaseFirstSet();
+    await Promise.all([call0, call1, call2]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('acc-2');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBeUndefined();
+
+    // Cold restart simulation
+    resetSecureTokenCacheForTests();
+    expect(await getStoredAccessToken()).toBe('acc-2');
+    expect(await getStoredRefreshToken()).toBeNull();
+  });
+
+  it('still migrates legacy refresh token when suspended migration races with access-only setStoredAuthTokens', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-acc');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-ref');
+
+    let reachedGetItem!: () => void;
+    const getItemReached = new Promise<void>((resolve) => {
+      reachedGetItem = resolve;
+    });
+    let releaseGetItem!: (value: string | null) => void;
+
+    vi.mocked(SecureStore.getItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseGetItem = resolve;
+          reachedGetItem();
+        }),
+    );
+
+    const inflightMigration = migrateLegacyTokensIfNeeded();
+    await getItemReached;
+
+    const accessOnlyWrite = setStoredAuthTokens('fresh-access-only');
+
+    releaseGetItem(null);
+    await Promise.all([inflightMigration, accessOnlyWrite]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('fresh-access-only');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('legacy-ref');
+    expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
+    expect(asyncMap.has(LEGACY_REFRESH_TOKEN_KEY)).toBe(false);
+
+    resetSecureTokenCacheForTests();
+    expect(await getStoredAccessToken()).toBe('fresh-access-only');
+    expect(await getStoredRefreshToken()).toBe('legacy-ref');
+  });
 });

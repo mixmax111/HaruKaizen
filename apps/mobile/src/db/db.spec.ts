@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
 import { getTestAsyncStorageMap, resetTestStorage } from '../../test/setup';
+import { ExperienceMode } from '@harukaizen/shared';
 import {
   CORE_TABLE_NAMES,
   CURRENT_DB_VERSION,
@@ -16,6 +17,7 @@ import {
   applyPragmas,
   buildSeedExerciseId,
   findFoodByBarcode,
+  getSettings,
   getSyncState,
   getUserVersion,
   initializeDatabase,
@@ -30,8 +32,10 @@ import {
   searchExercises,
   searchFoods,
   seedDatabase,
+  setExperienceMode,
   softDeleteFoodItem,
   upsertFoodItem,
+  upsertSettingsFromServer,
 } from './index';
 
 describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
@@ -712,5 +716,362 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(searchFoods('Crème', 20, adapter).map((f) => f.id)).toContain('food-raw-nfd');
     expect(searchFoods('Cafe\u0301', 20, adapter).map((f) => f.id)).toContain('food-raw-nfd');
     expect(searchFoods('Café', 20, adapter).map((f) => f.id)).toContain('food-raw-nfd');
+  });
+
+  it('prevents 4 -> 0 meal slot wipeout on clientSideId collision and normalizes empty-string clientSideId across all snapshot entities', async () => {
+    // 1. Seeded DB where server mealSlots carry clientSideId matching seed-slot-*
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+    expect(listMealSlots(adapter)).toHaveLength(4);
+
+    const collidingServerSlots = [
+      { id: 'srv-colazione', clientSideId: 'seed-slot-colazione', name: 'Colazione', slotOrder: 0, isActive: true },
+      { id: 'srv-pranzo', clientSideId: 'seed-slot-pranzo', name: 'Pranzo', slotOrder: 1, isActive: true },
+      { id: 'srv-cena', clientSideId: 'seed-slot-cena', name: 'Cena', slotOrder: 2, isActive: true },
+      { id: 'srv-spuntini', clientSideId: 'seed-slot-spuntini', name: 'Spuntini', slotOrder: 3, isActive: true },
+    ];
+
+    const res1 = await migrateLegacyAsyncStorage(adapter, {
+      getItem: async (key: string) =>
+        key === LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT
+          ? JSON.stringify({ mealSlots: collidingServerSlots })
+          : null,
+    });
+    expect(res1.migrated).toBe(true);
+    expect(res1.migratedCounts.mealSlots).toBe(4);
+
+    const slotsAfter1 = listMealSlots(adapter);
+    expect(slotsAfter1).toHaveLength(4);
+    expect(slotsAfter1.map((s) => s.id)).toEqual([
+      'srv-colazione',
+      'srv-pranzo',
+      'srv-cena',
+      'srv-spuntini',
+    ]);
+
+    // 2. Referenced seed-slot-colazione with colliding clientSideId preserves log integrity AND still inserts all 4 server slots
+    const dbPathRef = path.join(tmpDir, 'harukaizen-ref-collision.db');
+    const adapterRef = new NodeSqliteAdapter(dbPathRef);
+    try {
+      applyPragmas(adapterRef);
+      runMigrations(adapterRef);
+      seedDatabase(adapterRef);
+      adapterRef.runSync(
+        `INSERT INTO local_nutrition_logs (
+          id, meal_slot_id, logged_at, meal_type, entry_type,
+          quantity_g, calories_consumed, created_at, updated_at
+        ) VALUES ('nlog-ref-cid', 'seed-slot-colazione', '2026-12-06T08:00:00.000Z', 'BREAKFAST', 'CUSTOM', 100, 250, '2026-12-06T08:00:00.000Z', '2026-12-06T08:00:00.000Z')`,
+      );
+
+      const resRef = await migrateLegacyAsyncStorage(adapterRef, {
+        getItem: async (key: string) =>
+          key === LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT
+            ? JSON.stringify({ mealSlots: collidingServerSlots })
+            : null,
+      });
+      expect(resRef.migratedCounts.mealSlots).toBe(4);
+
+      const refSlots = listMealSlots(adapterRef);
+      expect(refSlots).toHaveLength(5);
+      expect(refSlots.map((s) => s.id)).toContain('seed-slot-colazione');
+      expect(refSlots.map((s) => s.id)).toContain('srv-colazione');
+      const refSeedSlot = refSlots.find((s) => s.id === 'seed-slot-colazione');
+      const srvSlot = refSlots.find((s) => s.id === 'srv-colazione');
+      expect(refSeedSlot?.clientSideId).toBeNull();
+      expect(srvSlot?.clientSideId).toBe('seed-slot-colazione');
+    } finally {
+      adapterRef.closeSync();
+    }
+
+    // 3. Empty-string "" and whitespace-only "   " clientSideId normalize to null across all snapshot entities
+    const dbPathEmpty = path.join(tmpDir, 'harukaizen-empty-cid.db');
+    const adapterEmpty = new NodeSqliteAdapter(dbPathEmpty);
+    try {
+      applyPragmas(adapterEmpty);
+      runMigrations(adapterEmpty);
+      const resEmpty = await migrateLegacyAsyncStorage(adapterEmpty, {
+        getItem: async (key: string) =>
+          key === LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT
+            ? JSON.stringify({
+                mealSlots: [
+                  { id: 'slot-e1', clientSideId: '', name: 'Slot E1', slotOrder: 0, isActive: true },
+                  { id: 'slot-e2', clientSideId: '   ', name: 'Slot E2', slotOrder: 1, isActive: true },
+                ],
+                foodItems: [
+                  { id: 'food-e1', clientSideId: '', name: 'Food E1', calories100g: 100, protein100g: 10, carbs100g: 10, fat100g: 2 },
+                  { id: 'food-e2', clientSideId: ' ', name: 'Food E2', calories100g: 200, protein100g: 20, carbs100g: 20, fat100g: 4 },
+                ],
+                recipes: [
+                  { id: 'rec-e1', clientSideId: '', name: 'Recipe E1' },
+                  { id: 'rec-e2', clientSideId: '  ', name: 'Recipe E2' },
+                ],
+                nutritionLogs: [
+                  { id: 'nlog-e1', clientSideId: '', loggedAt: '2026-12-06T08:00:00.000Z', mealType: 'BREAKFAST', quantityG: 100, caloriesConsumed: 100 },
+                  { id: 'nlog-e2', clientSideId: '   ', loggedAt: '2026-12-06T12:00:00.000Z', mealType: 'LUNCH', quantityG: 200, caloriesConsumed: 200 },
+                ],
+                measurements: [
+                  { id: 'meas-e1', clientSideId: '', weightKg: 70, recordedAt: '2026-12-05' },
+                  { id: 'meas-e2', clientSideId: ' ', weightKg: 70.5, recordedAt: '2026-12-06' },
+                ],
+                workoutPlans: [
+                  { id: 'plan-e1', clientSideId: '', name: 'Plan E1' },
+                  { id: 'plan-e2', clientSideId: ' ', name: 'Plan E2' },
+                ],
+                workoutLogs: [
+                  {
+                    id: 'wlog-e1',
+                    clientSideId: '',
+                    date: '2026-12-05T10:00:00.000Z',
+                    logExercises: [
+                      {
+                        id: 'wlex-e1',
+                        exerciseNameSnapshot: 'Squat',
+                        logSets: [
+                          { id: 'set-e1', clientSideId: '', orderIndex: 1, weightKg: 80, repsCompleted: 5 },
+                          { id: 'set-e2', clientSideId: '   ', orderIndex: 2, weightKg: 85, repsCompleted: 5 },
+                        ],
+                      },
+                    ],
+                  },
+                  { id: 'wlog-e2', clientSideId: ' ', date: '2026-12-06T10:00:00.000Z' },
+                ],
+              })
+            : null,
+      });
+
+      expect(resEmpty.migratedCounts).toEqual({
+        outbox: 0,
+        mealSlots: 2,
+        foodItems: 2,
+        recipes: 2,
+        nutritionLogs: 2,
+        measurements: 2,
+        workoutPlans: 2,
+        workoutLogs: 2,
+        progressMedia: 0,
+      });
+      expect(
+        adapterEmpty.getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM local_workout_log_sets`),
+      ).toEqual({ c: 2 });
+    } finally {
+      adapterEmpty.closeSync();
+    }
+  });
+
+  it('preserves local PENDING settings in upsertSettingsFromServer when server clientUpdatedAt is null, empty, invalid, or older', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+
+    // Fresh LOCAL_ONLY default row accepts pre-M1 server payload with clientUpdatedAt: null
+    const hydrated = upsertSettingsFromServer(
+      { experienceMode: ExperienceMode.ADVANCED, clientUpdatedAt: null },
+      adapter,
+    );
+    expect(hydrated.experienceMode).toBe(ExperienceMode.ADVANCED);
+    expect(hydrated.syncStatus).toBe('SYNCED');
+
+    // Now set local PENDING change
+    const pending = setExperienceMode(
+      ExperienceMode.ADVANCED,
+      { clientUpdatedAt: '2026-12-06T12:00:00.000Z' },
+      adapter,
+    );
+    expect(pending.syncStatus).toBe('PENDING');
+
+    // Null, undefined, empty, invalid-date, and strictly older server timestamps MUST NOT clobber PENDING
+    for (const staleOrMissingTs of [null, undefined, '', '   ', 'not-a-valid-date', '2026-12-06T11:00:00.000Z']) {
+      const after = upsertSettingsFromServer(
+        { experienceMode: ExperienceMode.SIMPLE, clientUpdatedAt: staleOrMissingTs },
+        adapter,
+      );
+      expect(after.experienceMode).toBe(ExperienceMode.ADVANCED);
+      expect(after.syncStatus).toBe('PENDING');
+    }
+
+    const persisted = getSettings(adapter);
+    expect(persisted.experienceMode).toBe(ExperienceMode.ADVANCED);
+    expect(persisted.syncStatus).toBe('PENDING');
+
+    // Strictly newer valid server timestamp DOES win and mark SYNCED
+    const syncedWinner = upsertSettingsFromServer(
+      { experienceMode: ExperienceMode.SIMPLE, clientUpdatedAt: '2026-12-06T13:00:00.000Z' },
+      adapter,
+    );
+    expect(syncedWinner.experienceMode).toBe(ExperienceMode.SIMPLE);
+    expect(syncedWinner.syncStatus).toBe('SYNCED');
+  });
+
+  it('safely coerces non-numeric and NaN fields during legacy AsyncStorage migration without silently dropping records', async () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+
+    const outboxRaw = JSON.stringify([
+      {
+        id: 'outbox-nan-1',
+        type: 'CREATE_MEASUREMENT',
+        timestamp: '2026-12-06T09:00:00.000Z',
+        payload: { weightKg: 75 },
+        retryCount: 'NaN',
+      },
+    ]);
+    const syncStoreRaw = JSON.stringify({
+      workoutQueue: [{ clientSyncId: 'wk-nan-1', retryCount: 'bad', clientCapturedAt: '2026-12-06T09:01:00.000Z' }],
+      nutritionQueue: [{ clientSyncId: 'nu-nan-1', retryCount: null, clientCapturedAt: '2026-12-06T09:02:00.000Z' }],
+      photoQueue: [{ clientSyncId: 'ph-nan-1', localFileUri: 'file:///p.jpg', weightKg: 'invalid', clientCapturedAt: '2026-12-06T09:03:00.000Z' }],
+    });
+    const snapshotRaw = JSON.stringify({
+      mealSlots: [{ id: 'slot-nan-1', name: 'Colazione', slotOrder: 'xyz', isActive: true }],
+      foodItems: [
+        {
+          id: 'food-nan-1',
+          name: 'Avena Coerced',
+          calories100g: 'not-a-number',
+          protein100g: 'bad',
+          carbs100g: 'NaN',
+          fat100g: 'Infinity',
+          fiber100g: 'bad',
+        },
+      ],
+      recipes: [
+        {
+          id: 'rec-nan-1',
+          name: 'Porridge',
+          defaultServings: 'bad',
+          finishedWeightG: 'NaN',
+          ingredients: [{ id: 'ing-nan-1', foodItemId: 'food-nan-1', quantity: 'abc', unit: 'g' }],
+        },
+      ],
+      nutritionLogs: [
+        {
+          id: 'nlog-nan-1',
+          foodItemId: 'food-nan-1',
+          mealSlotId: 'slot-nan-1',
+          loggedAt: '2026-12-06T08:00:00.000Z',
+          mealType: 'BREAKFAST',
+          quantityG: 'bad',
+          caloriesConsumed: 'xyz',
+          proteinConsumed: 'NaN',
+        },
+      ],
+      measurements: [
+        { id: 'meas-nan-skip', weightKg: 'not-a-number', recordedAt: '2026-12-06' },
+        { id: 'meas-str-ok', weightKg: '74.5', bodyFatPercentage: 'bad', recordedAt: '2026-12-06' },
+      ],
+      workoutPlans: [
+        {
+          id: 'plan-nan-1',
+          name: 'Full Body',
+          workoutDays: [
+            {
+              id: 'day-nan-1',
+              name: 'Day A',
+              orderIndex: 'bad',
+              dayOrder: 'NaN',
+              exercises: [
+                {
+                  id: 'dex-nan-1',
+                  exerciseId: 'seed-panca-piana-con-bilanciere',
+                  orderIndex: 'NaN',
+                  sets: 'xyz',
+                  repsTarget: '8-10',
+                  weightTargetKg: 'bad',
+                  rpeTarget: 'NaN',
+                  restSeconds: 'bad',
+                  exercise: { name: 'Bench', category: 'CHEST', defaultMetValue: 'NaN' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      workoutLogs: [
+        {
+          id: 'wlog-nan-1',
+          planId: 'plan-nan-1',
+          date: '2026-12-06T10:00:00.000Z',
+          calorieModelVersion: 'bad',
+          durationMinutes: 'NaN',
+          logExercises: [
+            {
+              id: 'wlex-nan-1',
+              exerciseId: 'seed-panca-piana-con-bilanciere',
+              exerciseNameSnapshot: 'Bench',
+              logSets: [
+                { id: 'set-nan-1', orderIndex: 'bad', weightKg: 'NaN', repsCompleted: 'xyz', rpe: 'bad' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await migrateLegacyAsyncStorage(adapter, {
+      getItem: async (key: string) => {
+        if (key === LEGACY_ASYNC_KEYS.OFFLINE_OUTBOX) return outboxRaw;
+        if (key === LEGACY_ASYNC_KEYS.SYNC_STORE) return syncStoreRaw;
+        if (key === LEGACY_ASYNC_KEYS.PULLED_SNAPSHOT) return snapshotRaw;
+        return null;
+      },
+    });
+
+    expect(res.migrated).toBe(true);
+    expect(getSyncState(LEGACY_MIGRATION_DONE_KEY, adapter)).toBe('1');
+    expect(res.migratedCounts).toEqual({
+      outbox: 3,
+      mealSlots: 1,
+      foodItems: 1,
+      recipes: 1,
+      nutritionLogs: 1,
+      measurements: 1,
+      workoutPlans: 1,
+      workoutLogs: 1,
+      progressMedia: 1,
+    });
+    expect(listPendingOutboxMutations(10, adapter).every((m) => m.retryCount === 0)).toBe(true);
+    expect(listMealSlots(adapter)[0]?.slotOrder).toBe(0);
+    expect(listFoods(10, adapter)[0]?.calories100g).toBe(0);
+  });
+
+  it('coalesces concurrent initializeDatabase(dbOverride) calls targeting the same adapter without double-migrating or double-seeding', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    asyncMap.set(LEGACY_ASYNC_KEYS.THEME, 'dark');
+
+    const getItemSpy = vi.mocked(AsyncStorage.getItem).mockImplementation(async (key: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return asyncMap.get(key) ?? null;
+    });
+
+    const p1 = initializeDatabase(adapter);
+    const p2 = initializeDatabase(adapter);
+    expect(p1).toBe(p2);
+
+    const [db1, db2] = await Promise.all([p1, p2]);
+    expect(db1).toBe(adapter);
+    expect(db2).toBe(adapter);
+    // Exactly 7 AsyncStorage keys read once (never 14)
+    expect(getItemSpy).toHaveBeenCalledTimes(7);
+
+    // Calling again after completion stays idempotent
+    const db3 = await initializeDatabase(adapter);
+    expect(db3).toBe(adapter);
+    expect(getItemSpy).toHaveBeenCalledTimes(7);
+
+    // Distinct dbOverride still switches cleanly
+    const dbPath2 = path.join(tmpDir, 'harukaizen-switch.db');
+    const adapter2 = new NodeSqliteAdapter(dbPath2);
+    try {
+      const switched = await initializeDatabase(adapter2);
+      expect(switched).toBe(adapter2);
+      expect(getItemSpy).toHaveBeenCalledTimes(14);
+    } finally {
+      resetDatabaseForTests();
+      try {
+        adapter2.closeSync();
+      } catch {
+        // ignore if already closed
+      }
+    }
   });
 });

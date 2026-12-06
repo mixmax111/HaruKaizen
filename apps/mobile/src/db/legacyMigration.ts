@@ -46,6 +46,48 @@ function safeJsonParse<T>(raw: string | null): T | null {
   }
 }
 
+function normalizeOptionalText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function toFiniteNumber(value: unknown, fallback: number): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : fallback;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return fallback;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+function toFiniteInt(value: unknown, fallback: number): number {
+  return Math.trunc(toFiniteNumber(value, fallback));
+}
+
+function toNullableFiniteNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function toNullableFiniteInt(value: unknown): number | null {
+  const num = toNullableFiniteNumber(value);
+  return num === null ? null : Math.trunc(num);
+}
+
 /**
  * One-shot idempotent migration from legacy AsyncStorage keys into SQLite tables.
  * Guarded inside a SQLite transaction via `sync_state.legacy_async_migration_v1_done = '1'`.
@@ -121,9 +163,19 @@ export async function migrateLegacyAsyncStorage(
     const parsedOutbox = safeJsonParse<any[]>(outboxRaw);
     if (Array.isArray(parsedOutbox)) {
       for (const item of parsedOutbox) {
-        if (!item || typeof item !== 'object' || !item.id || !item.type) continue;
-        const clientSideId = String(item.id);
-        const ts = String(item.timestamp || item.payload?.clientUpdatedAt || now);
+        if (!item || typeof item !== 'object') continue;
+        const clientSideId = normalizeOptionalText(item.id);
+        const mutationType = normalizeOptionalText(item.type);
+        if (!clientSideId || !mutationType) continue;
+        const ts =
+          normalizeOptionalText(item.timestamp) ??
+          normalizeOptionalText(item.payload?.clientUpdatedAt) ??
+          now;
+        const lastError =
+          normalizeOptionalText(item.lastError) ??
+          (item.lastError != null && typeof item.lastError !== 'string'
+            ? String(item.lastError)
+            : null);
         const res = db.runSync(
           `INSERT OR IGNORE INTO outbox_mutations (
             id, client_side_id, mutation_type, payload_json, status,
@@ -132,10 +184,10 @@ export async function migrateLegacyAsyncStorage(
           [
             clientSideId,
             clientSideId,
-            String(item.type),
-            JSON.stringify(item.payload || {}),
-            Number(item.retryCount || 0),
-            item.lastError ? String(item.lastError) : null,
+            mutationType,
+            JSON.stringify(item.payload && typeof item.payload === 'object' ? item.payload : {}),
+            Math.max(0, toFiniteInt(item.retryCount, 0)),
+            lastError,
             ts,
             ts,
             now,
@@ -156,15 +208,16 @@ export async function migrateLegacyAsyncStorage(
     if (parsedSyncStore && typeof parsedSyncStore === 'object') {
       if (Array.isArray(parsedSyncStore.workoutQueue)) {
         for (const w of parsedSyncStore.workoutQueue) {
-          if (!w || !w.clientSyncId) continue;
-          const cid = String(w.clientSyncId);
-          const ts = String(w.clientCapturedAt || now);
+          if (!w || typeof w !== 'object') continue;
+          const cid = normalizeOptionalText(w.clientSyncId);
+          if (!cid) continue;
+          const ts = normalizeOptionalText(w.clientCapturedAt) ?? now;
           const res = db.runSync(
             `INSERT OR IGNORE INTO outbox_mutations (
               id, client_side_id, mutation_type, payload_json, status,
               retry_count, last_error, client_updated_at, created_at, updated_at
             ) VALUES (?, ?, 'CREATE_WORKOUT_LOG', ?, 'PENDING', ?, NULL, ?, ?, ?)`,
-            [cid, cid, JSON.stringify(w), Number(w.retryCount || 0), ts, ts, now],
+            [cid, cid, JSON.stringify(w), Math.max(0, toFiniteInt(w.retryCount, 0)), ts, ts, now],
           );
           counts.outbox += res.changes;
         }
@@ -172,15 +225,19 @@ export async function migrateLegacyAsyncStorage(
 
       if (Array.isArray(parsedSyncStore.nutritionQueue)) {
         for (const n of parsedSyncStore.nutritionQueue) {
-          if (!n || !n.clientSyncId) continue;
-          const cid = String(n.clientSyncId);
-          const ts = String(n.clientUpdatedAt || n.clientCapturedAt || now);
+          if (!n || typeof n !== 'object') continue;
+          const cid = normalizeOptionalText(n.clientSyncId);
+          if (!cid) continue;
+          const ts =
+            normalizeOptionalText(n.clientUpdatedAt) ??
+            normalizeOptionalText(n.clientCapturedAt) ??
+            now;
           const res = db.runSync(
             `INSERT OR IGNORE INTO outbox_mutations (
               id, client_side_id, mutation_type, payload_json, status,
               retry_count, last_error, client_updated_at, created_at, updated_at
             ) VALUES (?, ?, 'CREATE_NUTRITION_LOG', ?, 'PENDING', ?, NULL, ?, ?, ?)`,
-            [cid, cid, JSON.stringify(n), Number(n.retryCount || 0), ts, ts, now],
+            [cid, cid, JSON.stringify(n), Math.max(0, toFiniteInt(n.retryCount, 0)), ts, ts, now],
           );
           counts.outbox += res.changes;
         }
@@ -188,9 +245,10 @@ export async function migrateLegacyAsyncStorage(
 
       if (Array.isArray(parsedSyncStore.photoQueue)) {
         for (const p of parsedSyncStore.photoQueue) {
-          if (!p || !p.clientSyncId) continue;
-          const cid = String(p.clientSyncId);
-          const capturedAt = String(p.clientCapturedAt || now);
+          if (!p || typeof p !== 'object') continue;
+          const cid = normalizeOptionalText(p.clientSyncId);
+          if (!cid) continue;
+          const capturedAt = normalizeOptionalText(p.clientCapturedAt) ?? now;
           const res = db.runSync(
             `INSERT OR IGNORE INTO local_progress_media (
               id, client_side_id, server_id, local_file_uri, remote_media_url,
@@ -200,10 +258,10 @@ export async function migrateLegacyAsyncStorage(
             [
               cid,
               cid,
-              p.localFileUri ? String(p.localFileUri) : null,
-              p.category ? String(p.category) : null,
-              typeof p.weightKg === 'number' ? p.weightKg : null,
-              p.notes ? String(p.notes) : null,
+              normalizeOptionalText(p.localFileUri),
+              normalizeOptionalText(p.category),
+              toNullableFiniteNumber(p.weightKg),
+              normalizeOptionalText(p.notes),
               capturedAt,
               capturedAt,
               now,
@@ -240,36 +298,20 @@ export async function migrateLegacyAsyncStorage(
         upsertSettingsFromServer(snapshot.settings, db);
       }
 
-      let hasActiveServerMealSlots = false;
-      if (Array.isArray(snapshot.mealSlots)) {
-        for (const slot of snapshot.mealSlots) {
-          if (!slot || !slot.id || !slot.name) continue;
-          const id = String(slot.id);
-          if (!slot.deletedAt && slot.isActive !== false) {
-            hasActiveServerMealSlots = true;
-          }
-          const res = db.runSync(
-            `INSERT OR IGNORE INTO local_meal_slots (
-              id, client_side_id, server_id, name, slot_order, is_active,
-              sync_status, client_updated_at, created_at, updated_at, deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, ?)`,
-            [
-              id,
-              slot.clientSideId ?? null,
-              id,
-              String(slot.name),
-              Number(slot.slotOrder ?? 0),
-              slot.isActive === false ? 0 : 1,
-              slot.clientUpdatedAt ?? null,
-              slot.createdAt || now,
-              slot.updatedAt || now,
-              slot.deletedAt ?? null,
-            ],
-          );
-          counts.mealSlots += res.changes;
-        }
-      }
+      const validMealSlots = Array.isArray(snapshot.mealSlots)
+        ? snapshot.mealSlots.filter(
+            (slot) =>
+              slot &&
+              typeof slot === 'object' &&
+              normalizeOptionalText(slot.id) !== null &&
+              normalizeOptionalText(slot.name) !== null,
+          )
+        : [];
+      const hasActiveServerMealSlots = validMealSlots.some(
+        (slot) => !normalizeOptionalText(slot.deletedAt) && slot.isActive !== false,
+      );
 
+      // Remove unreferenced local seed slots BEFORE inserting server slots so matching clientSideIds do not collide
       if (hasActiveServerMealSlots) {
         db.runSync(
           `DELETE FROM local_meal_slots
@@ -282,10 +324,52 @@ export async function migrateLegacyAsyncStorage(
         );
       }
 
+      for (const slot of validMealSlots) {
+        const id = normalizeOptionalText(slot.id)!;
+        const name = normalizeOptionalText(slot.name)!;
+        const clientSideId = normalizeOptionalText(slot.clientSideId);
+
+        if (clientSideId) {
+          // If a referenced seed-slot-* row holds this colliding client_side_id, free it while keeping logs intact
+          db.runSync(
+            `UPDATE local_meal_slots
+             SET client_side_id = NULL
+             WHERE id LIKE 'seed-slot-%'
+               AND server_id IS NULL
+               AND client_side_id = ?
+               AND id != ?`,
+            [clientSideId, id],
+          );
+        }
+
+        const res = db.runSync(
+          `INSERT OR IGNORE INTO local_meal_slots (
+            id, client_side_id, server_id, name, slot_order, is_active,
+            sync_status, client_updated_at, created_at, updated_at, deleted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, ?)`,
+          [
+            id,
+            clientSideId,
+            id,
+            name,
+            toFiniteInt(slot.slotOrder, 0),
+            slot.isActive === false ? 0 : 1,
+            normalizeOptionalText(slot.clientUpdatedAt),
+            normalizeOptionalText(slot.createdAt) ?? now,
+            normalizeOptionalText(slot.updatedAt) ?? now,
+            normalizeOptionalText(slot.deletedAt),
+          ],
+        );
+        counts.mealSlots += res.changes;
+      }
+
       if (Array.isArray(snapshot.foodItems)) {
         for (const food of snapshot.foodItems) {
-          if (!food || !food.id || !food.name) continue;
-          const id = String(food.id);
+          if (!food || typeof food !== 'object') continue;
+          const id = normalizeOptionalText(food.id);
+          const name = normalizeOptionalText(food.name);
+          if (!id || !name) continue;
+          const brand = normalizeOptionalText(food.brand);
           const res = db.runSync(
             `INSERT OR IGNORE INTO local_food_items (
               id, client_side_id, server_id, name, brand, barcode,
@@ -296,28 +380,28 @@ export async function migrateLegacyAsyncStorage(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, ?)`,
             [
               id,
-              food.clientSideId ?? null,
+              normalizeOptionalText(food.clientSideId),
               id,
-              String(food.name).normalize('NFC'),
-              typeof food.brand === 'string' ? food.brand.normalize('NFC') : null,
-              food.barcode ?? null,
-              Number(food.calories100g ?? 0),
-              Number(food.protein100g ?? 0),
-              Number(food.carbs100g ?? 0),
-              Number(food.fat100g ?? 0),
-              typeof food.fiber100g === 'number' ? food.fiber100g : null,
-              typeof food.sodium100g === 'number' ? food.sodium100g : null,
-              typeof food.servingSizeG === 'number' ? food.servingSizeG : null,
+              name.normalize('NFC'),
+              brand ? brand.normalize('NFC') : null,
+              normalizeOptionalText(food.barcode),
+              toFiniteNumber(food.calories100g, 0),
+              toFiniteNumber(food.protein100g, 0),
+              toFiniteNumber(food.carbs100g, 0),
+              toFiniteNumber(food.fat100g, 0),
+              toNullableFiniteNumber(food.fiber100g),
+              toNullableFiniteNumber(food.sodium100g),
+              toNullableFiniteNumber(food.servingSizeG),
               food.isVerified ? 1 : 0,
               food.isUserEdited ? 1 : 0,
-              food.basedOnId ?? null,
-              food.source || 'LOCAL',
-              food.fetchedAt ?? null,
-              food.externalId ?? null,
-              food.clientUpdatedAt ?? null,
-              food.createdAt || now,
-              food.updatedAt || now,
-              food.deletedAt ?? null,
+              normalizeOptionalText(food.basedOnId),
+              normalizeOptionalText(food.source) ?? 'LOCAL',
+              normalizeOptionalText(food.fetchedAt),
+              normalizeOptionalText(food.externalId),
+              normalizeOptionalText(food.clientUpdatedAt),
+              normalizeOptionalText(food.createdAt) ?? now,
+              normalizeOptionalText(food.updatedAt) ?? now,
+              normalizeOptionalText(food.deletedAt),
             ],
           );
           counts.foodItems += res.changes;
@@ -326,8 +410,10 @@ export async function migrateLegacyAsyncStorage(
 
       if (Array.isArray(snapshot.recipes)) {
         for (const recipe of snapshot.recipes) {
-          if (!recipe || !recipe.id || !recipe.name) continue;
-          const id = String(recipe.id);
+          if (!recipe || typeof recipe !== 'object') continue;
+          const id = normalizeOptionalText(recipe.id);
+          const name = normalizeOptionalText(recipe.name);
+          if (!id || !name) continue;
           const res = db.runSync(
             `INSERT OR IGNORE INTO local_recipes (
               id, client_side_id, server_id, name, default_servings,
@@ -336,25 +422,25 @@ export async function migrateLegacyAsyncStorage(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, ?)`,
             [
               id,
-              recipe.clientSideId ?? null,
+              normalizeOptionalText(recipe.clientSideId),
               id,
-              String(recipe.name),
-              Number(recipe.defaultServings ?? 1),
-              typeof recipe.finishedWeightG === 'number' ? recipe.finishedWeightG : null,
-              recipe.notes ?? null,
-              recipe.clientUpdatedAt ?? null,
-              recipe.createdAt || now,
-              recipe.updatedAt || now,
-              recipe.deletedAt ?? null,
+              name,
+              toFiniteNumber(recipe.defaultServings, 1),
+              toNullableFiniteNumber(recipe.finishedWeightG),
+              normalizeOptionalText(recipe.notes),
+              normalizeOptionalText(recipe.clientUpdatedAt),
+              normalizeOptionalText(recipe.createdAt) ?? now,
+              normalizeOptionalText(recipe.updatedAt) ?? now,
+              normalizeOptionalText(recipe.deletedAt),
             ],
           );
           counts.recipes += res.changes;
 
           if (res.changes > 0 && Array.isArray(recipe.ingredients)) {
             for (const ing of recipe.ingredients) {
-              if (!ing) continue;
-              const ingId = String(ing.id || generateUuid());
-              const candidateFoodId = ing.foodItemId ? String(ing.foodItemId) : null;
+              if (!ing || typeof ing !== 'object') continue;
+              const ingId = normalizeOptionalText(ing.id) ?? generateUuid();
+              const candidateFoodId = normalizeOptionalText(ing.foodItemId);
               const foodExists = candidateFoodId
                 ? db.getFirstSync<{ id: string }>(
                     `SELECT id FROM local_food_items WHERE id = ? LIMIT 1`,
@@ -370,12 +456,13 @@ export async function migrateLegacyAsyncStorage(
                   ingId,
                   id,
                   foodExists ? candidateFoodId : null,
-                  ing.foodItemClientSideId ?? null,
-                  ing.foodItem?.name || ing.foodItemName || null,
-                  Number(ing.quantity ?? 100),
-                  ing.unit || 'g',
-                  ing.createdAt || now,
-                  ing.updatedAt || now,
+                  normalizeOptionalText(ing.foodItemClientSideId),
+                  normalizeOptionalText(ing.foodItem?.name) ??
+                    normalizeOptionalText(ing.foodItemName),
+                  toFiniteNumber(ing.quantity, 100),
+                  normalizeOptionalText(ing.unit) ?? 'g',
+                  normalizeOptionalText(ing.createdAt) ?? now,
+                  normalizeOptionalText(ing.updatedAt) ?? now,
                 ],
               );
             }
@@ -385,31 +472,35 @@ export async function migrateLegacyAsyncStorage(
 
       if (Array.isArray(snapshot.nutritionLogs)) {
         for (const log of snapshot.nutritionLogs) {
-          if (!log || !log.id) continue;
-          const id = String(log.id);
+          if (!log || typeof log !== 'object') continue;
+          const id = normalizeOptionalText(log.id);
+          if (!id) continue;
+          const rawFoodId = normalizeOptionalText(log.foodItemId);
+          const rawSlotId = normalizeOptionalText(log.mealSlotId);
+          const rawRecipeId = normalizeOptionalText(log.recipeId);
           const foodId =
-            log.foodItemId &&
+            rawFoodId &&
             db.getFirstSync<{ id: string }>(
               `SELECT id FROM local_food_items WHERE id = ? LIMIT 1`,
-              [String(log.foodItemId)],
+              [rawFoodId],
             )
-              ? String(log.foodItemId)
+              ? rawFoodId
               : null;
           const slotId =
-            log.mealSlotId &&
+            rawSlotId &&
             db.getFirstSync<{ id: string }>(
               `SELECT id FROM local_meal_slots WHERE id = ? LIMIT 1`,
-              [String(log.mealSlotId)],
+              [rawSlotId],
             )
-              ? String(log.mealSlotId)
+              ? rawSlotId
               : null;
           const recipeId =
-            log.recipeId &&
+            rawRecipeId &&
             db.getFirstSync<{ id: string }>(
               `SELECT id FROM local_recipes WHERE id = ? LIMIT 1`,
-              [String(log.recipeId)],
+              [rawRecipeId],
             )
-              ? String(log.recipeId)
+              ? rawRecipeId
               : null;
 
           const res = db.runSync(
@@ -422,26 +513,26 @@ export async function migrateLegacyAsyncStorage(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, ?)`,
             [
               id,
-              log.clientSideId ?? null,
+              normalizeOptionalText(log.clientSideId),
               id,
               foodId,
               slotId,
               recipeId,
-              String(log.loggedAt || now),
-              String(log.mealType || 'LUNCH'),
-              String(log.entryType || 'FOOD_ITEM'),
-              log.customFoodName ?? null,
-              log.recipeNameSnapshot ?? null,
-              Number(log.quantityG ?? 100),
-              Number(log.caloriesConsumed ?? 0),
-              typeof log.proteinConsumed === 'number' ? log.proteinConsumed : null,
-              typeof log.carbsConsumed === 'number' ? log.carbsConsumed : null,
-              typeof log.fatConsumed === 'number' ? log.fatConsumed : null,
-              typeof log.fiberConsumed === 'number' ? log.fiberConsumed : null,
-              log.clientUpdatedAt ?? null,
-              log.createdAt || now,
-              log.updatedAt || now,
-              log.deletedAt ?? null,
+              normalizeOptionalText(log.loggedAt) ?? now,
+              normalizeOptionalText(log.mealType) ?? 'LUNCH',
+              normalizeOptionalText(log.entryType) ?? 'FOOD_ITEM',
+              normalizeOptionalText(log.customFoodName),
+              normalizeOptionalText(log.recipeNameSnapshot),
+              toFiniteNumber(log.quantityG, 100),
+              toFiniteNumber(log.caloriesConsumed, 0),
+              toNullableFiniteNumber(log.proteinConsumed),
+              toNullableFiniteNumber(log.carbsConsumed),
+              toNullableFiniteNumber(log.fatConsumed),
+              toNullableFiniteNumber(log.fiberConsumed),
+              normalizeOptionalText(log.clientUpdatedAt),
+              normalizeOptionalText(log.createdAt) ?? now,
+              normalizeOptionalText(log.updatedAt) ?? now,
+              normalizeOptionalText(log.deletedAt),
             ],
           );
           counts.nutritionLogs += res.changes;
@@ -450,8 +541,10 @@ export async function migrateLegacyAsyncStorage(
 
       if (Array.isArray(snapshot.measurements)) {
         for (const m of snapshot.measurements) {
-          if (!m || !m.id || typeof m.weightKg !== 'number') continue;
-          const id = String(m.id);
+          if (!m || typeof m !== 'object') continue;
+          const id = normalizeOptionalText(m.id);
+          const weightKg = toNullableFiniteNumber(m.weightKg);
+          if (!id || weightKg === null) continue;
           const res = db.runSync(
             `INSERT OR IGNORE INTO local_measurements (
               id, client_side_id, server_id, weight_kg, body_fat_percentage,
@@ -460,19 +553,19 @@ export async function migrateLegacyAsyncStorage(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, ?)`,
             [
               id,
-              m.clientSideId ?? null,
+              normalizeOptionalText(m.clientSideId),
               id,
-              m.weightKg,
-              typeof m.bodyFatPercentage === 'number' ? m.bodyFatPercentage : null,
-              typeof m.chestCm === 'number' ? m.chestCm : null,
-              typeof m.armsCm === 'number' ? m.armsCm : null,
-              typeof m.waistCm === 'number' ? m.waistCm : null,
-              typeof m.legsCm === 'number' ? m.legsCm : null,
-              String(m.recordedAt || now),
-              m.clientUpdatedAt ?? null,
-              m.createdAt || now,
-              m.updatedAt || now,
-              m.deletedAt ?? null,
+              weightKg,
+              toNullableFiniteNumber(m.bodyFatPercentage),
+              toNullableFiniteNumber(m.chestCm),
+              toNullableFiniteNumber(m.armsCm),
+              toNullableFiniteNumber(m.waistCm),
+              toNullableFiniteNumber(m.legsCm),
+              normalizeOptionalText(m.recordedAt) ?? now,
+              normalizeOptionalText(m.clientUpdatedAt),
+              normalizeOptionalText(m.createdAt) ?? now,
+              normalizeOptionalText(m.updatedAt) ?? now,
+              normalizeOptionalText(m.deletedAt),
             ],
           );
           counts.measurements += res.changes;
@@ -481,8 +574,10 @@ export async function migrateLegacyAsyncStorage(
 
       if (Array.isArray(snapshot.workoutPlans)) {
         for (const plan of snapshot.workoutPlans) {
-          if (!plan || !plan.id || !plan.name) continue;
-          const planId = String(plan.id);
+          if (!plan || typeof plan !== 'object') continue;
+          const planId = normalizeOptionalText(plan.id);
+          const planName = normalizeOptionalText(plan.name);
+          if (!planId || !planName) continue;
           const res = db.runSync(
             `INSERT OR IGNORE INTO local_workout_plans (
               id, client_side_id, server_id, name, origin, is_ai_isolated,
@@ -491,19 +586,19 @@ export async function migrateLegacyAsyncStorage(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, ?)`,
             [
               planId,
-              plan.clientSideId ?? null,
+              normalizeOptionalText(plan.clientSideId),
               planId,
-              String(plan.name),
-              String(plan.origin || 'USER'),
+              planName,
+              normalizeOptionalText(plan.origin) ?? 'USER',
               plan.isAiIsolated ? 1 : 0,
-              plan.aiReasoning ?? null,
-              plan.clinicalWarning ?? null,
+              normalizeOptionalText(plan.aiReasoning),
+              normalizeOptionalText(plan.clinicalWarning),
               plan.isActive === false ? 0 : 1,
               plan.isPublic ? 1 : 0,
-              plan.clientUpdatedAt ?? null,
-              plan.createdAt || now,
-              plan.updatedAt || now,
-              plan.deletedAt ?? null,
+              normalizeOptionalText(plan.clientUpdatedAt),
+              normalizeOptionalText(plan.createdAt) ?? now,
+              normalizeOptionalText(plan.updatedAt) ?? now,
+              normalizeOptionalText(plan.deletedAt),
             ],
           );
           counts.workoutPlans += res.changes;
@@ -516,8 +611,10 @@ export async function migrateLegacyAsyncStorage(
 
           if (res.changes > 0) {
             for (const day of days) {
-              if (!day || !day.id || !day.name) continue;
-              const dayId = String(day.id);
+              if (!day || typeof day !== 'object') continue;
+              const dayId = normalizeOptionalText(day.id);
+              const dayName = normalizeOptionalText(day.name);
+              if (!dayId || !dayName) continue;
               db.runSync(
                 `INSERT OR IGNORE INTO local_workout_days (
                   id, workout_plan_id, server_id, name, order_index, day_order
@@ -526,9 +623,9 @@ export async function migrateLegacyAsyncStorage(
                   dayId,
                   planId,
                   dayId,
-                  String(day.name),
-                  Number(day.orderIndex ?? 1),
-                  typeof day.dayOrder === 'number' ? day.dayOrder : null,
+                  dayName,
+                  toFiniteInt(day.orderIndex, 1),
+                  toNullableFiniteInt(day.dayOrder),
                 ],
               );
 
@@ -538,8 +635,10 @@ export async function migrateLegacyAsyncStorage(
                 ? day.workoutDayExercises
                 : [];
               for (const dex of dayExs) {
-                if (!dex || !dex.id || !dex.exerciseId) continue;
-                const exId = String(dex.exerciseId);
+                if (!dex || typeof dex !== 'object') continue;
+                const dexId = normalizeOptionalText(dex.id);
+                const exId = normalizeOptionalText(dex.exerciseId);
+                if (!dexId || !exId) continue;
                 db.runSync(
                   `INSERT OR IGNORE INTO local_exercises (
                     id, client_side_id, server_id, name, category, equipment,
@@ -549,10 +648,12 @@ export async function migrateLegacyAsyncStorage(
                   [
                     exId,
                     exId,
-                    String(dex.exercise?.name || dex.name || 'Esercizio'),
-                    String(dex.exercise?.category || 'CHEST'),
-                    dex.exercise?.equipment ?? null,
-                    Number(dex.exercise?.defaultMetValue ?? 5.0),
+                    normalizeOptionalText(dex.exercise?.name) ??
+                      normalizeOptionalText(dex.name) ??
+                      'Esercizio',
+                    normalizeOptionalText(dex.exercise?.category) ?? 'CHEST',
+                    normalizeOptionalText(dex.exercise?.equipment),
+                    toFiniteNumber(dex.exercise?.defaultMetValue, 5.0),
                     dex.exercise?.isVerified ? 1 : 0,
                     now,
                     now,
@@ -565,18 +666,21 @@ export async function migrateLegacyAsyncStorage(
                     rpe_target, rest_seconds, notes
                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                   [
-                    String(dex.id),
+                    dexId,
                     dayId,
                     exId,
-                    String(dex.id),
-                    Number(dex.orderIndex ?? 1),
-                    Number(dex.sets ?? 3),
-                    String(dex.repsTarget ?? '10'),
-                    dex.weightTarget ?? null,
-                    typeof dex.weightTargetKg === 'number' ? dex.weightTargetKg : null,
-                    typeof dex.rpeTarget === 'number' ? dex.rpeTarget : null,
-                    Number(dex.restSeconds ?? 90),
-                    dex.notes ?? null,
+                    dexId,
+                    toFiniteInt(dex.orderIndex, 1),
+                    toFiniteInt(dex.sets, 3),
+                    normalizeOptionalText(dex.repsTarget) ??
+                      (typeof dex.repsTarget === 'number' && Number.isFinite(dex.repsTarget)
+                        ? String(dex.repsTarget)
+                        : '10'),
+                    normalizeOptionalText(dex.weightTarget),
+                    toNullableFiniteNumber(dex.weightTargetKg),
+                    toNullableFiniteInt(dex.rpeTarget),
+                    toFiniteInt(dex.restSeconds, 90),
+                    normalizeOptionalText(dex.notes),
                   ],
                 );
               }
@@ -587,15 +691,17 @@ export async function migrateLegacyAsyncStorage(
 
       if (Array.isArray(snapshot.workoutLogs)) {
         for (const wlog of snapshot.workoutLogs) {
-          if (!wlog || !wlog.id) continue;
-          const logId = String(wlog.id);
+          if (!wlog || typeof wlog !== 'object') continue;
+          const logId = normalizeOptionalText(wlog.id);
+          if (!logId) continue;
+          const rawPlanId = normalizeOptionalText(wlog.planId);
           const planId =
-            wlog.planId &&
+            rawPlanId &&
             db.getFirstSync<{ id: string }>(
               `SELECT id FROM local_workout_plans WHERE id = ? LIMIT 1`,
-              [String(wlog.planId)],
+              [rawPlanId],
             )
-              ? String(wlog.planId)
+              ? rawPlanId
               : null;
 
           const res = db.runSync(
@@ -607,23 +713,23 @@ export async function migrateLegacyAsyncStorage(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, ?)`,
             [
               logId,
-              wlog.clientSideId ?? null,
+              normalizeOptionalText(wlog.clientSideId),
               logId,
               planId,
-              String(wlog.date || wlog.startedAt || now),
-              String(wlog.dayNameSnapshot || 'Live Session'),
-              wlog.startedAt ?? null,
-              wlog.finishedAt ?? null,
-              typeof wlog.durationMinutes === 'number' ? wlog.durationMinutes : null,
-              typeof wlog.caloriesBurned === 'number' ? wlog.caloriesBurned : null,
-              typeof wlog.manualCaloriesBurned === 'number' ? wlog.manualCaloriesBurned : null,
-              Number(wlog.calorieModelVersion ?? 1),
-              typeof wlog.grossCaloriesBurned === 'number' ? wlog.grossCaloriesBurned : null,
-              wlog.notes ?? null,
-              wlog.clientUpdatedAt ?? null,
-              wlog.createdAt || now,
-              wlog.updatedAt || now,
-              wlog.deletedAt ?? null,
+              normalizeOptionalText(wlog.date) ?? normalizeOptionalText(wlog.startedAt) ?? now,
+              normalizeOptionalText(wlog.dayNameSnapshot) ?? 'Live Session',
+              normalizeOptionalText(wlog.startedAt),
+              normalizeOptionalText(wlog.finishedAt),
+              toNullableFiniteInt(wlog.durationMinutes),
+              toNullableFiniteNumber(wlog.caloriesBurned),
+              toNullableFiniteNumber(wlog.manualCaloriesBurned),
+              toFiniteInt(wlog.calorieModelVersion, 1),
+              toNullableFiniteNumber(wlog.grossCaloriesBurned),
+              normalizeOptionalText(wlog.notes),
+              normalizeOptionalText(wlog.clientUpdatedAt),
+              normalizeOptionalText(wlog.createdAt) ?? now,
+              normalizeOptionalText(wlog.updatedAt) ?? now,
+              normalizeOptionalText(wlog.deletedAt),
             ],
           );
           counts.workoutLogs += res.changes;
@@ -631,15 +737,17 @@ export async function migrateLegacyAsyncStorage(
           const logExercises = Array.isArray(wlog.logExercises) ? wlog.logExercises : [];
           if (res.changes > 0) {
             for (const lex of logExercises) {
-              if (!lex || !lex.id) continue;
-              const lexId = String(lex.id);
+              if (!lex || typeof lex !== 'object') continue;
+              const lexId = normalizeOptionalText(lex.id);
+              if (!lexId) continue;
+              const rawLexExId = normalizeOptionalText(lex.exerciseId);
               const lexExId =
-                lex.exerciseId &&
+                rawLexExId &&
                 db.getFirstSync<{ id: string }>(
                   `SELECT id FROM local_exercises WHERE id = ? LIMIT 1`,
-                  [String(lex.exerciseId)],
+                  [rawLexExId],
                 )
-                  ? String(lex.exerciseId)
+                  ? rawLexExId
                   : null;
               db.runSync(
                 `INSERT OR IGNORE INTO local_workout_log_exercises (
@@ -651,8 +759,8 @@ export async function migrateLegacyAsyncStorage(
                   logId,
                   lexExId,
                   lexId,
-                  String(lex.exerciseNameSnapshot || 'Esercizio'),
-                  lex.notes ?? null,
+                  normalizeOptionalText(lex.exerciseNameSnapshot) ?? 'Esercizio',
+                  normalizeOptionalText(lex.notes),
                   lex.isExtraExercise ? 1 : 0,
                   lex.isSkipped ? 1 : 0,
                 ],
@@ -660,24 +768,26 @@ export async function migrateLegacyAsyncStorage(
 
               const logSets = Array.isArray(lex.logSets) ? lex.logSets : [];
               for (const s of logSets) {
-                if (!s || !s.id) continue;
+                if (!s || typeof s !== 'object') continue;
+                const setId = normalizeOptionalText(s.id);
+                if (!setId) continue;
                 db.runSync(
                   `INSERT OR IGNORE INTO local_workout_log_sets (
                     id, client_side_id, server_id, workout_log_exercise_id,
                     order_index, set_order, set_type, reps_completed, weight_kg, rpe, notes
                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                   [
-                    String(s.id),
-                    s.clientSideId ?? null,
-                    String(s.id),
+                    setId,
+                    normalizeOptionalText(s.clientSideId),
+                    setId,
                     lexId,
-                    Number(s.orderIndex ?? 1),
-                    typeof s.setOrder === 'number' ? s.setOrder : null,
-                    String(s.setType || 'WORKING'),
-                    typeof s.repsCompleted === 'number' ? s.repsCompleted : null,
-                    typeof s.weightKg === 'number' ? s.weightKg : null,
-                    typeof s.rpe === 'number' ? s.rpe : null,
-                    s.notes ?? null,
+                    toFiniteInt(s.orderIndex, 1),
+                    toNullableFiniteInt(s.setOrder),
+                    normalizeOptionalText(s.setType) ?? 'WORKING',
+                    toNullableFiniteInt(s.repsCompleted),
+                    toNullableFiniteNumber(s.weightKg),
+                    toNullableFiniteNumber(s.rpe),
+                    normalizeOptionalText(s.notes),
                   ],
                 );
               }
