@@ -204,12 +204,14 @@ export async function setStoredAuthTokens(
       if (accessMutationEpoch === myAccessEpoch) {
         cachedAccessToken = accessToken;
         hasLoadedAccess = true;
-        legacyAccessDone = true;
-        keysToRemove.push(LEGACY_AUTH_TOKEN_KEY);
+      } else {
+        cachedAccessToken = null;
+        hasLoadedAccess = false;
       }
+      legacyAccessDone = true;
+      keysToRemove.push(LEGACY_AUTH_TOKEN_KEY);
     }
 
-    let loadedRefreshFallback: string | null | undefined;
     try {
       if (refreshToken !== undefined && myRefreshEpoch !== null && refreshMutationEpoch === myRefreshEpoch) {
         try {
@@ -229,11 +231,12 @@ export async function setStoredAuthTokens(
         if (refreshMutationEpoch === myRefreshEpoch) {
           cachedRefreshToken = refreshToken;
           hasLoadedRefresh = true;
-          legacyRefreshDone = true;
-          keysToRemove.push(LEGACY_REFRESH_TOKEN_KEY);
+        } else {
+          cachedRefreshToken = null;
+          hasLoadedRefresh = false;
         }
-      } else if (refreshToken === undefined && !hasLoadedRefresh) {
-        loadedRefreshFallback = await getStoredRefreshToken();
+        legacyRefreshDone = true;
+        keysToRemove.push(LEGACY_REFRESH_TOKEN_KEY);
       }
     } finally {
       if (keysToRemove.length > 0) {
@@ -241,13 +244,16 @@ export async function setStoredAuthTokens(
       }
     }
 
+    const resolvedAccessToken = hasLoadedAccess
+      ? cachedAccessToken
+      : await getStoredAccessToken();
+    const resolvedRefreshToken = hasLoadedRefresh
+      ? cachedRefreshToken
+      : await getStoredRefreshToken();
+
     return {
-      accessToken: cachedAccessToken,
-      refreshToken: hasLoadedRefresh
-        ? cachedRefreshToken
-        : loadedRefreshFallback !== undefined
-          ? loadedRefreshFallback
-          : cachedRefreshToken,
+      accessToken: resolvedAccessToken,
+      refreshToken: resolvedRefreshToken,
     };
   } finally {
     if (pendingWritePromise === currentWrite) {
@@ -262,11 +268,6 @@ export async function clearStoredAuthTokens(): Promise<void> {
   const myAccessEpoch = accessMutationEpoch;
   refreshMutationEpoch += 1;
   const myRefreshEpoch = refreshMutationEpoch;
-
-  cachedAccessToken = null;
-  cachedRefreshToken = null;
-  hasLoadedAccess = true;
-  hasLoadedRefresh = true;
 
   const previousWrite = pendingWritePromise;
   let releaseWrite!: () => void;
@@ -283,35 +284,56 @@ export async function clearStoredAuthTokens(): Promise<void> {
       await previousWrite;
     }
 
-    const ops: Promise<void>[] = [];
     const keysToRemove: string[] = [];
 
-    if (accessMutationEpoch === myAccessEpoch) {
-      legacyAccessDone = true;
-      keysToRemove.push(LEGACY_AUTH_TOKEN_KEY);
-      ops.push(
-        SecureStore.deleteItemAsync(SECURE_AUTH_TOKEN_KEY).catch((err) => {
-          console.warn('[SecureTokenStorage] Errore rimozione access token:', err);
-        }),
-      );
-    }
+    try {
+      if (accessMutationEpoch === myAccessEpoch) {
+        try {
+          await SecureStore.deleteItemAsync(SECURE_AUTH_TOKEN_KEY);
+        } catch (err) {
+          if (accessMutationEpoch === myAccessEpoch) {
+            cachedAccessToken = null;
+            hasLoadedAccess = false;
+          }
+          throw err;
+        }
 
-    if (refreshMutationEpoch === myRefreshEpoch) {
-      legacyRefreshDone = true;
-      keysToRemove.push(LEGACY_REFRESH_TOKEN_KEY);
-      ops.push(
-        SecureStore.deleteItemAsync(SECURE_REFRESH_TOKEN_KEY).catch((err) => {
-          console.warn('[SecureTokenStorage] Errore rimozione refresh token:', err);
-        }),
-      );
-    }
+        if (accessMutationEpoch === myAccessEpoch) {
+          cachedAccessToken = null;
+          hasLoadedAccess = true;
+        } else {
+          cachedAccessToken = null;
+          hasLoadedAccess = false;
+        }
+        legacyAccessDone = true;
+        keysToRemove.push(LEGACY_AUTH_TOKEN_KEY);
+      }
 
-    if (keysToRemove.length > 0) {
-      ops.push(removeLegacyKeys(keysToRemove));
-    }
+      if (refreshMutationEpoch === myRefreshEpoch) {
+        try {
+          await SecureStore.deleteItemAsync(SECURE_REFRESH_TOKEN_KEY);
+        } catch (err) {
+          if (refreshMutationEpoch === myRefreshEpoch) {
+            cachedRefreshToken = null;
+            hasLoadedRefresh = false;
+          }
+          throw err;
+        }
 
-    if (ops.length > 0) {
-      await Promise.all(ops);
+        if (refreshMutationEpoch === myRefreshEpoch) {
+          cachedRefreshToken = null;
+          hasLoadedRefresh = true;
+        } else {
+          cachedRefreshToken = null;
+          hasLoadedRefresh = false;
+        }
+        legacyRefreshDone = true;
+        keysToRemove.push(LEGACY_REFRESH_TOKEN_KEY);
+      }
+    } finally {
+      if (keysToRemove.length > 0) {
+        await removeLegacyKeys(keysToRemove);
+      }
     }
   } finally {
     if (pendingWritePromise === currentWrite) {

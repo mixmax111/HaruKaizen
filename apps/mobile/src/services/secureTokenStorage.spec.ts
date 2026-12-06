@@ -544,4 +544,343 @@ describe('SecureTokenStorage & AuthStore Unified Persistence', () => {
     expect(await readRefreshPromise).toBe('ref-live-2');
     expect(await getStoredRefreshToken()).toBe('ref-live-2');
   });
+
+  it('Probe C: avoids RAM access/refresh split-brain when clearStoredAuthTokens queues behind suspended migration or write and concurrent setStoredAuthTokens fails on access', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+
+    // Variant 1: suspended migrateLegacyTokensIfNeeded -> clearStoredAuthTokens -> failing setStoredAuthTokens
+    secureMap.set(SECURE_AUTH_TOKEN_KEY, 'persisted-acc');
+    secureMap.set(SECURE_REFRESH_TOKEN_KEY, 'persisted-ref');
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-acc');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-ref');
+
+    let reachedGetItem!: () => void;
+    const getItemReached = new Promise<void>((resolve) => {
+      reachedGetItem = resolve;
+    });
+    let releaseGetItem!: (value: string | null) => void;
+
+    vi.mocked(SecureStore.getItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseGetItem = resolve;
+          reachedGetItem();
+        }),
+    );
+    vi.mocked(SecureStore.setItemAsync).mockRejectedValueOnce(new Error('Keychain locked'));
+
+    const inflightMigration = migrateLegacyTokensIfNeeded();
+    await getItemReached;
+
+    const clearPromise = clearStoredAuthTokens();
+    const failWrite = setStoredAuthTokens('new-acc', 'new-ref');
+
+    releaseGetItem('persisted-acc');
+    await Promise.all([
+      inflightMigration,
+      clearPromise,
+      expect(failWrite).rejects.toThrow('Keychain locked'),
+    ]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('persisted-acc');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('persisted-ref');
+    expect(await getStoredAccessToken()).toBe('persisted-acc');
+    expect(await getStoredRefreshToken()).toBe('persisted-ref');
+
+    // Variant 2: suspended setStoredAuthTokens('acc-0', 'ref-0') on REFRESH -> clear -> failing write
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    let reachedRefreshSet!: () => void;
+    const refreshSetReached = new Promise<void>((resolve) => {
+      reachedRefreshSet = resolve;
+    });
+    let releaseRefreshSet!: () => void;
+
+    vi.mocked(SecureStore.setItemAsync)
+      .mockImplementationOnce(async (key: string, value: string) => {
+        secureMap.set(key, value);
+      })
+      .mockImplementationOnce(
+        (key: string, value: string) =>
+          new Promise<void>((resolve) => {
+            releaseRefreshSet = () => {
+              secureMap.set(key, value);
+              resolve();
+            };
+            reachedRefreshSet();
+          }),
+      )
+      .mockRejectedValueOnce(new Error('Keychain locked on second write'));
+
+    const write0 = setStoredAuthTokens('acc-0', 'ref-0');
+    await refreshSetReached;
+
+    const queuedClear = clearStoredAuthTokens();
+    const queuedFailWrite = setStoredAuthTokens('new-acc-2', 'new-ref-2');
+
+    releaseRefreshSet();
+    await Promise.all([
+      write0,
+      queuedClear,
+      expect(queuedFailWrite).rejects.toThrow('Keychain locked on second write'),
+    ]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('acc-0');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('ref-0');
+    expect(await getStoredAccessToken()).toBe('acc-0');
+    expect(await getStoredRefreshToken()).toBe('ref-0');
+
+    // Variant 3: warm RAM cache ('acc-warm', 'ref-warm') + suspended access-only update -> clear -> failing write
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    await setStoredAuthTokens('acc-warm', 'ref-warm');
+
+    let reachedAccessSet!: () => void;
+    const accessSetReached = new Promise<void>((resolve) => {
+      reachedAccessSet = resolve;
+    });
+    let releaseAccessSet!: () => void;
+
+    vi.mocked(SecureStore.setItemAsync)
+      .mockImplementationOnce(
+        (key: string, value: string) =>
+          new Promise<void>((resolve) => {
+            releaseAccessSet = () => {
+              secureMap.set(key, value);
+              resolve();
+            };
+            reachedAccessSet();
+          }),
+      )
+      .mockRejectedValueOnce(new Error('Keychain locked on third write'));
+
+    const write1 = setStoredAuthTokens('acc-1');
+    await accessSetReached;
+
+    const queuedClear3 = clearStoredAuthTokens();
+    const queuedFailWrite3 = setStoredAuthTokens('new-acc-3', 'new-ref-3');
+
+    releaseAccessSet();
+    await Promise.all([
+      write1,
+      queuedClear3,
+      expect(queuedFailWrite3).rejects.toThrow('Keychain locked on third write'),
+    ]);
+
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('acc-1');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('ref-warm');
+    expect(await getStoredAccessToken()).toBe('acc-1');
+    expect(await getStoredRefreshToken()).toBe('ref-warm');
+  });
+
+  it('rejects standalone clearStoredAuthTokens on SecureStore delete failure without poisoning RAM cache or removing un-deleted legacy keys', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+
+    // Subcase A: ACCESS delete fails -> rejects, preserves both tokens & legacy keys, invalidates cache cleanly
+    secureMap.set(SECURE_AUTH_TOKEN_KEY, 'persisted-acc');
+    secureMap.set(SECURE_REFRESH_TOKEN_KEY, 'persisted-ref');
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-acc');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-ref');
+
+    vi.mocked(SecureStore.deleteItemAsync).mockRejectedValueOnce(new Error('Access delete locked'));
+
+    await expect(clearStoredAuthTokens()).rejects.toThrow('Access delete locked');
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(1);
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SECURE_AUTH_TOKEN_KEY);
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBe('persisted-acc');
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('persisted-ref');
+    expect(asyncMap.get(LEGACY_AUTH_TOKEN_KEY)).toBe('legacy-acc');
+    expect(asyncMap.get(LEGACY_REFRESH_TOKEN_KEY)).toBe('legacy-ref');
+    expect(await getStoredAccessToken()).toBe('persisted-acc');
+    expect(await getStoredRefreshToken()).toBe('persisted-ref');
+
+    // Subcase B: ACCESS delete succeeds, REFRESH delete fails -> cleans only LEGACY_AUTH_TOKEN_KEY and keeps persisted refresh
+    vi.clearAllMocks();
+    resetSecureTokenCacheForTests();
+    secureMap.set(SECURE_AUTH_TOKEN_KEY, 'persisted-acc');
+    secureMap.set(SECURE_REFRESH_TOKEN_KEY, 'persisted-ref');
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-acc');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-ref');
+
+    vi.mocked(SecureStore.deleteItemAsync)
+      .mockImplementationOnce(async (key: string) => {
+        secureMap.delete(key);
+      })
+      .mockRejectedValueOnce(new Error('Refresh delete locked'));
+
+    await expect(clearStoredAuthTokens()).rejects.toThrow('Refresh delete locked');
+    expect(secureMap.get(SECURE_AUTH_TOKEN_KEY)).toBeUndefined();
+    expect(secureMap.get(SECURE_REFRESH_TOKEN_KEY)).toBe('persisted-ref');
+    expect(asyncMap.has(LEGACY_AUTH_TOKEN_KEY)).toBe(false);
+    expect(asyncMap.get(LEGACY_REFRESH_TOKEN_KEY)).toBe('legacy-ref');
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBe('persisted-ref');
+  });
+
+  it('Probe D: reconciles useAuthStore with persisted SecureStore tokens on setTokens partial failure and logout delete failure', async () => {
+    const secureMap = getTestSecureStoreMap();
+
+    // Case 1: setTokens(null, null) partial failure (ACCESS delete succeeds, REFRESH delete fails)
+    await useAuthStore.getState().setTokens('persisted-acc', 'persisted-ref');
+    vi.mocked(SecureStore.deleteItemAsync)
+      .mockImplementationOnce(async (key: string) => {
+        secureMap.delete(key);
+      })
+      .mockRejectedValueOnce(new Error('Refresh delete locked'));
+
+    await useAuthStore.getState().setTokens(null, null);
+
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBe('persisted-ref');
+    expect(useAuthStore.getState().token).toBeNull();
+    expect(useAuthStore.getState().refreshToken).toBe('persisted-ref');
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().isReady).toBe(true);
+
+    // Case 2: logged-out setTokens('new-acc', 'new-ref') partial failure (ACCESS succeeds, REFRESH fails)
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    useAuthStore.setState({
+      token: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      isReady: true,
+    });
+    vi.mocked(SecureStore.setItemAsync)
+      .mockImplementationOnce(async (key: string, value: string) => {
+        secureMap.set(key, value);
+      })
+      .mockRejectedValueOnce(new Error('Refresh write locked'));
+
+    await useAuthStore.getState().setTokens('new-acc', 'new-ref');
+
+    expect(await getStoredAccessToken()).toBe('new-acc');
+    expect(await getStoredRefreshToken()).toBeNull();
+    expect(useAuthStore.getState().token).toBe('new-acc');
+    expect(useAuthStore.getState().refreshToken).toBeNull();
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(useAuthStore.getState().isReady).toBe(true);
+
+    // Case 3: logout() ACCESS delete failure and partial REFRESH delete failure
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    await useAuthStore.getState().setTokens('persisted-acc', 'persisted-ref');
+
+    vi.mocked(SecureStore.deleteItemAsync).mockRejectedValueOnce(new Error('Access delete locked'));
+    await useAuthStore.getState().logout();
+
+    expect(await getStoredAccessToken()).toBe('persisted-acc');
+    expect(await getStoredRefreshToken()).toBe('persisted-ref');
+    expect(useAuthStore.getState().token).toBe('persisted-acc');
+    expect(useAuthStore.getState().refreshToken).toBe('persisted-ref');
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(useAuthStore.getState().isReady).toBe(true);
+
+    vi.mocked(SecureStore.deleteItemAsync)
+      .mockImplementationOnce(async (key: string) => {
+        secureMap.delete(key);
+      })
+      .mockRejectedValueOnce(new Error('Refresh delete locked'));
+    await useAuthStore.getState().logout();
+
+    expect(await getStoredAccessToken()).toBeNull();
+    expect(await getStoredRefreshToken()).toBe('persisted-ref');
+    expect(useAuthStore.getState().token).toBeNull();
+    expect(useAuthStore.getState().refreshToken).toBe('persisted-ref');
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().isReady).toBe(true);
+  });
+
+  it('Probe E: superseded setStoredAuthTokens returns real persisted tokens over cold disk cache and preserves AuthStore state on concurrent write failure', async () => {
+    const asyncMap = getTestAsyncStorageMap();
+    const secureMap = getTestSecureStoreMap();
+
+    // Direct setStoredAuthTokens verification
+    secureMap.set(SECURE_AUTH_TOKEN_KEY, 'persisted-acc');
+    secureMap.set(SECURE_REFRESH_TOKEN_KEY, 'persisted-ref');
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-acc');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-ref');
+
+    let reachedGetItem!: () => void;
+    const getItemReached = new Promise<void>((resolve) => {
+      reachedGetItem = resolve;
+    });
+    let releaseGetItem!: (value: string | null) => void;
+
+    vi.mocked(SecureStore.getItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseGetItem = resolve;
+          reachedGetItem();
+        }),
+    );
+    vi.mocked(SecureStore.setItemAsync).mockRejectedValueOnce(new Error('Keychain locked'));
+
+    const inflightMigration = migrateLegacyTokensIfNeeded();
+    await getItemReached;
+
+    const supersededWrite = setStoredAuthTokens('acc-1', 'ref-1');
+    const failingWrite = setStoredAuthTokens('acc-2', 'ref-2');
+
+    releaseGetItem('persisted-acc');
+    const [supersededResult] = await Promise.all([
+      supersededWrite,
+      expect(failingWrite).rejects.toThrow('Keychain locked'),
+      inflightMigration,
+    ]);
+
+    expect(supersededResult).toEqual({
+      accessToken: 'persisted-acc',
+      refreshToken: 'persisted-ref',
+    });
+    expect(await getStoredAccessToken()).toBe('persisted-acc');
+    expect(await getStoredRefreshToken()).toBe('persisted-ref');
+
+    // useAuthStore.setTokens concurrency Probe E
+    resetTestStorage();
+    resetSecureTokenCacheForTests();
+    useAuthStore.setState({
+      token: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      isReady: false,
+    });
+    secureMap.set(SECURE_AUTH_TOKEN_KEY, 'persisted-acc');
+    secureMap.set(SECURE_REFRESH_TOKEN_KEY, 'persisted-ref');
+    asyncMap.set(LEGACY_AUTH_TOKEN_KEY, 'legacy-acc');
+    asyncMap.set(LEGACY_REFRESH_TOKEN_KEY, 'legacy-ref');
+
+    let reachedGetItem2!: () => void;
+    const getItemReached2 = new Promise<void>((resolve) => {
+      reachedGetItem2 = resolve;
+    });
+    let releaseGetItem2!: (value: string | null) => void;
+
+    vi.mocked(SecureStore.getItemAsync).mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseGetItem2 = resolve;
+          reachedGetItem2();
+        }),
+    );
+    vi.mocked(SecureStore.setItemAsync).mockRejectedValueOnce(new Error('Keychain locked'));
+
+    const inflightMigration2 = migrateLegacyTokensIfNeeded();
+    await getItemReached2;
+
+    const t1 = useAuthStore.getState().setTokens('acc-1', 'ref-1');
+    const t2 = useAuthStore.getState().setTokens('acc-2', 'ref-2');
+
+    releaseGetItem2('persisted-acc');
+    await Promise.all([inflightMigration2, t1, t2]);
+
+    expect(await getStoredAccessToken()).toBe('persisted-acc');
+    expect(await getStoredRefreshToken()).toBe('persisted-ref');
+    expect(useAuthStore.getState().token).toBe('persisted-acc');
+    expect(useAuthStore.getState().refreshToken).toBe('persisted-ref');
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(useAuthStore.getState().isReady).toBe(true);
+  });
 });
