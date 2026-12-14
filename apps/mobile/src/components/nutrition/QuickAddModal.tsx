@@ -229,7 +229,7 @@ export function QuickAddModal({
     }
   };
 
-  const mealOptions: Array<{ type: 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK'; label: string }> = [
+  const mealOptions: { type: 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK'; label: string }[] = [
     { type: 'BREAKFAST', label: 'Colazione' },
     { type: 'LUNCH', label: 'Pranzo' },
     { type: 'DINNER', label: 'Cena' },

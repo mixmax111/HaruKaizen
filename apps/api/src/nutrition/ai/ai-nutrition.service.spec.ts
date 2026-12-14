@@ -15,7 +15,7 @@ describe('AiNutritionService — Guardrails & Safety Spec', () => {
     };
     mockCrypto = {
       encrypt: (s: string) => `v1:iv:tag:${s}`,
-      decrypt: (s: string) => 'decrypted-key',
+      decrypt: (_s: string) => 'decrypted-key',
     };
 
     service = new AiNutritionService(mockPrisma, mockCrypto);

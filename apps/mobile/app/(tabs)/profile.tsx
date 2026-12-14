@@ -39,8 +39,9 @@ import {
 import {
   apiClient,
   clearAuthTokens,
+  disconnectSessionToStandalone,
   getAccessToken,
-  getRefreshToken,
+  logoutSession,
 } from '../../src/services/api';
 import {
   clearUserOwnedLocalData,
@@ -103,7 +104,6 @@ export default function MobileProfileScreen() {
   const syncFromServerSettings = useExperienceModeStore((state) => state.syncFromServerSettings);
   const appMode = useAuthStore((state) => state.appMode);
   const pairedEmail = useAuthStore((state) => state.pairedEmail);
-  const disconnectToStandalone = useAuthStore((state) => state.disconnectToStandalone);
   const setAppMode = useAuthStore((state) => state.setAppMode);
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -377,7 +377,7 @@ export default function MobileProfileScreen() {
           text: 'Scollega server',
           onPress: async () => {
             await hapticFeedback.medium();
-            await disconnectToStandalone();
+            await disconnectSessionToStandalone();
             setSyncBannerMessage(
               'Sei ora in modalità Solo Telefono. Puoi ricollegare un server Docker in qualsiasi momento.',
             );
@@ -664,18 +664,8 @@ export default function MobileProfileScreen() {
           style: 'destructive',
           onPress: async () => {
             await hapticFeedback.medium();
-            try {
-              const refreshToken = await getRefreshToken();
-              await apiClient.post(
-                '/auth/logout',
-                refreshToken ? { refreshToken } : {},
-              );
-            } catch {
-              // Ignora errori di rete in disconnessione
-            } finally {
-              await clearAuthTokens();
-              router.replace('/(auth)/welcome' as any);
-            }
+            await logoutSession();
+            router.replace('/(auth)/welcome' as any);
           },
         },
       ],

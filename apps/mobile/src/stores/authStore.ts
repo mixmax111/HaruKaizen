@@ -407,6 +407,27 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           isReady: true,
         });
       }
+    } catch (err) {
+      console.warn('[AuthStore] Errore rimozione token durante disconnectToStandalone:', err);
+      try {
+        const snapshot = await readPersistedAuthSnapshot();
+        const dbMeta = readDbPairingSnapshotSafe();
+        if (myEpoch === authStateMutationEpoch) {
+          set({
+            ...snapshot,
+            appMode: snapshot.isAuthenticated ? 'CLOUD_PAIRED' : 'STANDALONE',
+            pairedUserId: options?.clearPairingIdentity
+              ? null
+              : (dbMeta?.pairedUserId ?? get().pairedUserId),
+            pairedEmail: options?.clearPairingIdentity
+              ? null
+              : (dbMeta?.pairedEmail ?? get().pairedEmail),
+            isReady: true,
+          });
+        }
+      } catch (reconcileErr) {
+        console.warn('[AuthStore] Errore riconciliazione token durante disconnectToStandalone:', reconcileErr);
+      }
     } finally {
       if (authResetGeneration === resetGen) {
         activeSessionTransitionCount = Math.max(0, activeSessionTransitionCount - 1);

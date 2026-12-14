@@ -112,7 +112,7 @@ export default function WorkoutScreen() {
   const [historyLogs, setHistoryLogs] = useState<LocalWorkoutLogRecord[]>([]);
   const [selectedPlanDayId, setSelectedPlanDayId] = useState<string>('FREE');
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
-  const [sessionStartTime] = useState<number>(Date.now());
+  const [sessionStartTime] = useState<number>(() => Date.now());
 
   // Profilo utente per idoneità stima calorie
   const [userBirthDate, setUserBirthDate] = useState<string | null>(null);
@@ -128,13 +128,12 @@ export default function WorkoutScreen() {
   // Modali aggiunta esercizio, nuova scheda e storico
   const [isAddModalVisible, setIsAddModalVisible] = useState(false);
   const [newExName, setNewExName] = useState('');
-  const [catalogMatches, setCatalogMatches] = useState<LocalExerciseRecord[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isCreatePlanOpen, setIsCreatePlanOpen] = useState(false);
   const [newPlanName, setNewPlanName] = useState('');
   const [newPlanDayName, setNewPlanDayName] = useState('Giorno A');
   const [newPlanDraftExercises, setNewPlanDraftExercises] = useState<
-    Array<{ exerciseId: string; exerciseName: string; sets: string; reps: string; weightKg: string }>
+    { exerciseId: string; exerciseName: string; sets: string; reps: string; weightKg: string }[]
   >([]);
   const [planExQuery, setPlanExQuery] = useState('');
 
@@ -168,11 +167,13 @@ export default function WorkoutScreen() {
   );
 
   useEffect(() => {
-    refreshLocalWorkoutState();
-    if (isStandalone) return;
-
     let active = true;
     (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      refreshLocalWorkoutState();
+      if (isStandalone) return;
+
       try {
         const [plansRes, userRes, measRes] = await Promise.all([
           apiClient.get('/workout/plans').catch(() => ({ data: { data: [] } })),
@@ -207,13 +208,12 @@ export default function WorkoutScreen() {
     };
   }, [isStandalone, refreshLocalWorkoutState]);
 
-  useEffect(() => {
-    if (!isDatabaseInitialized()) return;
+  const catalogMatches = useMemo<LocalExerciseRecord[]>(() => {
+    if (!isAddModalVisible || !isDatabaseInitialized()) return [];
     if (newExName.trim().length >= 2) {
-      setCatalogMatches(searchExercises(newExName.trim(), undefined, 15));
-    } else {
-      setCatalogMatches(listExercises().slice(0, 12));
+      return searchExercises(newExName.trim(), undefined, 15);
     }
+    return listExercises().slice(0, 12);
   }, [newExName, isAddModalVisible]);
 
   // Seleziona un giorno da un piano assegnato o sessione libera
@@ -342,7 +342,7 @@ export default function WorkoutScreen() {
 
   const handleUpdateSetType = (exIdx: number, sIdx: number) => {
     hapticFeedback.light();
-    const order: Array<'WORKING' | 'WARMUP' | 'DROPSET' | 'FAILURE'> = [
+    const order: ('WORKING' | 'WARMUP' | 'DROPSET' | 'FAILURE')[] = [
       'WORKING',
       'WARMUP',
       'DROPSET',

@@ -192,7 +192,7 @@ export function saveStandaloneReport(report: StandaloneReportData): void {
 
 export interface StandaloneAiRequest {
   userMessage: string;
-  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  history?: { role: 'user' | 'assistant'; content: string }[];
   provider?: StandaloneLlmProvider | string;
   model?: string;
   customBaseUrl?: string | null;

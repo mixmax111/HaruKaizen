@@ -145,10 +145,19 @@ describe('AltchaService (PoW & Crypto Verification)', () => {
   });
 
   it('dovrebbe fallire in produzione se ALTCHA_HMAC_KEY è mancante o usa il fallback di sviluppo', () => {
-    const prodMissingConfig = {
-      get: (key: string) => (key === 'NODE_ENV' ? 'production' : undefined),
-    };
-    expect(() => new AltchaService(prodMissingConfig as any)).toThrow();
+    const prevKey = process.env.ALTCHA_HMAC_KEY;
+    const prevNodeEnv = process.env.NODE_ENV;
+    delete process.env.ALTCHA_HMAC_KEY;
+    delete process.env.NODE_ENV;
+    try {
+      const prodMissingConfig = {
+        get: (key: string) => (key === 'NODE_ENV' ? 'production' : undefined),
+      };
+      expect(() => new AltchaService(prodMissingConfig as any)).toThrow();
+    } finally {
+      if (prevKey !== undefined) process.env.ALTCHA_HMAC_KEY = prevKey;
+      if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
+    }
   });
 });
 

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -22,7 +22,6 @@ import { RefreshIcon, ScaleIcon } from './ZenIcons';
 import { getAccessToken } from '../services/api';
 
 // Cast per compatibilità typings React 18 e ReactNode in React Native
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const GhostSlider: any = Slider;
 
 export interface GhostingCameraProps {
@@ -66,13 +65,13 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   const [ghostOpacity, setGhostOpacity] = useState<number>(0.35);
   const [facing, setFacing] = useState<'front' | 'back'>('back');
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
-  const [authHeaders, setAuthHeaders] = useState<Record<string, string> | undefined>(
-    previousPhotoHeaders,
+  const [fetchedAuthHeaders, setFetchedAuthHeaders] = useState<Record<string, string> | undefined>(
+    undefined,
   );
   const cameraRef = useRef<CameraView>(null);
 
   // Auto-Fade Slider: opacità dello slider che si riduce al 30% dopo 2s di inattività
-  const sliderFadeAnim = useRef(new Animated.Value(1)).current;
+  const [sliderFadeAnim] = useState(() => new Animated.Value(1));
   const fadeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Tooltip educativo temporaneo (scompare dopo 3.5 secondi)
@@ -83,23 +82,26 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
   const [weightInput, setWeightInput] = useState<string>('');
   const [isWeightModalVisible, setIsWeightModalVisible] = useState<boolean>(false);
 
+  const authHeaders = useMemo(() => {
+    if (previousPhotoHeaders) return previousPhotoHeaders;
+    if (previousPhotoUri && /^https?:\/\//i.test(previousPhotoUri)) {
+      return fetchedAuthHeaders;
+    }
+    return undefined;
+  }, [previousPhotoHeaders, previousPhotoUri, fetchedAuthHeaders]);
+
   useEffect(() => {
     let active = true;
-    if (previousPhotoHeaders) {
-      setAuthHeaders(previousPhotoHeaders);
+    if (previousPhotoHeaders || !previousPhotoUri || !/^https?:\/\//i.test(previousPhotoUri)) {
       return;
     }
-    if (previousPhotoUri && /^https?:\/\//i.test(previousPhotoUri)) {
-      getAccessToken()
-        .then((tok) => {
-          if (active && tok) {
-            setAuthHeaders({ Authorization: `Bearer ${tok}` });
-          }
-        })
-        .catch(() => undefined);
-    } else {
-      setAuthHeaders(undefined);
-    }
+    getAccessToken()
+      .then((tok) => {
+        if (active && tok) {
+          setFetchedAuthHeaders({ Authorization: `Bearer ${tok}` });
+        }
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -112,7 +114,7 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
     }
   }, [showGuideTooltip]);
 
-  const resetSliderFadeTimer = () => {
+  const resetSliderFadeTimer = useCallback(() => {
     Animated.timing(sliderFadeAnim, {
       toValue: 1,
       duration: 150,
@@ -131,14 +133,14 @@ export const GhostingCamera: React.FC<GhostingCameraProps> = ({
         useNativeDriver: true,
       }).start();
     }, 2000);
-  };
+  }, [sliderFadeAnim]);
 
   useEffect(() => {
     resetSliderFadeTimer();
     return () => {
       if (fadeTimeoutRef.current) clearTimeout(fadeTimeoutRef.current);
     };
-  }, []);
+  }, [resetSliderFadeTimer]);
 
   if (!permission) {
     return (

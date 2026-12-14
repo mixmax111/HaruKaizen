@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import {
-  parseWeightKg,
   parseWeightWithNote,
   parseReps,
   parseRestSeconds,

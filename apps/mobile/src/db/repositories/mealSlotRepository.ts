@@ -138,7 +138,7 @@ export function softDeleteMealSlot(
 
 export function listUnsyncedMealSlots(
   db: SQLiteExecutor = getDatabase(),
-): Array<ReturnType<typeof mapMealSlotRow>> {
+): ReturnType<typeof mapMealSlotRow>[] {
   const rows = db.getAllSync<RawMealSlotRow>(
     `SELECT ms.* FROM local_meal_slots ms
      WHERE ms.sync_status IN ('LOCAL_ONLY', 'PENDING')
@@ -173,10 +173,10 @@ export function markMealSlotSynced(
 }
 
 export function upsertMealSlotsFromServer(
-  serverSlots: Array<Record<string, any>>,
+  serverSlots: Record<string, any>[],
   db: SQLiteExecutor = getDatabase(),
-): Array<ReturnType<typeof mapMealSlotRow>> {
-  const results: Array<ReturnType<typeof mapMealSlotRow>> = [];
+): ReturnType<typeof mapMealSlotRow>[] {
+  const results: ReturnType<typeof mapMealSlotRow>[] = [];
 
   for (const serverSlot of serverSlots) {
     if (!serverSlot || typeof serverSlot !== 'object') continue;

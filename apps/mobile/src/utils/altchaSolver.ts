@@ -21,23 +21,66 @@ function rightRotate(v: number, n: number): number {
 
 const w = new Uint32Array(64);
 
-export function sha256(ascii: string): string {
+export function encodeUtf8(input: string): Uint8Array {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(input);
+  }
+  const bytes: number[] = [];
+  for (let i = 0; i < input.length; i++) {
+    let codePoint = input.charCodeAt(i);
+    if (codePoint < 0x80) {
+      bytes.push(codePoint);
+    } else if (codePoint < 0x800) {
+      bytes.push(0xc0 | (codePoint >> 6), 0x80 | (codePoint & 0x3f));
+    } else if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
+      if (i + 1 < input.length) {
+        const low = input.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          codePoint = 0x10000 + (((codePoint - 0xd800) << 10) | (low - 0xdc00));
+          i += 1;
+          bytes.push(
+            0xf0 | (codePoint >> 18),
+            0x80 | ((codePoint >> 12) & 0x3f),
+            0x80 | ((codePoint >> 6) & 0x3f),
+            0x80 | (codePoint & 0x3f),
+          );
+          continue;
+        }
+      }
+      bytes.push(0xef, 0xbf, 0xbd);
+    } else if (codePoint >= 0xdc00 && codePoint <= 0xdfff) {
+      bytes.push(0xef, 0xbf, 0xbd);
+    } else {
+      bytes.push(
+        0xe0 | (codePoint >> 12),
+        0x80 | ((codePoint >> 6) & 0x3f),
+        0x80 | (codePoint & 0x3f),
+      );
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+export function sha256(input: string): string {
   let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
   let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
 
-  const len = ascii.length;
+  const bytes = encodeUtf8(input);
+  const len = bytes.length;
   const bitLen = len * 8;
-  const words: number[] = [];
+  const blockCount = (((len + 8) >> 6) + 1) * 16;
+  const words = new Int32Array(blockCount);
+
   for (let i = 0; i < len; i++) {
-    words[i >> 2] |= (ascii.charCodeAt(i) & 0xff) << ((3 - (i % 4)) * 8);
+    words[i >> 2] |= bytes[i] << ((3 - (i % 4)) * 8);
   }
   words[len >> 2] |= 0x80 << ((3 - (len % 4)) * 8);
-  const blockCount = (((len + 8) >> 6) + 1) * 16;
-  words[blockCount - 1] = bitLen;
+  words[blockCount - 2] = Math.floor(bitLen / 0x100000000);
+  words[blockCount - 1] = bitLen >>> 0;
 
   for (let j = 0; j < blockCount; j += 16) {
     for (let i = 0; i < 16; i++) {
-      w[i] = words[j + i] || 0;
+      w[i] = words[j + i] | 0;
     }
     for (let i = 16; i < 64; i++) {
       const s0 = rightRotate(w[i - 15], 7) ^ rightRotate(w[i - 15], 18) ^ (w[i - 15] >>> 3);
@@ -83,31 +126,28 @@ export function sha256(ascii: string): string {
   return res;
 }
 
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
 export function toBase64(str: string): string {
-  if (typeof btoa !== 'undefined') {
-    return btoa(str);
-  }
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
+  const bytes = encodeUtf8(str);
   let output = '';
-  for (let i = 0; i < str.length; i += 3) {
-    const b0 = str.charCodeAt(i);
-    const b1 = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
-    const b2 = i + 2 < str.length ? str.charCodeAt(i + 2) : 0;
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const hasB1 = i + 1 < bytes.length;
+    const hasB2 = i + 2 < bytes.length;
+    const b1 = hasB1 ? bytes[i + 1] : 0;
+    const b2 = hasB2 ? bytes[i + 2] : 0;
+
     const enc1 = b0 >> 2;
     const enc2 = ((b0 & 3) << 4) | (b1 >> 4);
-    let enc3 = ((b1 & 15) << 2) | (b2 >> 6);
-    let enc4 = b2 & 63;
-    if (i + 1 >= str.length) {
-      enc3 = 64;
-      enc4 = 64;
-    } else if (i + 2 >= str.length) {
-      enc4 = 64;
-    }
+    const enc3 = ((b1 & 15) << 2) | (b2 >> 6);
+    const enc4 = b2 & 63;
+
     output +=
-      chars.charAt(enc1) +
-      chars.charAt(enc2) +
-      (enc3 === 64 ? '=' : chars.charAt(enc3)) +
-      (enc4 === 64 ? '=' : chars.charAt(enc4));
+      BASE64_CHARS.charAt(enc1) +
+      BASE64_CHARS.charAt(enc2) +
+      (hasB1 ? BASE64_CHARS.charAt(enc3) : '=') +
+      (hasB2 ? BASE64_CHARS.charAt(enc4) : '=');
   }
   return output;
 }

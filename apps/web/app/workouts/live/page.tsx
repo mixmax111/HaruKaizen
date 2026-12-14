@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppLayout } from '../../../components/layout/app-layout';
-import { apiClient } from '../../../lib/api';
+import { apiClient, getApiErrorMessage } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth-context';
 import { useExperienceMode } from '../../../lib/experience-mode-context';
 import {
@@ -12,6 +12,7 @@ import {
   isEligibleForCalorieEstimate,
   resolveUserWeightKg,
   BiomechanicalSetInput,
+  MeasurementRecord,
 } from '@harukaizen/shared';
 import {
   Dumbbell,
@@ -47,6 +48,61 @@ interface ExerciseItem {
   category: string;
   primaryMuscleGroup: string;
   equipment?: string;
+}
+
+interface LivePrescribedExercise {
+  exerciseId?: string;
+  exercise?: {
+    id?: string;
+    name?: string;
+  };
+  notes?: string | null;
+  sets?: number;
+  weightTargetKg?: number;
+  repsTarget?: string;
+  rpeTarget?: number;
+  restSeconds?: number;
+}
+
+interface LiveWorkoutDay {
+  id: string;
+  name: string;
+  exercises?: LivePrescribedExercise[];
+}
+
+interface LiveWorkoutPlan {
+  id: string;
+  name: string;
+  isActive?: boolean;
+  workoutDays?: LiveWorkoutDay[];
+}
+
+interface WorkoutLogSetApi {
+  id?: string;
+  clientSideId?: string;
+  setOrder?: number;
+  setType?: string;
+  weightKg?: number;
+  repsCompleted?: number;
+  rpe?: number | null;
+}
+
+interface WorkoutLogExerciseApi {
+  id: string;
+  exerciseId?: string;
+  exerciseNameSnapshot: string;
+  isExtraExercise?: boolean;
+  notes?: string | null;
+  logSets?: WorkoutLogSetApi[];
+}
+
+interface WorkoutLogApi {
+  id: string;
+  planId?: string;
+  dayNameSnapshot?: string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  logExercises?: WorkoutLogExerciseApi[];
 }
 
 interface ActiveLogExercise {
@@ -104,7 +160,7 @@ export default function LiveGymLoggerPage() {
 
   // Loading & State
   const [isLoading, setIsLoading] = useState(true);
-  const [plans, setPlans] = useState<any[]>([]);
+  const [plans, setPlans] = useState<LiveWorkoutPlan[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [selectedDayId, setSelectedDayId] = useState<string>('');
   const [customDayName, setCustomDayName] = useState<string>('Sessione Libera Hypertrophy');
@@ -115,7 +171,6 @@ export default function LiveGymLoggerPage() {
 
   // Rest Timer HUD State
   const [restTimerSeconds, setRestTimerSeconds] = useState<number>(0);
-  const [restTimerTotal, setRestTimerTotal] = useState<number>(90);
   const [isRestTimerRunning, setIsRestTimerRunning] = useState(false);
   const restRemainingRef = useRef<number>(0);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -129,7 +184,7 @@ export default function LiveGymLoggerPage() {
   // Auth & Profile state
   const { user } = useAuth();
   const { isAdvanced } = useExperienceMode();
-  const [measurements, setMeasurements] = useState<any[]>([]);
+  const [measurements, setMeasurements] = useState<MeasurementRecord[]>([]);
 
   // Session Finish Modal
   const [finishSummary, setFinishSummary] = useState<{
@@ -154,16 +209,17 @@ export default function LiveGymLoggerPage() {
 
         if (!mounted) return;
 
-        const measData = measRes.data.data || measRes.data || [];
+        const measData = (measRes.data?.data ?? measRes.data ?? []) as MeasurementRecord[];
         if (Array.isArray(measData)) {
           setMeasurements(measData);
         }
 
-        const availablePlans = plansRes.data.data || plansRes.data || [];
+        const rawPlans = plansRes.data?.data ?? plansRes.data ?? [];
+        const availablePlans = Array.isArray(rawPlans) ? (rawPlans as LiveWorkoutPlan[]) : [];
         setPlans(availablePlans);
 
         // Seleziona di default il piano attivo se presente
-        const activePlan = availablePlans.find((p: any) => p.isActive) || availablePlans[0];
+        const activePlan = availablePlans.find((p) => p.isActive) || availablePlans[0];
         if (activePlan) {
           setSelectedPlanId(activePlan.id);
           if (activePlan.workoutDays && activePlan.workoutDays.length > 0) {
@@ -172,16 +228,17 @@ export default function LiveGymLoggerPage() {
         }
 
         // Verifica se c'è una sessione ancora aperta (senza finishedAt)
-        const allLogs = logsRes.data.data || logsRes.data || [];
-        const unfinished = allLogs.find((l: any) => !l.finishedAt);
+        const rawLogs = logsRes.data?.data ?? logsRes.data ?? [];
+        const allLogs = Array.isArray(rawLogs) ? (rawLogs as WorkoutLogApi[]) : [];
+        const unfinished = allLogs.find((l) => !l.finishedAt);
 
         if (unfinished) {
           // Ricostruisci lo stato della sessione attiva
           const fullSessionRes = await apiClient.get(`/workout/logs/${unfinished.id}`);
-          const logData = fullSessionRes.data.data || fullSessionRes.data;
+          const logData = (fullSessionRes.data?.data ?? fullSessionRes.data) as WorkoutLogApi;
 
-          const restoredExercises: ActiveLogExercise[] = (logData.logExercises || []).map((le: any) => {
-            const sets: SetRowState[] = (le.logSets || []).map((s: any, idx: number) => ({
+          const restoredExercises: ActiveLogExercise[] = (logData.logExercises || []).map((le) => {
+            const sets: SetRowState[] = (le.logSets || []).map((s, idx) => ({
               id: s.id,
               clientSideId: s.clientSideId || crypto.randomUUID(),
               setOrder: s.setOrder || idx + 1,
@@ -297,7 +354,6 @@ export default function LiveGymLoggerPage() {
 
   const startRestTimer = (seconds: number = 90) => {
     restRemainingRef.current = seconds;
-    setRestTimerTotal(seconds);
     setRestTimerSeconds(seconds);
     setIsRestTimerRunning(true);
   };
@@ -308,7 +364,7 @@ export default function LiveGymLoggerPage() {
       setIsLoading(true);
 
       const chosenPlan = plans.find((p) => p.id === selectedPlanId);
-      const chosenDay = chosenPlan?.workoutDays?.find((d: any) => d.id === selectedDayId);
+      const chosenDay = chosenPlan?.workoutDays?.find((d) => d.id === selectedDayId);
       const dayName = chosenDay?.name || customDayName;
 
       // 1. Crea la sessione su backend
@@ -318,7 +374,7 @@ export default function LiveGymLoggerPage() {
         date: new Date().toISOString(),
       });
 
-      const newLog = res.data.data || res.data;
+      const newLog = (res.data?.data ?? res.data) as WorkoutLogApi;
       const initialExercises: ActiveLogExercise[] = [];
 
       // 2. Se ci sono esercizi prescritti nel giorno scelto, popolali
@@ -330,7 +386,7 @@ export default function LiveGymLoggerPage() {
             notes: prescribed.notes || '',
             isExtraExercise: false,
           });
-          const createdEx = exRes.data.data || exRes.data;
+          const createdEx = (exRes.data?.data ?? exRes.data) as WorkoutLogExerciseApi;
 
           const setsCount = prescribed.sets || 3;
           const initialSets: SetRowState[] = [];
@@ -340,7 +396,7 @@ export default function LiveGymLoggerPage() {
               setOrder: i,
               setType: 'WORKING',
               weightKg: prescribed.weightTargetKg || 0,
-              repsCompleted: parseInt(prescribed.repsTarget) || 10,
+              repsCompleted: parseInt(prescribed.repsTarget || '10', 10) || 10,
               rpe: prescribed.rpeTarget || 8,
               isSaved: false,
             });
@@ -367,8 +423,8 @@ export default function LiveGymLoggerPage() {
       });
 
       setElapsedSeconds(0);
-    } catch (err: any) {
-      alert(`Errore avvio sessione: ${err.message || 'Impossibile avviare il workout'}`);
+    } catch (err: unknown) {
+      alert(`Errore avvio sessione: ${getApiErrorMessage(err, 'Impossibile avviare il workout')}`);
     } finally {
       setIsLoading(false);
     }
@@ -380,8 +436,8 @@ export default function LiveGymLoggerPage() {
     if (catalogExercises.length === 0) {
       try {
         const res = await apiClient.get('/exercises');
-        const list = res.data.data || res.data || [];
-        setCatalogExercises(list);
+        const list = (res.data?.data ?? res.data ?? []) as ExerciseItem[];
+        setCatalogExercises(Array.isArray(list) ? list : []);
       } catch (err) {
         console.error('Errore recupero catalogo esercizi:', err);
       }
@@ -399,7 +455,7 @@ export default function LiveGymLoggerPage() {
         isExtraExercise: true,
       });
 
-      const createdEx = res.data.data || res.data;
+      const createdEx = (res.data?.data ?? res.data) as WorkoutLogExerciseApi;
 
       const newEx: ActiveLogExercise = {
         id: createdEx.id,
@@ -423,17 +479,17 @@ export default function LiveGymLoggerPage() {
 
       setSession((prev) => (prev ? { ...prev, exercises: [...prev.exercises, newEx] } : null));
       setIsCatalogOpen(false);
-    } catch (err: any) {
-      alert(`Errore aggiunta esercizio: ${err.message || 'Riprova'}`);
+    } catch (err: unknown) {
+      alert(`Errore aggiunta esercizio: ${getApiErrorMessage(err, 'Riprova')}`);
     }
   };
 
   // 7. Modifica Campi di un Set
-  const handleUpdateSetField = (
+  const handleUpdateSetField = <K extends keyof SetRowState>(
     exerciseIndex: number,
     setIndex: number,
-    field: keyof SetRowState,
-    value: any
+    field: K,
+    value: SetRowState[K]
   ) => {
     if (!session) return;
     setSession((prev) => {
@@ -469,7 +525,7 @@ export default function LiveGymLoggerPage() {
       };
 
       const res = await apiClient.post(`/workout/logs/exercises/${targetExercise.id}/sets`, payload);
-      const savedSet = res.data.data || res.data;
+      const savedSet = (res.data?.data ?? res.data) as { id?: string };
 
       // Aggiorna stato locale come salvato
       setSession((prev) => {
@@ -489,8 +545,8 @@ export default function LiveGymLoggerPage() {
 
       // Avvia timer di recupero (default 90 secondi o specifico)
       startRestTimer(targetExercise.restSeconds || 90);
-    } catch (err: any) {
-      alert(`Errore salvataggio serie: ${err.message || 'Verifica connessione'}`);
+    } catch (err: unknown) {
+      alert(`Errore salvataggio serie: ${getApiErrorMessage(err, 'Verifica connessione')}`);
     }
   };
 
@@ -539,7 +595,13 @@ export default function LiveGymLoggerPage() {
     try {
       setIsLoading(true);
       const res = await apiClient.post(`/workout/logs/${session.id}/finish`);
-      const finishData = res.data.data || res.data;
+      const finishData = (res.data?.data ?? res.data) as {
+        summary?: {
+          durationMinutes?: number;
+          caloriesBurned?: number | null;
+          totalWorkingVolumeKg?: number;
+        };
+      };
 
       // Conta totale serie completate
       let totalCompletedSets = 0;
@@ -558,8 +620,8 @@ export default function LiveGymLoggerPage() {
       restRemainingRef.current = 0;
       setIsRestTimerRunning(false);
       setRestTimerSeconds(0);
-    } catch (err: any) {
-      alert(`Errore chiusura sessione: ${err.message || 'Riprova'}`);
+    } catch (err: unknown) {
+      alert(`Errore chiusura sessione: ${getApiErrorMessage(err, 'Riprova')}`);
     } finally {
       setIsLoading(false);
     }
@@ -597,14 +659,14 @@ export default function LiveGymLoggerPage() {
   const weightResolution = useMemo(() => {
     return resolveUserWeightKg({
       measurements,
-      workoutDate: session?.startedAt ? new Date(session.startedAt) : new Date(),
+      workoutDate: sessionStartedAt ? new Date(sessionStartedAt) : new Date(),
     });
-  }, [measurements, session?.startedAt]);
+  }, [measurements, sessionStartedAt]);
   const userWeightKg = weightResolution.weightKg;
 
   // Stima fisiologica biomeccanica calorie bruciate in tempo reale
   const liveExpenditure = useMemo(() => {
-    if (!session) return { caloriesBurned: null, eligibility: 'AGE_UNKNOWN', eligibilityMessage: null, effectiveDurationMinutes: 0, totalVolumeKg: 0, weightWarning: null };
+    if (!session) return { caloriesBurned: null, grossCaloriesBurned: null, eligibility: 'AGE_UNKNOWN', eligibilityMessage: null, effectiveDurationMinutes: 0, totalVolumeKg: 0, weightWarning: null };
     const savedSets: BiomechanicalSetInput[] = [];
     session.exercises.forEach((ex) => {
       ex.sets.forEach((s) => {
@@ -741,7 +803,7 @@ export default function LiveGymLoggerPage() {
                   >
                     {plans
                       .find((p) => p.id === selectedPlanId)
-                      ?.workoutDays?.map((d: any) => (
+                      ?.workoutDays?.map((d) => (
                         <option key={d.id} value={d.id}>
                           {d.name} ({d.exercises?.length || 0} esercizi)
                         </option>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Search,
@@ -11,13 +11,28 @@ import {
   Flame,
   Loader2,
 } from 'lucide-react';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
+import type { FoodSearchItem } from '../../lib/nutrition-types';
 import { useQueryClient } from '@tanstack/react-query';
 
 interface AdvancedFastCaptureModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: (message: string) => void;
+}
+
+type FastCaptureMealType = 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK';
+
+interface FastCaptureLogPayload {
+  loggedAt: string;
+  mealType: FastCaptureMealType;
+  foodItemId?: string;
+  customFoodName?: string;
+  quantityG?: number;
+  caloriesConsumed?: number;
+  proteinConsumed?: number;
+  carbsConsumed?: number;
+  fatConsumed?: number;
 }
 
 interface PreloadedRecipe {
@@ -31,6 +46,13 @@ interface PreloadedRecipe {
   fat: number;
   category: string;
 }
+
+const MEAL_TYPE_OPTIONS: ReadonlyArray<{ id: FastCaptureMealType; label: string }> = [
+  { id: 'BREAKFAST', label: 'Colazione' },
+  { id: 'LUNCH', label: 'Pranzo' },
+  { id: 'DINNER', label: 'Cena' },
+  { id: 'SNACK', label: 'Spuntino' },
+];
 
 const PRELOADED_RECIPES: PreloadedRecipe[] = [
   {
@@ -101,49 +123,102 @@ const PRELOADED_RECIPES: PreloadedRecipe[] = [
   },
 ];
 
-export function AdvancedFastCaptureModal({
-  isOpen,
+function AdvancedFastCaptureDialog({
   onClose,
   onSuccess,
-}: AdvancedFastCaptureModalProps) {
+}: Omit<AdvancedFastCaptureModalProps, 'isOpen'>) {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'search' | 'recipes'>('search');
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [searchResults, setSearchResults] = useState<FoodSearchItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [selectedFood, setSelectedFood] = useState<any | null>(null);
+  const [selectedFood, setSelectedFood] = useState<FoodSearchItem | null>(null);
 
   // Servings and calculations
-  const [mealType, setMealType] = useState<'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK'>('LUNCH');
+  const [mealType, setMealType] = useState<FastCaptureMealType>('LUNCH');
   const [quantityG, setQuantityG] = useState<number>(100);
   const [servingsCount, setServingsCount] = useState<number>(1);
   const [selectedRecipe, setSelectedRecipe] = useState<PreloadedRecipe | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Debounced live search
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
   useEffect(() => {
-    if (!searchQuery.trim() || activeTab !== 'search') {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+      if (searchAbortRef.current) {
+        searchAbortRef.current.abort();
+        searchAbortRef.current = null;
+      }
+    };
+  }, []);
+
+  const cancelPendingSearch = () => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+      searchAbortRef.current = null;
+    }
+    searchSeqRef.current += 1;
+  };
+
+  const handleSearchQueryChange = (nextQuery: string) => {
+    setSearchQuery(nextQuery);
+    cancelPendingSearch();
+    const seq = searchSeqRef.current;
+    const trimmed = nextQuery.trim();
+
+    if (!trimmed) {
       setSearchResults([]);
+      setIsSearching(false);
       return;
     }
 
-    const timer = setTimeout(async () => {
-      setIsSearching(true);
+    setIsSearching(true);
+    searchTimerRef.current = setTimeout(async () => {
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
       try {
-        const res = await apiClient.get(`/nutrition/food/search?q=${encodeURIComponent(searchQuery)}`);
-        setSearchResults(res.data?.data || res.data || []);
-      } catch (err) {
+        const res = await apiClient.get(`/nutrition/food/search?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
+        if (!isMountedRef.current || controller.signal.aborted || seq !== searchSeqRef.current) {
+          return;
+        }
+        const payload = res.data?.data ?? res.data ?? [];
+        setSearchResults(Array.isArray(payload) ? (payload as FoodSearchItem[]) : []);
+      } catch (err: unknown) {
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          seq !== searchSeqRef.current ||
+          isCanceledError(err)
+        ) {
+          return;
+        }
         console.warn('Errore ricerca alimenti:', err);
       } finally {
-        setIsSearching(false);
+        if (isMountedRef.current && seq === searchSeqRef.current) {
+          if (searchAbortRef.current === controller) {
+            searchAbortRef.current = null;
+          }
+          setIsSearching(false);
+        }
       }
     }, 280);
-
-    return () => clearTimeout(timer);
-  }, [searchQuery, activeTab]);
-
-  if (!isOpen) return null;
+  };
 
   // Calcolo dinamico macro
   let currentCalories = 0;
@@ -178,7 +253,7 @@ export function AdvancedFastCaptureModal({
     setErrorMsg(null);
 
     try {
-      const payload: Record<string, any> = {
+      const payload: FastCaptureLogPayload = {
         loggedAt: new Date().toISOString(),
         mealType,
       };
@@ -210,8 +285,8 @@ export function AdvancedFastCaptureModal({
         onSuccess(`${name} registrato (+${currentCalories} kcal)`);
       }
       onClose();
-    } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || err.message || 'Errore durante la registrazione del pasto.');
+    } catch (err: unknown) {
+      setErrorMsg(getApiErrorMessage(err, 'Errore durante la registrazione del pasto.'));
     } finally {
       setSubmitting(false);
     }
@@ -269,6 +344,9 @@ export function AdvancedFastCaptureModal({
           <button
             type="button"
             onClick={() => {
+              cancelPendingSearch();
+              setIsSearching(false);
+              setSearchResults([]);
               setActiveTab('recipes');
               setErrorMsg(null);
             }}
@@ -297,16 +375,11 @@ export function AdvancedFastCaptureModal({
               Pasto di destinazione
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {[
-                { id: 'BREAKFAST', label: 'Colazione' },
-                { id: 'LUNCH', label: 'Pranzo' },
-                { id: 'DINNER', label: 'Cena' },
-                { id: 'SNACK', label: 'Spuntino' },
-              ].map((m) => (
+              {MEAL_TYPE_OPTIONS.map((m) => (
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => setMealType(m.id as any)}
+                  onClick={() => setMealType(m.id)}
                   className={`py-2 px-3 rounded-xl text-xs font-medium border text-center transition-colors cursor-pointer ${
                     mealType === m.id
                       ? 'border-primary bg-primary/10 text-primary font-semibold'
@@ -330,7 +403,7 @@ export function AdvancedFastCaptureModal({
                   <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => handleSearchQueryChange(e.target.value)}
                     placeholder="Es. Fiocchi di avena, petto di pollo, riso..."
                     className="w-full bg-surface-container-low rounded-xl pl-9 pr-9 py-2.5 text-xs text-on-surface placeholder:text-outline border border-outline-variant focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                   />
@@ -548,5 +621,14 @@ export function AdvancedFastCaptureModal({
       </div>
     </div>
   );
+}
+
+export function AdvancedFastCaptureModal({
+  isOpen,
+  onClose,
+  onSuccess,
+}: AdvancedFastCaptureModalProps) {
+  if (!isOpen) return null;
+  return <AdvancedFastCaptureDialog onClose={onClose} onSuccess={onSuccess} />;
 }
 

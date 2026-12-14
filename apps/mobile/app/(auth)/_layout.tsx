@@ -1,7 +1,6 @@
 import React from 'react';
 import { Stack } from 'expo-router';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const TypedStack: any = Stack;
 
 export default function AuthLayout() {

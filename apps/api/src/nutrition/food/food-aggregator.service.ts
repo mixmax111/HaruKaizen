@@ -155,7 +155,7 @@ export class FoodAggregatorService {
           results.push(
             this.mapLocalToAggregated(persisted, extItem.source, extItem.imageUrl),
           );
-        } catch (error: any) {
+        } catch {
           // If upsert fails (e.g. concurrent conflict), still include in response
           results.push({
             ...extItem,

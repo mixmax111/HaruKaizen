@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Sparkles,
@@ -18,10 +18,19 @@ import { DocumentManager } from '../../components/ai/DocumentManager';
 import { AiSandboxDrafts } from '../../components/ai/AiSandboxDrafts';
 import { GeneratePlanModal } from '../../components/ai/GeneratePlanModal';
 
+interface InsightReport {
+  id: string;
+  reportType: string;
+  timeframeCode: string;
+  coachMessage: string;
+  actionItems?: string[];
+  createdAt: string;
+}
+
 export default function InsightsPage() {
   const { isAdvanced } = useExperienceMode();
-  const [reports, setReports] = useState<any[]>([]);
-  const [activeReport, setActiveReport] = useState<any>(null);
+  const [reports, setReports] = useState<InsightReport[]>([]);
+  const [activeReport, setActiveReport] = useState<InsightReport | null>(null);
   const [generating, setGenerating] = useState(false);
   const [includePhotos, setIncludePhotos] = useState(false);
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
@@ -31,16 +40,33 @@ export default function InsightsPage() {
   const fetchReports = async () => {
     try {
       const res = await apiClient.get('/ai/insights');
-      const data = res.data.data || res.data || [];
+      const raw = res.data?.data ?? res.data ?? [];
+      const data = Array.isArray(raw) ? (raw as InsightReport[]) : [];
       setReports(data);
       if (data.length > 0) setActiveReport(data[0]);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn('Errore recupero report AI:', err);
     }
   };
 
   useEffect(() => {
-    fetchReports();
+    let active = true;
+    apiClient
+      .get('/ai/insights')
+      .then((res) => {
+        if (!active) return;
+        const raw = res.data?.data ?? res.data ?? [];
+        const data = Array.isArray(raw) ? (raw as InsightReport[]) : [];
+        setReports(data);
+        if (data.length > 0) setActiveReport(data[0]);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        console.warn('Errore recupero report AI:', err);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleGenerateOnDemand = async () => {
@@ -50,9 +76,9 @@ export default function InsightsPage() {
         includeProgressPhotos: isAdvanced ? includePhotos : false,
       });
       await fetchReports();
-      setActiveReport(res.data.data || res.data);
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Errore durante la generazione del report.');
+      setActiveReport((res.data?.data ?? res.data) as InsightReport);
+    } catch (err: unknown) {
+      alert(getApiErrorMessage(err, 'Errore durante la generazione del report.'));
     } finally {
       setGenerating(false);
     }

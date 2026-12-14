@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { apiClient } from '../../lib/api';
+import React, { useState, useRef } from 'react';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
 import {
   downloadWorkoutTemplateCsv,
   downloadNutritionTemplateCsv,
@@ -48,16 +48,14 @@ interface ImportSummary {
   createdPlanName?: string;
 }
 
-export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget }: CsvPortabilityModalProps) {
+function CsvPortabilityDialog({
+  onClose,
+  onSuccess,
+  initialTarget,
+}: Omit<CsvPortabilityModalProps, 'isOpen'>) {
   const [tab, setTab] = useState<TabMode>('import');
   const [target, setTarget] = useState<PortabilityTarget>(initialTarget || 'MEASUREMENTS');
   const [strategy, setStrategy] = useState<DuplicateStrategy>('SKIP');
-
-  useEffect(() => {
-    if (initialTarget && isOpen) {
-      setTarget(initialTarget);
-    }
-  }, [initialTarget, isOpen]);
 
   // Import State
   const [csvContent, setCsvContent] = useState('');
@@ -74,8 +72,6 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
   // Export State
   const [exportLoadingTarget, setExportLoadingTarget] = useState<string | null>(null);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
-
-  if (!isOpen) return null;
 
   const clearFileSelection = () => {
     setSelectedFile(null);
@@ -176,8 +172,8 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
       const summary: ImportSummary = response.data?.data || response.data;
       setImportSummary(summary);
       if (onSuccess) onSuccess();
-    } catch (err: any) {
-      setImportError(err.response?.data?.message || err.message || 'Errore durante l\'importazione');
+    } catch (err: unknown) {
+      setImportError(getApiErrorMessage(err, "Errore durante l'importazione"));
     } finally {
       setIsImporting(false);
     }
@@ -219,8 +215,8 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
 
       setExportMessage(`Download avviato con successo: ${filename}`);
       setTimeout(() => setExportMessage(null), 4000);
-    } catch (err: any) {
-      alert(`Errore esportazione: ${err.message || 'Impossibile completare il download'}`);
+    } catch (err: unknown) {
+      alert(`Errore esportazione: ${getApiErrorMessage(err, 'Impossibile completare il download')}`);
     } finally {
       setExportLoadingTarget(null);
     }
@@ -780,5 +776,22 @@ export function CsvPortabilityModal({ isOpen, onClose, onSuccess, initialTarget 
         </div>
       </div>
     </div>
+  );
+}
+
+export function CsvPortabilityModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  initialTarget,
+}: CsvPortabilityModalProps) {
+  if (!isOpen) return null;
+  return (
+    <CsvPortabilityDialog
+      key={initialTarget ?? 'default'}
+      onClose={onClose}
+      onSuccess={onSuccess}
+      initialTarget={initialTarget}
+    />
   );
 }

@@ -100,7 +100,6 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
 
   useEffect(() => {
     if (!targetEndTime) {
-      setSecondsRemaining(0);
       return;
     }
 
@@ -122,17 +121,18 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
     return () => clearInterval(interval);
   }, [targetEndTime, cancelScheduledNotification]);
 
-  const isRunning = Boolean(targetEndTime && secondsRemaining > 0);
+  const activeSecondsRemaining = targetEndTime ? secondsRemaining : 0;
+  const isRunning = Boolean(targetEndTime && activeSecondsRemaining > 0);
   const progress = totalDurationSeconds > 0
-    ? Math.min(1, Math.max(0, (totalDurationSeconds - secondsRemaining) / totalDurationSeconds))
+    ? Math.min(1, Math.max(0, (totalDurationSeconds - activeSecondsRemaining) / totalDurationSeconds))
     : 1;
 
-  const minutes = Math.floor(secondsRemaining / 60);
-  const seconds = secondsRemaining % 60;
+  const minutes = Math.floor(activeSecondsRemaining / 60);
+  const seconds = activeSecondsRemaining % 60;
   const formattedTime = `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
 
   return {
-    secondsRemaining,
+    secondsRemaining: activeSecondsRemaining,
     isRunning,
     progress,
     targetEndTime,

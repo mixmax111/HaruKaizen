@@ -7,9 +7,10 @@ import {
   Param,
   Query,
   UseGuards,
-  Request,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import type { JwtPayload } from '../../auth/strategies/jwt.strategy.js';
 import { FoodService } from './food.service.js';
 import {
   CreateFoodItemDto,
@@ -18,12 +19,16 @@ import {
 } from './dto/create-food-item.dto.js';
 
 @Controller(['food', 'nutrition/food'])
+@UseGuards(JwtAuthGuard)
 export class FoodController {
   constructor(private readonly foodService: FoodService) {}
 
   @Get('barcode/:barcode')
-  getByBarcode(@Param('barcode') barcode: string, @Request() req?: any) {
-    return this.foodService.findByBarcode(barcode, req?.user?.id);
+  getByBarcode(
+    @Param('barcode') barcode: string,
+    @CurrentUser() user?: JwtPayload,
+  ) {
+    return this.foodService.findByBarcode(barcode, user?.sub);
   }
 
   @Get('search')
@@ -32,35 +37,34 @@ export class FoodController {
   }
 
   @Post()
-  @UseGuards(JwtAuthGuard)
-  create(@Request() req: any, @Body() dto: CreateFoodItemDto) {
-    return this.foodService.create(req.user.id, dto);
+  create(@CurrentUser() user: JwtPayload, @Body() dto: CreateFoodItemDto) {
+    return this.foodService.create(user.sub, dto);
   }
 
   @Put(':id/cow')
-  @UseGuards(JwtAuthGuard)
   copyOnWrite(
-    @Request() req: any,
+    @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
-    @Body() dto: UpdateFoodItemDto
+    @Body() dto: UpdateFoodItemDto,
   ) {
-    return this.foodService.copyOnWrite(req.user.id, id, dto);
+    return this.foodService.copyOnWrite(user.sub, id, dto);
   }
 
   @Post(':id/restore')
-  @UseGuards(JwtAuthGuard)
-  restoreOriginal(@Request() req: any, @Param('id') id: string) {
-    return this.foodService.restoreOriginal(req.user.id, id);
+  restoreOriginal(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.foodService.restoreOriginal(user.sub, id);
   }
 
   @Post('sync-reference')
-  @UseGuards(JwtAuthGuard)
-  syncReference(@Request() req: any, @Body() dto: SyncProviderReferenceDto) {
-    return this.foodService.syncProviderReference(req.user.id, dto);
+  syncReference(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: SyncProviderReferenceDto,
+  ) {
+    return this.foodService.syncProviderReference(user.sub, dto);
   }
 
   @Get(':id')
-  getById(@Param('id') id: string, @Request() req?: any) {
-    return this.foodService.findById(id, req?.user?.id);
+  getById(@Param('id') id: string, @CurrentUser() user?: JwtPayload) {
+    return this.foodService.findById(id, user?.sub);
   }
 }

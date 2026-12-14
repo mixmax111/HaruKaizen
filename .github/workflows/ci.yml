@@ -2,9 +2,9 @@ name: HaruKaizen Monorepo CI/CD
 
 on:
   push:
-    branches: [main, develop, 'gym/**']
+    branches: [main, develop, 'gym/**', 'feat/**']
   pull_request:
-    branches: [main, develop, 'gym/**']
+    branches: [main, develop, 'gym/**', 'feat/**']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -72,11 +72,16 @@ jobs:
           DATABASE_URL_TEST: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
         run: npx prisma migrate deploy
 
+      - name: 🗄️ Create Shadow Database (Prisma Diff)
+        run: |
+          node -e "const { Client } = require('pg'); (async () => { const c = new Client({ connectionString: 'postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db' }); await c.connect(); const r = await c.query(\"SELECT 1 FROM pg_database WHERE datname = 'harukaizen_shadow_db'\"); if (r.rowCount === 0) { await c.query('CREATE DATABASE harukaizen_shadow_db'); } await c.end(); })().catch((e) => { console.error(e); process.exit(1); });"
+
       - name: 🔍 Verify Migration Schema Drift (Prisma Diff)
         env:
           PORT: 8002
           DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
           DATABASE_URL_TEST: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+          SHADOW_DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_shadow_db?schema=public
         run: npx prisma migrate diff --from-config-datasource --to-migrations ./prisma/migrations --exit-code
 
       - name: 📦 Build Shared Packages (@harukaizen/shared)
@@ -88,8 +93,26 @@ jobs:
       - name: 🧪 Run Shared Unit Tests (@harukaizen/shared)
         run: npm test --workspace=@harukaizen/shared
 
+      - name: 🧹 Lint Backend API (Oxlint)
+        run: npm run lint --workspace=api
+
+      - name: 🛡️ Typecheck Backend API (TypeScript)
+        run: npx tsc --noEmit -p apps/api/tsconfig.json
+
+      - name: 🧹 Lint Frontend Web (ESLint)
+        run: npm run lint --workspace=web
+
+      - name: 🧹 Lint Mobile App (Expo / ESLint)
+        run: npm run lint --workspace=mobile
+
       - name: 🛡️ Typecheck Mobile App (TypeScript)
         run: npx tsc --noEmit -p apps/mobile/tsconfig.json
+
+      - name: 🛡️ Typecheck Mobile Tests (TypeScript)
+        run: npx tsc --noEmit -p apps/mobile/tsconfig.test.json
+
+      - name: 🧪 Run Mobile Unit Tests (Vitest)
+        run: npm test --workspace=mobile
 
       - name: 📱 Mobile Bundle Export Check (Metro Bundler)
         run: npm run build:bundle --workspace=mobile
@@ -103,13 +126,29 @@ jobs:
           JWT_SECRET: test_jwt_secret_at_least_32_characters_long
           JWT_REFRESH_SECRET: test_refresh_secret_at_least_32_chars
           ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          ALTCHA_HMAC_KEY: test_altcha_hmac_key_local
         run: npm test --workspace=api
+
+      - name: 🧪 Run Vitest E2E Test Suite (Apps API)
+        env:
+          DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+          DATABASE_URL_TEST: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+          REDIS_URL: redis://localhost:6379
+          PORT: 8002
+          JWT_SECRET: test_jwt_secret_at_least_32_characters_long
+          JWT_REFRESH_SECRET: test_refresh_secret_at_least_32_chars
+          ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          ALTCHA_HMAC_KEY: test_altcha_hmac_key_local
+        run: npm run test:e2e --workspace=api
 
       - name: 🏗️ Build Backend API (NestJS)
         run: npm run build --workspace=api
 
       - name: 🌐 Build Frontend Web (Next.js 16 Turbopack Standalone)
         run: npm run build --workspace=web
+
+      - name: 🛡️ Typecheck Frontend Web (TypeScript)
+        run: npx tsc --noEmit -p apps/web/tsconfig.json
 
   docker-build-verification:
     name: Docker Multi-Stage Verification
@@ -139,4 +178,3 @@ jobs:
           file: apps/web/Dockerfile
           push: false
           tags: harukaizen-web:ci-test
-

@@ -143,3 +143,46 @@ apiClient.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+export function isCanceledError(err: unknown): boolean {
+  if (axios.isCancel(err)) return true;
+  if (typeof err === 'object' && err !== null) {
+    const maybeErr = err as { code?: string; name?: string };
+    return (
+      maybeErr.code === 'ERR_CANCELED' ||
+      maybeErr.name === 'CanceledError' ||
+      maybeErr.name === 'AbortError'
+    );
+  }
+  return false;
+}
+
+export function getApiErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybeErr = err as {
+      response?: {
+        data?: {
+          message?: string | string[];
+          error?: { message?: string };
+        };
+      };
+      message?: string;
+    };
+    const nestedError = maybeErr.response?.data?.error?.message;
+    if (typeof nestedError === 'string' && nestedError.trim()) {
+      return nestedError;
+    }
+    const apiMessage = maybeErr.response?.data?.message;
+    if (Array.isArray(apiMessage) && apiMessage.length > 0) {
+      return apiMessage.join(', ');
+    }
+    if (typeof apiMessage === 'string' && apiMessage.trim()) {
+      return apiMessage;
+    }
+    if (typeof maybeErr.message === 'string' && maybeErr.message.trim()) {
+      return maybeErr.message;
+    }
+  }
+  return fallback;
+}
+

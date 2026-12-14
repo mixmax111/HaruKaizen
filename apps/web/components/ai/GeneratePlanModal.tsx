@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
 import {
   X,
   Dumbbell,
@@ -56,8 +56,8 @@ export function GeneratePlanModal({ isOpen, onClose, onSuccess }: Props) {
 
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Errore durante la generazione AI.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore durante la generazione AI.'));
     } finally {
       setLoading(false);
     }

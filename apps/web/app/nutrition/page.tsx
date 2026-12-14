@@ -2,13 +2,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Apple,
   Plus,
   Utensils,
-  Flame,
   UploadCloud,
   Sliders,
   LayoutGrid,
@@ -28,12 +27,95 @@ import { MealSlotsManagerModal } from '../../components/nutrition/MealSlotsManag
 import { NutritionSettingsModal } from '../../components/nutrition/NutritionSettingsModal';
 import { CsvPortabilityModal } from '../../components/portability/CsvPortabilityModal';
 
+interface NutritionLogFoodItem {
+  id?: string;
+  name?: string;
+  brand?: string | null;
+  isUserEdited?: boolean;
+  basedOnId?: string | null;
+}
+
+interface NutritionLogEntry {
+  id: string;
+  entryType?: string;
+  foodItemId?: string | null;
+  customFoodName?: string | null;
+  recipeNameSnapshot?: string | null;
+  quantityG: number;
+  caloriesConsumed: number;
+  proteinConsumed: number;
+  carbsConsumed: number;
+  fatConsumed: number;
+  fiberConsumed?: number | null;
+  recipe?: { name?: string } | null;
+  foodItem?: NutritionLogFoodItem | null;
+}
+
+interface MealSlotSummary {
+  id: string;
+  name: string;
+  slotOrder: number;
+  totals: {
+    calories: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+  };
+  logs?: NutritionLogEntry[];
+}
+
+interface NutritionSummaryData {
+  consumed: {
+    calories: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+    fiber: number;
+    isFiberIncomplete: boolean;
+    fiberDisplay: string;
+    totalEntries: number;
+  };
+  burnedCalories: number;
+  targets: {
+    calories: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+    fiberG: number;
+    targetMode: string;
+    goalType: string;
+    floorAdjustmentApplied?: boolean;
+    advisoryWarnings?: string[];
+    clinicalDisclaimer?: string;
+  };
+  balance: {
+    effectiveTargetCalories: number;
+    netEstimatedBalance?: number | null;
+    estimatedNetBalance?: number | null;
+    calorieBalanceMode: 'SIMPLE' | 'ACTIVE';
+    isBalanceHidden?: boolean;
+    isNetBalanceHidden?: boolean;
+    hiddenReason?: string | null;
+    recoveredBurnedCalories?: number;
+    burnedCaloriesRecovered?: number;
+  };
+  fiberSummary?: {
+    totalFiberG: number;
+    isFiberIncomplete: boolean;
+    displayValue: string;
+    itemsWithFiberCount: number;
+    totalItemsCount: number;
+  };
+  mealSlots?: MealSlotSummary[];
+  unassignedLogs?: NutritionLogEntry[];
+}
+
 export default function NutritionPage() {
   const { isAdvanced } = useExperienceMode();
   const [selectedDate, setSelectedDate] = useState<string>(
     new Date().toISOString().split('T')[0]
   );
-  const [summary, setSummary] = useState<any>(null);
+  const [summary, setSummary] = useState<NutritionSummaryData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const fetchAbortRef = useRef<AbortController | null>(null);
   const fetchSeqRef = useRef(0);
@@ -62,17 +144,17 @@ export default function NutritionPage() {
         signal: controller.signal,
       });
       if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
-      const payload = res.data?.data || res.data;
+      const payload = (res.data?.data ?? res.data) as (NutritionSummaryData & { error?: unknown }) | null;
       if (payload && !payload.error && payload.consumed && payload.balance && payload.targets) {
         setSummary(payload);
       } else {
         setSummary(null);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (
         controller.signal.aborted ||
         seq !== fetchSeqRef.current ||
-        err?.code === 'ERR_CANCELED'
+        isCanceledError(err)
       ) {
         return;
       }
@@ -107,9 +189,9 @@ export default function NutritionPage() {
     if (!confirm('Rimuovere questa voce dal diario?')) return;
     try {
       await apiClient.delete(`/nutrition/logs/${logId}`);
-      fetchNutrition();
-    } catch (err) {
-      alert('Errore durante l\'eliminazione della voce.');
+      void fetchNutrition();
+    } catch (err: unknown) {
+      alert(getApiErrorMessage(err, "Errore durante l'eliminazione della voce."));
     }
   };
 
@@ -117,9 +199,9 @@ export default function NutritionPage() {
     if (!confirm('Ripristinare i valori nutrizionali originali del provider?')) return;
     try {
       await apiClient.post(`/food/${foodItemId}/restore`);
-      fetchNutrition();
-    } catch (err) {
-      alert('Errore durante il ripristino dell\'alimento originale.');
+      void fetchNutrition();
+    } catch (err: unknown) {
+      alert(getApiErrorMessage(err, "Errore durante il ripristino dell'alimento originale."));
     }
   };
 
@@ -133,7 +215,7 @@ export default function NutritionPage() {
     setIsQuickAddOpen(true);
   };
 
-  const mealSlotsList = (summary?.mealSlots || []).map((s: any) => ({
+  const mealSlotsList = (summary?.mealSlots || []).map((s) => ({
     id: s.id,
     name: s.name,
     slotOrder: s.slotOrder,
@@ -253,7 +335,7 @@ export default function NutritionPage() {
 
           {/* Render degli Slot */}
           {summary?.mealSlots && summary.mealSlots.length > 0 ? (
-            summary.mealSlots.map((slot: any) => (
+            summary.mealSlots.map((slot) => (
               <div
                 key={slot.id}
                 className="bg-surface-container-low border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-3 shadow-sm"
@@ -308,9 +390,10 @@ export default function NutritionPage() {
                 {/* Voci registrate in questo slot */}
                 {slot.logs && slot.logs.length > 0 ? (
                   <div className="divide-y divide-outline-variant/60">
-                    {slot.logs.map((log: any) => {
+                    {slot.logs.map((log) => {
                       const isEdited = log.foodItem?.isUserEdited;
                       const hasOriginal = Boolean(log.foodItem?.basedOnId);
+                      const restoreFoodId = log.foodItemId ?? log.foodItem?.id;
                       const displayName =
                         log.entryType === 'RECIPE'
                           ? log.recipeNameSnapshot || log.recipe?.name || 'Ricetta'
@@ -341,10 +424,10 @@ export default function NutritionPage() {
                                   Modificato
                                 </span>
                               )}
-                              {hasOriginal && (
+                              {hasOriginal && restoreFoodId && (
                                 <button
                                   type="button"
-                                  onClick={() => handleRestoreOriginal(log.foodItemId)}
+                                  onClick={() => handleRestoreOriginal(restoreFoodId)}
                                   className="text-[11px] text-on-surface-variant hover:text-on-surface flex items-center gap-1 underline cursor-pointer"
                                   title="Ripristina i valori originali dell'alimento"
                                 >
@@ -410,7 +493,7 @@ export default function NutritionPage() {
                 Voci non assegnate a un pasto
               </h3>
               <div className="divide-y divide-outline-variant/60">
-                {summary.unassignedLogs.map((log: any) => (
+                {summary.unassignedLogs.map((log) => (
                   <div key={log.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                     <span className="text-on-surface">
                       {log.foodItem?.name || log.customFoodName}{' '}

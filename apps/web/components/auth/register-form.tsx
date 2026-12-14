@@ -69,10 +69,10 @@ export function RegisterForm() {
   const router = useRouter();
 
   useEffect(() => {
-    if (!isLoading && user) {
+    if (!isLoading && user && !showSplash && !submitting) {
       router.replace('/dashboard');
     }
-  }, [isLoading, user, router]);
+  }, [isLoading, user, showSplash, submitting, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,9 +158,10 @@ export function RegisterForm() {
       }
 
       // 3. Login nel context senza redirect immediato (delegato a AuthSplashScreen)
-      await login(token, false);
       setShowSplash(true);
+      await login(token, false);
     } catch (err: unknown) {
+      setShowSplash(false);
       const msg = extractErrorMessage(
         err,
         'Registrazione non riuscita. Verifica i dati e riprova.'

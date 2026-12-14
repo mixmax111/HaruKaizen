@@ -25,14 +25,17 @@ async function main() {
     console.log(`- Riferimenti aggiornati:`, res.repointedReferences);
     console.log(`- Pre-check superato: ${res.preCheckPassed}`);
     console.log(`- Indice parziale creato: ${res.indexCreated}`);
-    process.exit(0);
-  } catch (err: any) {
-    console.error('ERRORE CRITICO MIGRAZIONE:', err.message);
-    process.exit(1);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('ERRORE CRITICO MIGRAZIONE:', message);
+    process.exitCode = 1;
   } finally {
     await prisma.$disconnect();
   }
 }
 
-main();
+main().catch((err: unknown) => {
+  console.error(err);
+  process.exitCode = 1;
+});
 

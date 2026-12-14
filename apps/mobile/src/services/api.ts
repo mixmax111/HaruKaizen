@@ -77,12 +77,71 @@ export const getRefreshToken = async (): Promise<string | null> => {
   return getStoredRefreshToken();
 };
 
+export const LOGOUT_REVOCATION_TIMEOUT_MS = 3000;
+
 export const clearAuthTokens = async (): Promise<void> => {
   activeRefreshState = null;
   try {
     await useAuthStore.getState().logout();
   } catch (err) {
     console.warn('[API] Errore rimozione token di autenticazione:', err);
+  }
+};
+
+/**
+ * Revoca il refresh token salvato sul server in modalità CLOUD_PAIRED prima di pulire le credenziali locali.
+ * Usa un timeout breve ed è sempre protetta da try/catch così il logout offline non fallisce mai.
+ */
+export const revokeServerSession = async (
+  refreshTokenOverride?: string | null,
+): Promise<void> => {
+  if (useAuthStore.getState().appMode !== 'CLOUD_PAIRED') {
+    return;
+  }
+
+  try {
+    const storedRefreshToken = await getRefreshToken();
+    const refreshToken =
+      normalizeAuthToken(storedRefreshToken) ??
+      normalizeAuthToken(refreshTokenOverride) ??
+      normalizeAuthToken(useAuthStore.getState().refreshToken);
+
+    await apiClient.post(
+      '/auth/logout',
+      refreshToken ? { refreshToken } : {},
+      { timeout: LOGOUT_REVOCATION_TIMEOUT_MS },
+    );
+  } catch (err) {
+    console.warn('[API] Revoca sessione server ignorata (offline o timeout):', err);
+  }
+};
+
+/**
+ * Logout completo (NEW-02): in CLOUD_PAIRED legge sempre il refreshToken salvato, invia
+ * POST /auth/logout con { refreshToken } e timeout breve prima di chiamare clearAuthTokens().
+ */
+export const logoutSession = async (
+  refreshTokenOverride?: string | null,
+): Promise<void> => {
+  try {
+    await revokeServerSession(refreshTokenOverride);
+  } finally {
+    await clearAuthTokens();
+  }
+};
+
+/**
+ * Passaggio sicuro da CLOUD_PAIRED a STANDALONE: revoca il refresh token sul server prima
+ * di eliminare i token locali e passare in modalità locale.
+ */
+export const disconnectSessionToStandalone = async (options?: {
+  clearPairingIdentity?: boolean;
+}): Promise<void> => {
+  try {
+    await revokeServerSession();
+  } finally {
+    activeRefreshState = null;
+    await useAuthStore.getState().disconnectToStandalone(options);
   }
 };
 

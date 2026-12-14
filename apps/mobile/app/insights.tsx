@@ -178,7 +178,7 @@ export default function InsightsScreen() {
   const [inlineApiKeyInput, setInlineApiKeyInput] = useState('');
   const [isSavingInlineKey, setIsSavingInlineKey] = useState(false);
   const [chatPrompt, setChatPrompt] = useState('');
-  const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const [chatHistory, setChatHistory] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const [isSendingChat, setIsSendingChat] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 

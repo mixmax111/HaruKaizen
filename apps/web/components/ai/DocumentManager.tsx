@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { apiClient } from '../../lib/api';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
 import {
   FileText,
   Trash2,
@@ -47,21 +47,39 @@ export function DocumentManager() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    fetchDocuments();
-  }, []);
-
-  const fetchDocuments = async () => {
+  const fetchDocuments = useCallback(async () => {
     setLoading(true);
     try {
       const res = await apiClient.get('/documents');
-      setDocuments(res.data.data || res.data || []);
-    } catch (err: any) {
+      const raw = res.data?.data ?? res.data ?? [];
+      setDocuments(Array.isArray(raw) ? (raw as DocumentItem[]) : []);
+    } catch (err: unknown) {
       console.warn('Errore recupero documenti:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get('/documents')
+      .then((res) => {
+        if (!active) return;
+        const raw = res.data?.data ?? res.data ?? [];
+        setDocuments(Array.isArray(raw) ? (raw as DocumentItem[]) : []);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        console.warn('Errore recupero documenti:', err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -96,10 +114,10 @@ export function DocumentManager() {
       setCustomTitle('');
       if (fileInputRef.current) fileInputRef.current.value = '';
       await fetchDocuments();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setFeedback({
         type: 'error',
-        message: err.response?.data?.message || 'Errore durante il caricamento o la lettura del documento.',
+        message: getApiErrorMessage(err, 'Errore durante il caricamento o la lettura del documento.'),
       });
     } finally {
       setUploading(false);
@@ -112,7 +130,7 @@ export function DocumentManager() {
       setDocuments((prev) =>
         prev.map((d) => (d.id === id ? { ...d, isActiveInRag: !d.isActiveInRag } : d))
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Errore toggle contesto:', err);
     }
   };
@@ -122,7 +140,7 @@ export function DocumentManager() {
     try {
       await apiClient.delete(`/documents/${id}`);
       setDocuments((prev) => prev.filter((d) => d.id !== id));
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Errore eliminazione documento:', err);
     }
   };
@@ -130,8 +148,8 @@ export function DocumentManager() {
   const handleViewDetails = async (id: string) => {
     try {
       const res = await apiClient.get(`/documents/${id}`);
-      setActiveModalDoc(res.data.data || res.data);
-    } catch (err: any) {
+      setActiveModalDoc((res.data?.data ?? res.data) as DocumentItem);
+    } catch (err: unknown) {
       console.error('Errore caricamento dettaglio documento:', err);
     }
   };

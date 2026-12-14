@@ -260,33 +260,6 @@ export function softDeleteFoodItem(
   );
 }
 
-export interface LocalFoodItemRecord {
-  id: string;
-  clientSideId: string | null;
-  serverId: string | null;
-  name: string;
-  brand: string | null;
-  barcode: string | null;
-  calories100g: number;
-  protein100g: number;
-  carbs100g: number;
-  fat100g: number;
-  fiber100g: number | null;
-  sodium100g: number | null;
-  servingSizeG: number | null;
-  isVerified: boolean;
-  isUserEdited: boolean;
-  basedOnId: string | null;
-  source: string;
-  fetchedAt: string | null;
-  externalId: string | null;
-  syncStatus: string;
-  clientUpdatedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-  deletedAt: string | null;
-}
-
 interface RawSyncFoodRow {
   id: string;
   client_side_id: string | null;

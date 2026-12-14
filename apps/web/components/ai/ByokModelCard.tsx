@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Cpu,
@@ -70,43 +70,43 @@ export function ByokModelCard() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
-    loadSettings();
-  }, []);
+    let active = true;
+    apiClient
+      .get('/settings')
+      .then((res) => {
+        if (!active) return;
+        const data: SettingsData = res.data?.data ?? res.data;
+        if (data) {
+          const prov = data.preferredLlmProvider || 'gemini';
+          setProvider(prov);
+          setHasExistingKey(Boolean(data.hasApiKey));
+          setCustomBaseUrl(data.customLlmBaseUrl || '');
 
-  const loadSettings = async () => {
-    try {
-      const res = await apiClient.get('/settings');
-      const data: SettingsData = res.data.data || res.data;
-      if (data) {
-        const prov = data.preferredLlmProvider || 'gemini';
-        setProvider(prov);
-        setHasExistingKey(Boolean(data.hasApiKey));
-        setCustomBaseUrl(data.customLlmBaseUrl || '');
+          const currentModel = data.preferredLlmModel || '';
+          const presets = MODEL_PRESETS[prov] || MODEL_PRESETS.gemini;
 
-        const currentModel = data.preferredLlmModel || '';
-        const presets = MODEL_PRESETS[prov] || MODEL_PRESETS.gemini;
-
-        if (currentModel === presets.fast) setModelType('fast');
-        else if (currentModel === presets.reasoning) setModelType('reasoning');
-        else if (currentModel === presets.vision) setModelType('vision');
-        else if (currentModel) {
-          setModelType('custom');
-          setCustomModelId(currentModel);
-        } else {
-          setModelType('fast');
+          if (currentModel === presets.fast) setModelType('fast');
+          else if (currentModel === presets.reasoning) setModelType('reasoning');
+          else if (currentModel === presets.vision) setModelType('vision');
+          else if (currentModel) {
+            setModelType('custom');
+            setCustomModelId(currentModel);
+          } else {
+            setModelType('fast');
+          }
         }
-      }
-    } catch (err: any) {
-      console.warn('Impossibile caricare impostazioni AI:', err);
-    }
-  };
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        console.warn('Impossibile caricare impostazioni AI:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleProviderChange = (newProvider: string) => {
     setProvider(newProvider);
-    const presets = MODEL_PRESETS[newProvider] || MODEL_PRESETS.gemini;
-    if (modelType !== 'custom') {
-      // aggiorna con preset corrispondente
-    }
     if (newProvider === 'local_custom' && !customBaseUrl) {
       setCustomBaseUrl('http://localhost:11434/v1');
     }
@@ -146,10 +146,10 @@ export function ByokModelCard() {
         setHasExistingKey(true);
         setApiKey('');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setFeedback({
         type: 'error',
-        message: err.response?.data?.message || 'Errore durante il salvataggio delle impostazioni AI.',
+        message: getApiErrorMessage(err, 'Errore durante il salvataggio delle impostazioni AI.'),
       });
     } finally {
       setSaving(false);

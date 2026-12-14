@@ -2,12 +2,22 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { UploadCloud, CheckCircle2, AlertCircle, FileText, X } from 'lucide-react';
+import { getApiErrorMessage } from '../../lib/api';
+
+export interface SmartImportRow {
+  id: number;
+  day: string;
+  exercise: string;
+  sets: number;
+  reps: string;
+  weight: string;
+}
 
 interface SmartModalProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;
-  onSave: (data: any) => Promise<void>;
+  onSave: (data: SmartImportRow[]) => Promise<void>;
 }
 
 function parseCsvRows(rawText: string): string[][] {
@@ -53,7 +63,7 @@ function parseCsvRows(rawText: string): string[][] {
 
 export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [parsedData, setParsedData] = useState<any[]>([]);
+  const [parsedData, setParsedData] = useState<SmartImportRow[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -97,7 +107,7 @@ export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalP
         return;
       }
 
-      const rows = dataRows.map((parts, idx) => ({
+      const rows: SmartImportRow[] = dataRows.map((parts, idx) => ({
         id: idx,
         day: parts[0] || 'Giorno A',
         exercise: parts[1] || 'Esercizio',
@@ -122,12 +132,8 @@ export function SmartImportModal({ isOpen, onClose, title, onSave }: SmartModalP
     try {
       await onSave(parsedData);
       onClose();
-    } catch (err: any) {
-      setError(
-        err?.response?.data?.message ||
-          err?.message ||
-          'Errore durante il salvataggio della scheda.'
-      );
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore durante il salvataggio della scheda.'));
     } finally {
       setIsSaving(false);
     }

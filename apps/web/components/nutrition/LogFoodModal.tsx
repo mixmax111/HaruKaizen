@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Search,
@@ -10,7 +10,8 @@ import {
   BookOpen,
   Apple,
 } from 'lucide-react';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
+import type { FoodSearchItem, RecipeItem } from '../../lib/nutrition-types';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 
 interface LogFoodModalProps {
@@ -21,23 +22,21 @@ interface LogFoodModalProps {
   onSuccess: () => void;
 }
 
-export function LogFoodModal({
-  isOpen,
+function LogFoodDialog({
   onClose,
   mealSlots,
   defaultMealSlotId,
   onSuccess,
-}: LogFoodModalProps) {
+}: Omit<LogFoodModalProps, 'isOpen'>) {
   const { isAdvanced } = useExperienceMode();
   const [activeTab, setActiveTab] = useState<'FOOD' | 'RECIPES'>('FOOD');
   const [query, setQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [userRecipes, setUserRecipes] = useState<any[]>([]);
-  const [selectedItem, setSelectedItem] = useState<any>(null);
+  const [searchResults, setSearchResults] = useState<FoodSearchItem[]>([]);
+  const [userRecipes, setUserRecipes] = useState<RecipeItem[]>([]);
+  const [selectedFood, setSelectedFood] = useState<FoodSearchItem | null>(null);
+  const [selectedRecipe, setSelectedRecipe] = useState<RecipeItem | null>(null);
   const [isSearching, setIsSearching] = useState(false);
-  const [selectedSlotId, setSelectedSlotId] = useState<string>(
-    defaultMealSlotId || (mealSlots[0]?.id ?? '')
-  );
+  const [manualSlotId, setManualSlotId] = useState<string | null>(null);
 
   // Form stati per alimento singolo
   const [quantityG, setQuantityG] = useState<number>(100);
@@ -58,120 +57,170 @@ export function LogFoodModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Sincronizza selectedSlotId quando il modale si apre o cambiano gli slot/default
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  const selectedSlotId =
+    manualSlotId && mealSlots.some((s) => s.id === manualSlotId)
+      ? manualSlotId
+      : defaultMealSlotId && mealSlots.some((s) => s.id === defaultMealSlotId)
+      ? defaultMealSlotId
+      : mealSlots[0]?.id ?? '';
+
   useEffect(() => {
-    if (!isOpen) return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      setError(null);
-      if (defaultMealSlotId && mealSlots.some((s) => s.id === defaultMealSlotId)) {
-        setSelectedSlotId(defaultMealSlotId);
-      } else {
-        setSelectedSlotId((prev) =>
-          prev && mealSlots.some((s) => s.id === prev)
-            ? prev
-            : mealSlots[0]?.id ?? ''
-        );
-      }
-    });
+    isMountedRef.current = true;
     return () => {
-      cancelled = true;
+      isMountedRef.current = false;
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+      if (searchAbortRef.current) {
+        searchAbortRef.current.abort();
+        searchAbortRef.current = null;
+      }
     };
-  }, [isOpen, defaultMealSlotId, mealSlots]);
+  }, []);
 
   // Carica le ricette dell'utente quando si apre la tab Ricette
   useEffect(() => {
-    if (activeTab === 'RECIPES' && isOpen) {
-      apiClient.get('/nutrition/recipes')
-        .then((res) => {
-          const payload = res.data?.data ?? res.data ?? [];
-          setUserRecipes(Array.isArray(payload) ? payload : []);
-        })
-        .catch(() => {});
+    if (activeTab !== 'RECIPES') return;
+    let active = true;
+    apiClient
+      .get('/nutrition/recipes')
+      .then((res) => {
+        if (!active) return;
+        const payload = res.data?.data ?? res.data ?? [];
+        setUserRecipes(Array.isArray(payload) ? (payload as RecipeItem[]) : []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeTab]);
+
+  const cancelPendingSearch = () => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
     }
-  }, [activeTab, isOpen]);
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+      searchAbortRef.current = null;
+    }
+    searchSeqRef.current += 1;
+  };
 
   // Debounced search per alimenti (350ms)
-  useEffect(() => {
-    if (activeTab !== 'FOOD') return;
-    if (!query.trim() || query.length < 2) {
+  const handleQueryChange = (nextQuery: string) => {
+    setQuery(nextQuery);
+    cancelPendingSearch();
+    const seq = searchSeqRef.current;
+    const trimmed = nextQuery.trim();
+
+    if (!trimmed || trimmed.length < 2) {
       setSearchResults([]);
+      setIsSearching(false);
       return;
     }
 
-    const timer = setTimeout(async () => {
-      setIsSearching(true);
+    setIsSearching(true);
+    searchTimerRef.current = setTimeout(async () => {
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
       try {
-        const res = await apiClient.get(`/food/search?q=${encodeURIComponent(query)}`);
-        setSearchResults(res.data.data || res.data || []);
-      } catch (err) {
-        // Ignore search errors
+        const res = await apiClient.get(`/food/search?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
+        if (!isMountedRef.current || controller.signal.aborted || seq !== searchSeqRef.current) {
+          return;
+        }
+        const payload = res.data?.data ?? res.data ?? [];
+        setSearchResults(Array.isArray(payload) ? (payload as FoodSearchItem[]) : []);
+      } catch (err: unknown) {
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          seq !== searchSeqRef.current ||
+          isCanceledError(err)
+        ) {
+          return;
+        }
       } finally {
-        setIsSearching(false);
+        if (isMountedRef.current && seq === searchSeqRef.current) {
+          if (searchAbortRef.current === controller) {
+            searchAbortRef.current = null;
+          }
+          setIsSearching(false);
+        }
       }
     }, 350);
+  };
 
-    return () => clearTimeout(timer);
-  }, [query, activeTab]);
-
-  if (!isOpen) return null;
-
-  const handleSelectItem = (item: any) => {
-    setSelectedItem(item);
+  const handleSelectFood = (item: FoodSearchItem) => {
+    setSelectedFood(item);
+    setSelectedRecipe(null);
     setIsEditingCow(false);
-    if (activeTab === 'FOOD') {
-      setEditCalories(item.calories100g ?? item.kcalPer100g ?? 0);
-      setEditProtein(item.protein100g ?? item.proteinPer100g ?? 0);
-      setEditCarbs(item.carbs100g ?? item.carbsPer100g ?? 0);
-      setEditFat(item.fat100g ?? item.fatPer100g ?? 0);
-      setEditFiber(item.fiber100g ?? item.fiberPer100g ?? '');
-    }
+    setEditCalories(item.calories100g ?? item.kcalPer100g ?? 0);
+    setEditProtein(item.protein100g ?? item.proteinPer100g ?? 0);
+    setEditCarbs(item.carbs100g ?? item.carbsPer100g ?? 0);
+    setEditFat(item.fat100g ?? item.fatPer100g ?? 0);
+    setEditFiber(item.fiber100g ?? item.fiberPer100g ?? '');
+  };
+
+  const handleSelectRecipe = (recipe: RecipeItem) => {
+    setSelectedRecipe(recipe);
+    setSelectedFood(null);
+    setIsEditingCow(false);
   };
 
   const handleApplyCow = async () => {
-    if (!selectedItem) return;
+    if (!selectedFood?.id) return;
     setIsSubmitting(true);
     setError(null);
     try {
-      const res = await apiClient.put(`/food/${selectedItem.id}/cow`, {
+      const res = await apiClient.put(`/food/${selectedFood.id}/cow`, {
         calories100g: Number(editCalories),
         protein100g: Number(editProtein),
         carbs100g: Number(editCarbs),
         fat100g: Number(editFat),
         fiber100g: editFiber !== '' ? Number(editFiber) : null,
       });
-      const updated =
+      const updated = (
         res.data?.data?.data ??
         res.data?.data?.winner ??
         res.data?.data ??
-        res.data;
-      setSelectedItem(updated);
+        res.data
+      ) as FoodSearchItem;
+      setSelectedFood(updated);
       setIsEditingCow(false);
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Errore salvataggio modifica alimento.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore salvataggio modifica alimento.'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleLog = async () => {
-    if (!selectedItem) return;
+    if (activeTab === 'FOOD' && !selectedFood) return;
+    if (activeTab === 'RECIPES' && !selectedRecipe) return;
     setIsSubmitting(true);
     setError(null);
 
     try {
-      if (activeTab === 'FOOD') {
+      if (activeTab === 'FOOD' && selectedFood) {
         await apiClient.post('/nutrition/logs', {
           entryType: 'FOOD_ITEM',
-          foodItemId: selectedItem.id,
+          foodItemId: selectedFood.id,
           mealSlotId: selectedSlotId || undefined,
           quantityG: Number(quantityG),
           loggedAt: new Date().toISOString(),
         });
-      } else {
+      } else if (selectedRecipe) {
         await apiClient.post('/nutrition/recipes/log', {
-          recipeId: selectedItem.id,
+          recipeId: selectedRecipe.id,
           mealSlotId: selectedSlotId || undefined,
           portionType,
           portionValue: Number(portionValue),
@@ -182,12 +231,16 @@ export function LogFoodModal({
 
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Errore durante la registrazione nel diario.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore durante la registrazione nel diario.'));
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  const hasSelectedItem =
+    (activeTab === 'FOOD' && selectedFood !== null) ||
+    (activeTab === 'RECIPES' && selectedRecipe !== null);
 
   return (
     <div
@@ -205,7 +258,8 @@ export function LogFoodModal({
               type="button"
               onClick={() => {
                 setActiveTab('FOOD');
-                setSelectedItem(null);
+                setSelectedFood(null);
+                setSelectedRecipe(null);
               }}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                 activeTab === 'FOOD'
@@ -219,8 +273,11 @@ export function LogFoodModal({
             <button
               type="button"
               onClick={() => {
+                cancelPendingSearch();
+                setIsSearching(false);
                 setActiveTab('RECIPES');
-                setSelectedItem(null);
+                setSelectedFood(null);
+                setSelectedRecipe(null);
               }}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                 activeTab === 'RECIPES'
@@ -256,7 +313,7 @@ export function LogFoodModal({
               type="text"
               placeholder="Cerca un alimento per nome o marca..."
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => handleQueryChange(e.target.value)}
               className="w-full bg-surface-container-low border border-outline-variant rounded-xl pl-10 pr-10 py-2.5 text-xs text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
             {isSearching && (
@@ -266,13 +323,13 @@ export function LogFoodModal({
         )}
 
         {/* Lista Risultati Alimenti */}
-        {activeTab === 'FOOD' && !selectedItem && (
+        {activeTab === 'FOOD' && !selectedFood && (
           <div className="border border-outline-variant bg-surface-container-low rounded-xl divide-y divide-outline-variant/60 max-h-56 overflow-y-auto">
             {searchResults.length > 0 ? (
               searchResults.map((food) => (
                 <div
-                  key={food.id}
-                  onClick={() => handleSelectItem(food)}
+                  key={food.id ?? food.barcode ?? food.name}
+                  onClick={() => handleSelectFood(food)}
                   className="p-3 text-xs flex justify-between items-center gap-3 cursor-pointer hover:bg-surface-container-high/50 transition-colors"
                 >
                   <div className="min-w-0">
@@ -290,7 +347,7 @@ export function LogFoodModal({
                   </div>
                   <div className="text-right shrink-0 tabular-nums">
                     <span className="font-semibold text-primary">
-                      {food.calories100g ?? food.kcalPer100g} kcal
+                      {food.calories100g ?? food.kcalPer100g ?? 0} kcal
                     </span>
                     <p className="text-[11px] text-on-surface-variant">per 100g</p>
                   </div>
@@ -305,13 +362,14 @@ export function LogFoodModal({
         )}
 
         {/* Lista Ricette */}
-        {activeTab === 'RECIPES' && !selectedItem && (
+        {activeTab === 'RECIPES' && !selectedRecipe && (
           <div className="border border-outline-variant bg-surface-container-low rounded-xl divide-y divide-outline-variant/60 max-h-56 overflow-y-auto">
             {userRecipes.length > 0 ? (
               userRecipes.map((rec) => {
                 const perServing = rec.calculation?.perServing ?? rec.perServing;
                 const per100g = rec.calculation?.per100g ?? rec.per100g;
                 const ingredientCount =
+                  rec.ingredientsCount ??
                   rec.ingredients?.length ??
                   rec.calculation?.ingredients?.length ??
                   rec._count?.ingredients ??
@@ -319,7 +377,7 @@ export function LogFoodModal({
                 return (
                   <div
                     key={rec.id}
-                    onClick={() => handleSelectItem(rec)}
+                    onClick={() => handleSelectRecipe(rec)}
                     className="p-3 text-xs flex justify-between items-center gap-3 cursor-pointer hover:bg-surface-container-high/50 transition-colors"
                   >
                     <div className="min-w-0">
@@ -347,15 +405,15 @@ export function LogFoodModal({
         )}
 
         {/* Dettagli Alimento Selezionato e Configurazione Log */}
-        {selectedItem && activeTab === 'FOOD' && (
+        {selectedFood && activeTab === 'FOOD' && (
           <div className="bg-surface-container-low border border-primary/30 p-4 rounded-xl flex flex-col gap-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <h4 className="text-sm font-semibold text-primary">{selectedItem.name}</h4>
+                <h4 className="text-sm font-semibold text-primary">{selectedFood.name}</h4>
                 <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums">
-                  P: {selectedItem.protein100g ?? selectedItem.proteinPer100g}g • C:{' '}
-                  {selectedItem.carbs100g ?? selectedItem.carbsPer100g}g • G:{' '}
-                  {selectedItem.fat100g ?? selectedItem.fatPer100g}g (per 100g)
+                  P: {selectedFood.protein100g ?? selectedFood.proteinPer100g ?? 0}g • C:{' '}
+                  {selectedFood.carbs100g ?? selectedFood.carbsPer100g ?? 0}g • G:{' '}
+                  {selectedFood.fat100g ?? selectedFood.fatPer100g ?? 0}g (per 100g)
                 </p>
               </div>
               <button
@@ -453,7 +511,7 @@ export function LogFoodModal({
                 <label className="block text-on-surface-variant text-xs mb-1 font-medium">Pasto</label>
                 <select
                   value={selectedSlotId}
-                  onChange={(e) => setSelectedSlotId(e.target.value)}
+                  onChange={(e) => setManualSlotId(e.target.value)}
                   className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-xs text-on-surface focus:outline-none focus:border-primary"
                 >
                   {mealSlots.map((slot) => (
@@ -468,13 +526,13 @@ export function LogFoodModal({
         )}
 
         {/* Dettagli Ricetta Selezionata e Configurazione Log */}
-        {selectedItem && activeTab === 'RECIPES' && (() => {
+        {selectedRecipe && activeTab === 'RECIPES' && (() => {
           const selectedPerServing =
-            selectedItem.calculation?.perServing ?? selectedItem.perServing;
+            selectedRecipe.calculation?.perServing ?? selectedRecipe.perServing;
           return (
           <div className="bg-surface-container-low border border-primary/30 p-4 rounded-xl flex flex-col gap-3 text-xs">
             <div>
-              <h4 className="text-sm font-semibold text-primary">{selectedItem.name}</h4>
+              <h4 className="text-sm font-semibold text-primary">{selectedRecipe.name}</h4>
               <p className="text-on-surface-variant mt-0.5 tabular-nums">
                 Valori per porzione:{' '}
                 <b className="text-on-surface">{Math.round(selectedPerServing?.calories ?? 0)} kcal</b> (P:{' '}
@@ -506,12 +564,12 @@ export function LogFoodModal({
                 <label className="block text-on-surface-variant mb-1 font-medium">Tipo Quantità</label>
                 <select
                   value={portionType}
-                  onChange={(e) => setPortionType(e.target.value as any)}
+                  onChange={(e) => setPortionType(e.target.value as 'SERVING' | 'FRACTION' | 'GRAMS')}
                   className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface focus:outline-none focus:border-primary"
                 >
                   <option value="SERVING">Numero Porzioni</option>
                   <option value="FRACTION">Frazione Ricetta (es. 0.5)</option>
-                  {selectedItem.finishedWeightG && <option value="GRAMS">Grammi peso cotto</option>}
+                  {selectedRecipe.finishedWeightG && <option value="GRAMS">Grammi peso cotto</option>}
                 </select>
               </div>
             </div>
@@ -533,7 +591,7 @@ export function LogFoodModal({
                 <label className="block text-on-surface-variant mb-1 font-medium">Pasto</label>
                 <select
                   value={selectedSlotId}
-                  onChange={(e) => setSelectedSlotId(e.target.value)}
+                  onChange={(e) => setManualSlotId(e.target.value)}
                   className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface focus:outline-none focus:border-primary"
                 >
                   {mealSlots.map((slot) => (
@@ -549,10 +607,13 @@ export function LogFoodModal({
         })()}
 
         <div className="pt-3 border-t border-outline-variant flex flex-wrap justify-between items-center gap-2">
-          {selectedItem ? (
+          {hasSelectedItem ? (
             <button
               type="button"
-              onClick={() => setSelectedItem(null)}
+              onClick={() => {
+                setSelectedFood(null);
+                setSelectedRecipe(null);
+              }}
               className="text-xs text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
             >
               ← Torna alla lista
@@ -569,7 +630,7 @@ export function LogFoodModal({
             >
               Annulla
             </button>
-            {selectedItem && (
+            {hasSelectedItem && (
               <button
                 type="button"
                 onClick={handleLog}
@@ -584,6 +645,25 @@ export function LogFoodModal({
         </div>
       </div>
     </div>
+  );
+}
+
+export function LogFoodModal({
+  isOpen,
+  onClose,
+  mealSlots,
+  defaultMealSlotId,
+  onSuccess,
+}: LogFoodModalProps) {
+  if (!isOpen) return null;
+  return (
+    <LogFoodDialog
+      key={defaultMealSlotId ?? 'default'}
+      onClose={onClose}
+      mealSlots={mealSlots}
+      defaultMealSlotId={defaultMealSlotId}
+      onSuccess={onSuccess}
+    />
   );
 }
 

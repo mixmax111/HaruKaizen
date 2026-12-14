@@ -19,20 +19,23 @@ function rightRotate(v: number, n: number): number {
 }
 
 const w = new Uint32Array(64);
+const textEncoder = new TextEncoder();
 
-export function sha256(ascii: string): string {
+export function sha256(input: string): string {
   let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
   let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
 
-  const len = ascii.length;
+  const bytes = textEncoder.encode(input);
+  const len = bytes.length;
   const bitLen = len * 8;
-  const words: number[] = [];
+  const blockCount = (((len + 8) >> 6) + 1) * 16;
+  const words = new Uint32Array(blockCount);
   for (let i = 0; i < len; i++) {
-    words[i >> 2] |= (ascii.charCodeAt(i) & 0xff) << ((3 - (i % 4)) * 8);
+    words[i >> 2] |= bytes[i] << ((3 - (i % 4)) * 8);
   }
   words[len >> 2] |= 0x80 << ((3 - (len % 4)) * 8);
-  const blockCount = (((len + 8) >> 6) + 1) * 16;
-  words[blockCount - 1] = bitLen;
+  words[blockCount - 2] = Math.floor(bitLen / 0x100000000);
+  words[blockCount - 1] = bitLen >>> 0;
 
   for (let j = 0; j < blockCount; j += 16) {
     for (let i = 0; i < 16; i++) {
@@ -83,23 +86,29 @@ export function sha256(ascii: string): string {
 }
 
 export function toBase64(str: string): string {
+  const bytes = textEncoder.encode(str);
   if (typeof btoa !== 'undefined') {
-    return btoa(str);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
   }
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
   let output = '';
-  for (let i = 0; i < str.length; i += 3) {
-    const b0 = str.charCodeAt(i);
-    const b1 = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
-    const b2 = i + 2 < str.length ? str.charCodeAt(i + 2) : 0;
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
     const enc1 = b0 >> 2;
     const enc2 = ((b0 & 3) << 4) | (b1 >> 4);
     let enc3 = ((b1 & 15) << 2) | (b2 >> 6);
     let enc4 = b2 & 63;
-    if (i + 1 >= str.length) {
+    if (i + 1 >= bytes.length) {
       enc3 = 64;
       enc4 = 64;
-    } else if (i + 2 >= str.length) {
+    } else if (i + 2 >= bytes.length) {
       enc4 = 64;
     }
     output +=

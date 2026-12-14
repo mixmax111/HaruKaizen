@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, Zap, Loader2 } from 'lucide-react';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 
 interface QuickAddModalProps {
@@ -88,8 +88,8 @@ export function QuickAddModal({
       setFiber('');
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Errore durante la registrazione rapida.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore durante la registrazione rapida.'));
     } finally {
       setIsSubmitting(false);
     }

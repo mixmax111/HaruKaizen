@@ -119,7 +119,8 @@ describe('Conta Calorie PURO — Integration Test Suite', () => {
       });
 
       expect(res.status).toBe('APPLIED');
-      expect(res.data.name).toBe('Spuntini (1)');
+      expect(res.data).toBeDefined();
+      expect(res.data!.name).toBe('Spuntini (1)');
     });
 
     it('impedisce l\'eliminazione di uno slot con log collegati se non è fornito uno slot di fallback', async () => {
@@ -204,7 +205,8 @@ describe('Conta Calorie PURO — Integration Test Suite', () => {
       });
 
       expect(cowRes.status).toBe('APPLIED');
-      const userCopy = cowRes.data;
+      expect(cowRes.data).toBeDefined();
+      const userCopy = cowRes.data!;
 
       // La copia privata appartiene all'utente e referenzia l'originale
       expect(userCopy.id).not.toBe(globalFood.id);
@@ -238,12 +240,14 @@ describe('Conta Calorie PURO — Integration Test Suite', () => {
         calories100g: 110,
       });
 
-      const restoreRes = await foodService.restoreOriginal(testUserId, cowRes.data.id);
+      expect(cowRes.data).toBeDefined();
+      const cowCopyId = cowRes.data!.id;
+      const restoreRes = await foodService.restoreOriginal(testUserId, cowCopyId);
       expect(restoreRes.success).toBe(true);
       expect(restoreRes.restoredOriginal.id).toBe(globalFood.id);
 
       // Copia utente cancellata logicamente
-      const deletedCopy = await prisma.foodItem.findUniqueOrThrow({ where: { id: cowRes.data.id } });
+      const deletedCopy = await prisma.foodItem.findUniqueOrThrow({ where: { id: cowCopyId } });
       expect(deletedCopy.deletedAt).not.toBeNull();
     });
 
@@ -305,8 +309,9 @@ describe('Conta Calorie PURO — Integration Test Suite', () => {
         fat100g: 5,
       });
 
-      expect(createRes.data.userId).toBe(testUserId);
-      expect(createRes.data.userId).not.toBeNull();
+      expect(createRes.data).toBeDefined();
+      expect(createRes.data!.userId).toBe(testUserId);
+      expect(createRes.data!.userId).not.toBeNull();
 
       // 2. Modifica di un alimento globale da parte di un client crea una copia CoW e non modifica la riga globale
       const globalRow = await prisma.foodItem.create({
@@ -324,8 +329,9 @@ describe('Conta Calorie PURO — Integration Test Suite', () => {
         calories100g: 150,
       });
 
-      expect(modifyRes.data.id).not.toBe(globalRow.id);
-      expect(modifyRes.data.userId).toBe(testUserId);
+      expect(modifyRes.data).toBeDefined();
+      expect(modifyRes.data!.id).not.toBe(globalRow.id);
+      expect(modifyRes.data!.userId).toBe(testUserId);
 
       const unchangedGlobal = await prisma.foodItem.findUniqueOrThrow({ where: { id: globalRow.id } });
       expect(unchangedGlobal.userId).toBeNull();
@@ -369,7 +375,8 @@ describe('Conta Calorie PURO — Integration Test Suite', () => {
       });
 
       expect(recipeRes.status).toBe('APPLIED');
-      const recipe = recipeRes.data;
+      expect(recipeRes.data).toBeDefined();
+      const recipe = recipeRes.data!;
       expect(recipe.ingredients).toHaveLength(2);
 
       // Totale pasta (150g): 525 kcal, Tonno (100g): 100 kcal -> Totale: 625 kcal

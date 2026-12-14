@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { apiClient } from '../../lib/api';
+import React, { useState, useEffect, useCallback } from 'react';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
 import {
   Layers,
   Dumbbell,
@@ -83,23 +83,47 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
   const [promotingId, setPromotingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchDrafts();
-  }, []);
-
-  const fetchDrafts = async () => {
+  const fetchDrafts = useCallback(async () => {
     setLoading(true);
     try {
       const res = await apiClient.get('/ai/sandbox-drafts');
-      const data = res.data.data || res.data || {};
+      const data = (res.data?.data ?? res.data ?? {}) as {
+        workoutDrafts?: WorkoutDraft[];
+        dietDrafts?: DietDraft[];
+      };
       setWorkoutDrafts(data.workoutDrafts || []);
       setDietDrafts(data.dietDrafts || []);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn('Errore caricamento bozze:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get('/ai/sandbox-drafts')
+      .then((res) => {
+        if (!active) return;
+        const data = (res.data?.data ?? res.data ?? {}) as {
+          workoutDrafts?: WorkoutDraft[];
+          dietDrafts?: DietDraft[];
+        };
+        setWorkoutDrafts(data.workoutDrafts || []);
+        setDietDrafts(data.dietDrafts || []);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        console.warn('Errore caricamento bozze:', err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handlePromoteWorkout = async (id: string) => {
     if (!confirm('Vuoi attivare questa bozza come scheda di allenamento?')) return;
@@ -110,8 +134,8 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
       setStatusMessage('Scheda di allenamento attivata con successo!');
       await fetchDrafts();
       if (onRefreshNeeded) onRefreshNeeded();
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Errore durante l\'attivazione del piano.');
+    } catch (err: unknown) {
+      alert(getApiErrorMessage(err, "Errore durante l'attivazione del piano."));
     } finally {
       setPromotingId(null);
     }
@@ -126,8 +150,8 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
       setStatusMessage('Piano alimentare attivato con successo!');
       await fetchDrafts();
       if (onRefreshNeeded) onRefreshNeeded();
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Errore durante l\'attivazione del piano.');
+    } catch (err: unknown) {
+      alert(getApiErrorMessage(err, "Errore durante l'attivazione del piano."));
     } finally {
       setPromotingId(null);
     }

@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AiSandboxService } from './ai-sandbox.service.js';
 import { RecordOrigin } from '@harukaizen/shared';
-import type { AiGeneratedWorkoutPlan, AiGeneratedDietPlan } from './ai-plan.schema.js';
+import {
+  AiGeneratedWorkoutPlanSchema,
+  type AiGeneratedWorkoutPlan,
+  type AiGeneratedDietPlan,
+} from './ai-plan.schema.js';
 
 describe('AiSandboxService', () => {
   let service: AiSandboxService;
@@ -332,6 +336,67 @@ describe('AiSandboxService', () => {
 
     const safeCheck = mockPromptBuilder.evaluateClinicalGuardrails({ sex: 'M', targetKcal: 1800 });
     expect(safeCheck.requiresClinicalWarning).toBe(false);
+  });
+
+  it('preserves zero weightTargetKg (0kg bodyweight) and zero restSeconds (0s superset) and enforces .min(0) in schema (03b-08)', async () => {
+    mockTx.exercise.findFirst.mockResolvedValue({ id: 'ex-dip', name: 'Dip alle Parallele' });
+    mockTx.workoutDayExercise.create.mockClear();
+
+    const parsedPlan = AiGeneratedWorkoutPlanSchema.parse({
+      name: 'Superset Bodyweight',
+      description: 'Circuit senza recupero',
+      aiReasoning: 'Densità alta',
+      days: [
+        {
+          name: 'Day 1',
+          dayOrder: 1,
+          exercises: [
+            {
+              exerciseName: 'Dip alle Parallele',
+              category: 'CHEST',
+              sets: 3,
+              repsTarget: '12',
+              weightTargetKg: 0,
+              rpeTarget: 8,
+              restSeconds: 0,
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(parsedPlan.days[0].exercises[0].weightTargetKg).toBe(0);
+    expect(parsedPlan.days[0].exercises[0].restSeconds).toBe(0);
+
+    expect(() =>
+      AiGeneratedWorkoutPlanSchema.parse({
+        ...parsedPlan,
+        days: [
+          {
+            name: 'Day 1',
+            dayOrder: 1,
+            exercises: [
+              {
+                exerciseName: 'Dip alle Parallele',
+                category: 'CHEST',
+                sets: 3,
+                repsTarget: '12',
+                restSeconds: -10,
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow();
+
+    await service.createIsolatedWorkoutPlan('user-123', parsedPlan);
+
+    expect(mockTx.workoutDayExercise.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        weightTarget: '0kg',
+        restSeconds: 0,
+      }),
+    });
   });
 });
 

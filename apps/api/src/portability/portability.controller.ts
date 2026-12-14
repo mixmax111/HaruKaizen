@@ -12,7 +12,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { PortabilityService } from './portability.service.js';
-import { ImportCsvDto, ExportQueryDto, PortabilityTarget, DuplicateStrategy } from './dto/import-export.dto.js';
+import { ImportCsvDto, ExportQueryDto, DuplicateStrategy } from './dto/import-export.dto.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy.js';
 import type { UploadedFileDto } from '../media/dto/uploaded-file.interface.js';

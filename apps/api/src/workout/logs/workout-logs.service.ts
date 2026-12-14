@@ -8,7 +8,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { StartWorkoutLogDto, AddLogExerciseDto, AddLogSetDto, FinishWorkoutLogDto } from './dto/workout-log.dto.js';
 import { mapPublicWorkoutPlan } from '../plans/dto/public-workout-plan.dto.js';
-import { SetType, calculateAge, getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
+import { getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
 import { calculateWorkoutExpenditure, BiomechanicalSetInput } from '../expenditure/biomechanical-expenditure.js';
 
 @Injectable()

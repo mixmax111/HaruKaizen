@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, ChefHat, Plus, Trash2, Loader2, AlertCircle, Search } from 'lucide-react';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
+import type { FoodSearchItem } from '../../lib/nutrition-types';
 
 interface CreateRecipeModalProps {
   isOpen: boolean;
@@ -11,62 +12,143 @@ interface CreateRecipeModalProps {
 }
 
 interface IngredientRow {
-  foodItemId?: string;
+  foodItemId: string;
   name: string;
   quantity: number;
   unit: 'g' | 'ml' | 'serving' | 'piece';
 }
 
-export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeModalProps) {
+function CreateRecipeDialog({
+  onClose,
+  onSuccess,
+}: Omit<CreateRecipeModalProps, 'isOpen'>) {
   const [name, setName] = useState('');
   const [defaultServings, setDefaultServings] = useState<number>(1);
   const [finishedWeightG, setFinishedWeightG] = useState<string>('');
   const [notes, setNotes] = useState('');
   const [ingredients, setIngredients] = useState<IngredientRow[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [searchResults, setSearchResults] = useState<FoodSearchItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
 
-  const handleSearch = async (query: string) => {
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+      if (searchAbortRef.current) {
+        searchAbortRef.current.abort();
+        searchAbortRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleSearch = (query: string) => {
     setSearchQuery(query);
-    if (!query.trim() || query.length < 2) {
+
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+      searchAbortRef.current = null;
+    }
+
+    const seq = ++searchSeqRef.current;
+    const trimmed = query.trim();
+
+    if (trimmed.length < 2) {
       setSearchResults([]);
+      setIsSearching(false);
       return;
     }
+
     setIsSearching(true);
-    try {
-      const res = await apiClient.get(`/food/search?q=${encodeURIComponent(query)}`);
-      setSearchResults(res.data.data || res.data || []);
-    } catch (e) {
-      // Ignore search errors
-    } finally {
-      setIsSearching(false);
-    }
+    searchTimerRef.current = setTimeout(async () => {
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+
+      try {
+        const res = await apiClient.get(`/food/search?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
+        if (!isMountedRef.current || controller.signal.aborted || seq !== searchSeqRef.current) {
+          return;
+        }
+        const payload = res.data?.data ?? res.data ?? [];
+        setSearchResults(Array.isArray(payload) ? (payload as FoodSearchItem[]) : []);
+      } catch (err: unknown) {
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          seq !== searchSeqRef.current ||
+          isCanceledError(err)
+        ) {
+          return;
+        }
+        setSearchResults([]);
+      } finally {
+        if (isMountedRef.current && seq === searchSeqRef.current) {
+          if (searchAbortRef.current === controller) {
+            searchAbortRef.current = null;
+          }
+          setIsSearching(false);
+        }
+      }
+    }, 280);
   };
 
-  const addIngredientFromFood = (food: any) => {
+  const addIngredientFromFood = (food: FoodSearchItem) => {
+    if (!food.id) {
+      setError('Questo alimento non ha un identificativo valido nel catalogo.');
+      return;
+    }
+
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+      searchAbortRef.current = null;
+    }
+    searchSeqRef.current += 1;
+
     setIngredients((prev) => [
       ...prev,
       {
-        foodItemId: food.id,
+        foodItemId: food.id as string,
         name: food.name,
         quantity: 100,
         unit: 'g',
       },
     ]);
+    setIsSearching(false);
     setSearchQuery('');
     setSearchResults([]);
+    setError(null);
   };
 
   const removeIngredient = (index: number) => {
     setIngredients((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const updateIngredient = (index: number, field: keyof IngredientRow, value: any) => {
+  const updateIngredient = <K extends keyof IngredientRow>(
+    index: number,
+    field: K,
+    value: IngredientRow[K]
+  ) => {
     setIngredients((prev) =>
       prev.map((row, i) => (i === index ? { ...row, [field]: value } : row))
     );
@@ -82,6 +164,10 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
       setError('Aggiungi almeno un ingrediente alla ricetta.');
       return;
     }
+    if (ingredients.some((ing) => !ing.foodItemId.trim() || !Number.isFinite(Number(ing.quantity)) || Number(ing.quantity) <= 0)) {
+      setError('Ogni ingrediente deve essere selezionato dal catalogo con una quantità positiva.');
+      return;
+    }
 
     setIsSubmitting(true);
     setError(null);
@@ -94,7 +180,6 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
         notes: notes.trim() || undefined,
         ingredients: ingredients.map((ing) => ({
           foodItemId: ing.foodItemId,
-          customFoodName: ing.foodItemId ? undefined : ing.name,
           quantity: Number(ing.quantity),
           unit: ing.unit,
         })),
@@ -102,8 +187,8 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
 
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Errore durante la creazione della ricetta.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore durante la creazione della ricetta.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -216,13 +301,13 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
                 <div className="absolute left-0 right-0 top-full mt-1 bg-surface-container-low border border-outline-variant rounded-xl max-h-40 overflow-y-auto z-10 shadow-lg divide-y divide-outline-variant/60">
                   {searchResults.map((food) => (
                     <div
-                      key={food.id}
+                      key={food.id ?? food.barcode ?? food.name}
                       onClick={() => addIngredientFromFood(food)}
                       className="p-2.5 hover:bg-surface-container-high/60 cursor-pointer flex justify-between items-center gap-2 text-xs transition-colors"
                     >
                       <span className="font-medium text-on-surface truncate">{food.name}</span>
                       <span className="text-[11px] text-on-surface-variant tabular-nums shrink-0">
-                        {food.calories100g ?? food.kcalPer100g} kcal/100g
+                        {food.calories100g ?? food.kcalPer100g ?? 0} kcal/100g
                       </span>
                     </div>
                   ))}
@@ -234,7 +319,7 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
             <div className="space-y-2 mt-2">
               {ingredients.map((ing, idx) => (
                 <div
-                  key={idx}
+                  key={`${ing.foodItemId}-${idx}`}
                   className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant"
                 >
                   <span className="w-full sm:w-auto sm:flex-1 font-medium text-on-surface truncate">
@@ -251,7 +336,7 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
                     />
                     <select
                       value={ing.unit}
-                      onChange={(e) => updateIngredient(idx, 'unit', e.target.value)}
+                      onChange={(e) => updateIngredient(idx, 'unit', e.target.value as IngredientRow['unit'])}
                       className="w-28 bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-on-surface focus:outline-none focus:border-primary"
                     >
                       <option value="g">grammi (g)</option>
@@ -305,5 +390,10 @@ export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeMo
       </div>
     </div>
   );
+}
+
+export function CreateRecipeModal({ isOpen, onClose, onSuccess }: CreateRecipeModalProps) {
+  if (!isOpen) return null;
+  return <CreateRecipeDialog onClose={onClose} onSuccess={onSuccess} />;
 }
 

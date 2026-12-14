@@ -24,7 +24,7 @@ export const AiWorkoutExerciseSchema = z.object({
   repsTarget: z.string().min(1), // es. "8-12" o "AMRAP"
   weightTargetKg: z.number().nullable().optional(),
   rpeTarget: z.number().min(5).max(10).nullable().optional(),
-  restSeconds: z.number().int().default(90),
+  restSeconds: z.number().int().min(0).default(90),
   notes: z.string().nullable().optional(),
 });
 

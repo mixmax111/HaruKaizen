@@ -2,12 +2,18 @@
 
 import React, { useState } from 'react';
 import { X, LayoutGrid, Plus, Trash2, Edit2 } from 'lucide-react';
-import { apiClient } from '../../lib/api';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
+
+interface MealSlotSummaryItem {
+  id: string;
+  name: string;
+  slotOrder: number;
+}
 
 interface MealSlotsManagerModalProps {
   isOpen: boolean;
   onClose: () => void;
-  mealSlots: Array<{ id: string; name: string; slotOrder: number }>;
+  mealSlots: MealSlotSummaryItem[];
   onSuccess: () => void;
 }
 
@@ -20,7 +26,7 @@ export function MealSlotsManagerModal({
   const [newSlotName, setNewSlotName] = useState('');
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
-  const [deleteCandidate, setDeleteCandidate] = useState<any | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<MealSlotSummaryItem | null>(null);
   const [reassignSlotId, setReassignSlotId] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,8 +45,8 @@ export function MealSlotsManagerModal({
       });
       setNewSlotName('');
       onSuccess();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Errore creazione slot.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore creazione slot.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -56,8 +62,8 @@ export function MealSlotsManagerModal({
       });
       setEditingSlotId(null);
       onSuccess();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Errore aggiornamento slot.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore aggiornamento slot.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -75,8 +81,8 @@ export function MealSlotsManagerModal({
       });
       setDeleteCandidate(null);
       onSuccess();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Errore eliminazione slot.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Errore eliminazione slot.'));
     } finally {
       setIsSubmitting(false);
     }

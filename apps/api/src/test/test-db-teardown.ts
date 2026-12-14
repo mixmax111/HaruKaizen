@@ -1,4 +1,4 @@
-﻿import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 
 export class TestDbTeardown {
   static async cleanDatabase(prisma: PrismaClient): Promise<void> {
@@ -10,11 +10,16 @@ export class TestDbTeardown {
       'workout_day_exercises',
       'workout_days',
       'workout_plans',
+      'exercises',
       'diet_day_items',
       'diet_days',
       'diet_plans',
       'nutrition_logs',
+      'recipe_ingredients',
+      'recipes',
+      'meal_slots',
       'food_items',
+      'user_documents',
       'progress_media',
       'ai_insight_reports',
       'measurements',
@@ -33,10 +38,16 @@ export class TestDbTeardown {
         prisma.workoutDayExercise.deleteMany(),
         prisma.workoutDay.deleteMany(),
         prisma.workoutPlan.deleteMany(),
+        prisma.exercise.deleteMany(),
         prisma.dietDayItem.deleteMany(),
         prisma.dietDay.deleteMany(),
         prisma.dietPlan.deleteMany(),
         prisma.nutritionLog.deleteMany(),
+        prisma.recipeIngredient.deleteMany(),
+        prisma.recipe.deleteMany(),
+        prisma.mealSlot.deleteMany(),
+        prisma.foodItem.deleteMany(),
+        prisma.userDocument.deleteMany(),
         prisma.progressMedia.deleteMany(),
         prisma.aiInsightReport.deleteMany(),
         prisma.measurement.deleteMany(),

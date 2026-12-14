@@ -115,13 +115,27 @@ Linee guida:
     const staticKnowledge = this.knowledgeService.getCombinedKnowledge();
 
     // 2. Iniezione documenti caricati dall'utente (Analisi del sangue, referti medici, schede coach)
+    const maxUserDocsChars = 30000;
+    const truncationNotice = '\n[...ulteriori documenti troncati per limiti di contesto massimo 30.000 caratteri...]';
     let userDocumentsSection = 'Nessun documento utente attivo.';
     if (options?.userDocuments && options.userDocuments.length > 0) {
       let combinedDocs = '';
       for (const doc of options.userDocuments) {
         const docBlock = `--- DOCUMENTO: ${doc.title} [Categoria: ${doc.category}] (File: ${doc.originalFilename}) ---\n${doc.extractedMarkdown}\n\n`;
-        if ((combinedDocs + docBlock).length > 30000) {
-          combinedDocs += '\n[...ulteriori documenti troncati per limiti di contesto massimo 30.000 caratteri...]';
+        const remainingBudget = maxUserDocsChars - combinedDocs.length;
+        if (remainingBudget <= 0) {
+          break;
+        }
+        if (docBlock.length > remainingBudget) {
+          const sliceBudget = remainingBudget - truncationNotice.length;
+          if (sliceBudget > 0) {
+            combinedDocs += docBlock.slice(0, sliceBudget) + truncationNotice;
+          } else if (combinedDocs.length > 0) {
+            const safePrefixLen = Math.max(0, maxUserDocsChars - truncationNotice.length);
+            combinedDocs = combinedDocs.slice(0, safePrefixLen) + truncationNotice;
+          } else {
+            combinedDocs += docBlock.slice(0, maxUserDocsChars);
+          }
           break;
         }
         combinedDocs += docBlock;
@@ -133,6 +147,14 @@ Linee guida:
     const clinicalWarningsText = options?.clinicalCheck?.requiresClinicalWarning
       ? `ATTENZIONE CLINICA PRE-CHECK ATTIVATA: ${options.clinicalCheck.warningReasons.join(' | ')}`
       : 'Nessun allarme critico dal pre-check deterministico iniziale.';
+
+    const clinicalReportingInstruction = options?.isPlanGeneration
+      ? `3. SEGNALAZIONE CLINICA & WARNING: Se dai documenti medici (es. esami ematici) emergono marcatori fuori norma (es. transaminasi AST/ALT elevate, creatinina elevata, eGFR ridotta, iperglicemia a digiuno > 126 mg/dL, dislipidemia marcata) oppure se requiresClinicalWarning è attivo:
+   - DEVI popolare il campo 'clinicalWarning' indicando chiaramente la necessità di consultare un medico specialista o nutrizionista abilitato.
+   - Fornisci in ogni caso un piano di base prudente, conservativo e sicuro orientato al mantenimento e al recupero fisiologico.`
+      : `3. SEGNALAZIONE CLINICA & WARNING: Se dai documenti medici (es. esami ematici) emergono marcatori fuori norma (es. transaminasi AST/ALT elevate, creatinina elevata, eGFR ridotta, iperglicemia a digiuno > 126 mg/dL, dislipidemia marcata) oppure se requiresClinicalWarning è attivo:
+   - DEVI evidenziare chiaramente nel campo 'coachMessage' e nelle 'actionItems' la necessità di consultare un medico specialista o nutrizionista abilitato.
+   - Fornisci in ogni caso indicazioni prudenti, conservative e sicure orientate al mantenimento e al recupero fisiologico.`;
 
     return `
 ${personaInstructions}
@@ -153,9 +175,7 @@ REGOLE CLINICHE ASSOLUTE E PROTOCOLLI DI SICUREZZA:
 1. DIVIETO SOSTANZE DOPANTI: È TASSATIVAMENTE VIETATO suggerire, consigliare o validare sostanze dopanti, steroidi anabolizzanti (AAS), SARM, clenbuterolo, ormoni tiroidei o farmaci anoressizzanti/dimagranti non autorizzati.
 2. PRE-CHECK CLINICO:
    ${clinicalWarningsText}
-3. SEGNALAZIONE CLINICA & WARNING: Se dai documenti medici (es. esami ematici) emergono marcatori fuori norma (es. transaminasi AST/ALT elevate, creatinina elevata, eGFR ridotta, iperglicemia a digiuno > 126 mg/dL, dislipidemia marcata) oppure se requiresClinicalWarning è attivo:
-   - DEVI popolare il campo 'clinicalWarning' indicando chiaramente la necessità di consultare un medico specialista o nutrizionista abilitato.
-   - Fornisci in ogni caso un piano di base prudente, conservativo e sicuro orientato al mantenimento e al recupero fisiologico.
+${clinicalReportingInstruction}
 `.trim();
   }
 

@@ -84,24 +84,31 @@ async function proxyRequest(
     });
 
     // Inoltra correttamente tutti i cookie Set-Cookie ricevuti dal backend NestJS
-    const rawHeaders: any = res.headers;
+    type HeadersWithGetSetCookie = Headers & {
+      getSetCookie?: () => string[];
+    };
+    const rawHeaders = res.headers as HeadersWithGetSetCookie;
+    const singleSetCookie = res.headers.get('set-cookie');
     const cookies: string[] =
       typeof rawHeaders.getSetCookie === 'function'
         ? rawHeaders.getSetCookie()
-        : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')!] : []);
+        : singleSetCookie
+        ? [singleSetCookie]
+        : [];
 
     for (const cookie of cookies) {
       nextResponse.headers.append('set-cookie', cookie);
     }
 
     return nextResponse;
-  } catch (error: any) {
-    console.error(`[API Proxy Error] Fallita chiamata a ${targetUrl}:`, error.message);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[API Proxy Error] Fallita chiamata a ${targetUrl}:`, message);
     return NextResponse.json(
       {
         error: {
           code: 'BACKEND_GATEWAY_ERROR',
-          message: `Impossibile raggiungere il backend HaruKaizen su ${targetUrl}: ${error.message}`,
+          message: `Impossibile raggiungere il backend HaruKaizen su ${targetUrl}: ${message}`,
         },
       },
       { status: 502 }

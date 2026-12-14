@@ -12,7 +12,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import NetInfo from '@react-native-community/netinfo';
 import { API_BASE_URL } from '../../src/config';
-import { apiClient } from '../../src/services/api';
+import { apiClient, logoutSession } from '../../src/services/api';
 import { isDatabaseInitialized } from '../../src/db/client';
 import {
   getAverageWeightLastDays,
@@ -75,8 +75,6 @@ export default function MobileHomeOverviewScreen() {
 
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const appMode = useAuthStore((state) => state.appMode);
-  const refreshToken = useAuthStore((state) => state.refreshToken);
-  const logout = useAuthStore((state) => state.logout);
   const isStandalone = appMode === 'STANDALONE' || !isAuthenticated;
 
   const {
@@ -240,17 +238,8 @@ export default function MobileHomeOverviewScreen() {
           text: 'Disconnetti',
           style: 'destructive',
           onPress: async () => {
-            try {
-              await apiClient.post(
-                '/auth/logout',
-                refreshToken ? { refreshToken } : {},
-              );
-            } catch {
-              // Ignora errori di rete in disconnessione
-            } finally {
-              await logout();
-              router.replace('/(auth)/welcome' as any);
-            }
+            await logoutSession();
+            router.replace('/(auth)/welcome' as any);
           },
         },
       ]);

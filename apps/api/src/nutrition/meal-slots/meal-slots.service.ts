@@ -40,29 +40,33 @@ export class MealSlotsService {
    * Assicura che l'utente abbia gli slot pasto predefiniti.
    */
   async getOrCreateDefaultSlots(userId: string) {
-    const existing = await this.prisma.mealSlot.findMany({
-      where: { userId, deletedAt: null },
-      orderBy: { slotOrder: 'asc' },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
 
-    if (existing.length > 0) {
-      return existing;
-    }
+      const existing = await tx.mealSlot.findMany({
+        where: { userId, deletedAt: null },
+        orderBy: { slotOrder: 'asc' },
+      });
 
-    // Inizializza i default
-    const now = new Date();
-    await this.prisma.mealSlot.createMany({
-      data: DEFAULT_MEAL_SLOTS.map((slot) => ({
-        userId,
-        name: slot.name,
-        slotOrder: slot.slotOrder,
-        clientUpdatedAt: now,
-      })),
-    });
+      if (existing.length > 0) {
+        return existing;
+      }
 
-    return this.prisma.mealSlot.findMany({
-      where: { userId, deletedAt: null },
-      orderBy: { slotOrder: 'asc' },
+      // Inizializza i default
+      const now = new Date();
+      await tx.mealSlot.createMany({
+        data: DEFAULT_MEAL_SLOTS.map((slot) => ({
+          userId,
+          name: slot.name,
+          slotOrder: slot.slotOrder,
+          clientUpdatedAt: now,
+        })),
+      });
+
+      return tx.mealSlot.findMany({
+        where: { userId, deletedAt: null },
+        orderBy: { slotOrder: 'asc' },
+      });
     });
   }
 
@@ -205,7 +209,7 @@ export class MealSlotsService {
   }
 
   async delete(userId: string, id: string, dto?: DeleteMealSlotDto) {
-    const existing = await this.findById(userId, id);
+    await this.findById(userId, id);
 
     // Verifica se ci sono log collegati
     const linkedLogsCount = await this.prisma.nutritionLog.count({

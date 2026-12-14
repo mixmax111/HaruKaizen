@@ -36,10 +36,10 @@ export function LoginForm() {
   const router = useRouter();
 
   useEffect(() => {
-    if (!isLoading && user) {
+    if (!isLoading && user && !showSplash && !submitting) {
       router.replace('/dashboard');
     }
-  }, [isLoading, user, router]);
+  }, [isLoading, user, showSplash, submitting, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,9 +61,10 @@ export function LoginForm() {
       if (!token) {
         throw new Error('Nessun token restituito dal servizio di accesso.');
       }
-      await login(token, false);
       setShowSplash(true);
+      await login(token, false);
     } catch (err: unknown) {
+      setShowSplash(false);
       const msg = extractErrorMessage(
         err,
         'Accesso non riuscito: controlla email e password.'

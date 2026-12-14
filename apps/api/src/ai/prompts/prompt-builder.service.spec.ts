@@ -79,4 +79,69 @@ describe('PromptBuilderService', () => {
     expect(result.requiresClinicalWarning).toBe(false);
     expect(result.warningReasons.length).toBe(0);
   });
+
+  it('gates clinicalWarning output instruction on options.isPlanGeneration (03b-09)', () => {
+    const insightPrompt = service.buildSystemPrompt(CoachTone.KAIZEN, {
+      isPlanGeneration: false,
+    });
+    expect(insightPrompt).not.toContain("'clinicalWarning'");
+    expect(insightPrompt).toContain("'coachMessage'");
+
+    const defaultPrompt = service.buildSystemPrompt(CoachTone.KAIZEN);
+    expect(defaultPrompt).not.toContain("'clinicalWarning'");
+
+    const planPrompt = service.buildSystemPrompt(CoachTone.KAIZEN, {
+      isPlanGeneration: true,
+    });
+    expect(planPrompt).toContain("popolare il campo 'clinicalWarning'");
+  });
+
+  it('slices an oversized single document to fit the 30,000-char context budget instead of dropping it (03b-09)', () => {
+    const oversizedMarker = 'MARKER_INIZIO_ANALISI_EMATICHE_';
+    const docContent = `${oversizedMarker}${'X'.repeat(35000)}END_MARKER`;
+
+    const prompt = service.buildSystemPrompt(CoachTone.KAIZEN, {
+      userDocuments: [
+        {
+          id: 'doc-1',
+          title: 'Esami Completi',
+          category: 'BLOODWORK',
+          originalFilename: 'esami.pdf',
+          extractedMarkdown: docContent,
+        },
+      ],
+    });
+
+    expect(prompt).toContain('--- DOCUMENTO: Esami Completi');
+    expect(prompt).toContain(oversizedMarker);
+    expect(prompt).toContain('30.000 caratteri');
+    expect(prompt).not.toContain('END_MARKER');
+  });
+
+  it('slices subsequent documents to fit the remaining 30,000-char budget across multiple documents (03b-09)', () => {
+    const prompt = service.buildSystemPrompt(CoachTone.KAIZEN, {
+      userDocuments: [
+        {
+          id: 'doc-1',
+          title: 'Doc Primo',
+          category: 'MEDICAL_REPORT',
+          originalFilename: 'doc1.pdf',
+          extractedMarkdown: 'A'.repeat(20000),
+        },
+        {
+          id: 'doc-2',
+          title: 'Doc Secondo',
+          category: 'BLOODWORK',
+          originalFilename: 'doc2.pdf',
+          extractedMarkdown: `SECOND_DOC_PREFIX_${'B'.repeat(20000)}SECOND_DOC_TAIL`,
+        },
+      ],
+    });
+
+    expect(prompt).toContain('Doc Primo');
+    expect(prompt).toContain('Doc Secondo');
+    expect(prompt).toContain('SECOND_DOC_PREFIX_');
+    expect(prompt).not.toContain('SECOND_DOC_TAIL');
+    expect(prompt).toContain('30.000 caratteri');
+  });
 });

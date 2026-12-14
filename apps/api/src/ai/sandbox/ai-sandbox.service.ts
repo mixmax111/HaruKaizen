@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { PromptBuilderService } from '../prompts/prompt-builder.service.js';
 import { AiOrchestratorService } from '../orchestrator/ai-orchestrator.service.js';
@@ -197,8 +197,13 @@ export class AiSandboxService {
               orderIndex: exIndex + 1,
               sets: ex.sets,
               repsTarget: ex.repsTarget,
-              weightTarget: ex.weightTargetKg ? `${ex.weightTargetKg}kg` : ex.rpeTarget ? `RPE ${ex.rpeTarget}` : null,
-              restSeconds: ex.restSeconds || 90,
+              weightTarget:
+                ex.weightTargetKg != null
+                  ? `${ex.weightTargetKg}kg`
+                  : ex.rpeTarget != null
+                    ? `RPE ${ex.rpeTarget}`
+                    : null,
+              restSeconds: ex.restSeconds ?? 90,
               notes: ex.notes || null,
             },
           });

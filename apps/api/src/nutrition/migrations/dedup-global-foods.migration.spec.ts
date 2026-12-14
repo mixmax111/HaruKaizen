@@ -152,4 +152,68 @@ describe('Dedup Global Foods Migration & Pre-check Verification', () => {
       })
     ).rejects.toThrow();
   });
+
+  it('supports non-destructive dryRun without throwing when duplicates exist and batches multiple duplicates in one transaction', async () => {
+    await prisma.$executeRawUnsafe(`DROP INDEX IF EXISTS unique_global_source_external_id;`);
+
+    const extId = `ext_batch_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    const keeper = await prisma.foodItem.create({
+      data: {
+        name: 'Riso Keeper',
+        calories100g: 350,
+        protein100g: 7,
+        carbs100g: 78,
+        fat100g: 1,
+        userId: null,
+        source: 'OPEN_FOOD_FACTS',
+        externalId: extId,
+        createdAt: new Date(Date.now() - 10000),
+      },
+    });
+    const dup1 = await prisma.foodItem.create({
+      data: {
+        name: 'Riso Dup 1',
+        calories100g: 350,
+        protein100g: 7,
+        carbs100g: 78,
+        fat100g: 1,
+        userId: null,
+        source: 'OPEN_FOOD_FACTS',
+        externalId: extId,
+        createdAt: new Date(Date.now() - 5000),
+      },
+    });
+    const dup2 = await prisma.foodItem.create({
+      data: {
+        name: 'Riso Dup 2',
+        calories100g: 350,
+        protein100g: 7,
+        carbs100g: 78,
+        fat100g: 1,
+        userId: null,
+        source: 'OPEN_FOOD_FACTS',
+        externalId: extId,
+        createdAt: new Date(),
+      },
+    });
+
+    const dryRunRes = await runDedupGlobalFoodsMigration(prisma, { dryRun: true });
+    expect(dryRunRes.duplicateGroupsFound).toBeGreaterThanOrEqual(1);
+    expect(dryRunRes.mergedDuplicatesCount).toBeGreaterThanOrEqual(2);
+    expect(dryRunRes.preCheckPassed).toBe(false);
+    expect(dryRunRes.indexCreated).toBe(false);
+
+    // Duplicates remain untouched after dryRun
+    expect((await prisma.foodItem.findUniqueOrThrow({ where: { id: dup1.id } })).deletedAt).toBeNull();
+    expect((await prisma.foodItem.findUniqueOrThrow({ where: { id: dup2.id } })).deletedAt).toBeNull();
+
+    // Actual run merges both duplicates atomically
+    const runRes = await runDedupGlobalFoodsMigration(prisma);
+    expect(runRes.preCheckPassed).toBe(true);
+    expect(runRes.indexCreated).toBe(true);
+    expect(runRes.mergedDuplicatesCount).toBeGreaterThanOrEqual(2);
+    expect((await prisma.foodItem.findUniqueOrThrow({ where: { id: keeper.id } })).deletedAt).toBeNull();
+    expect((await prisma.foodItem.findUniqueOrThrow({ where: { id: dup1.id } })).deletedAt).not.toBeNull();
+    expect((await prisma.foodItem.findUniqueOrThrow({ where: { id: dup2.id } })).deletedAt).not.toBeNull();
+  });
 });

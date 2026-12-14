@@ -75,6 +75,24 @@ export function QrPairingModal({
   onPaired,
   initialServerUrl = '',
 }: QrPairingModalProps) {
+  if (!visible) {
+    return null;
+  }
+
+  return (
+    <QrPairingModalContent
+      onClose={onClose}
+      onPaired={onPaired}
+      initialServerUrl={initialServerUrl}
+    />
+  );
+}
+
+function QrPairingModalContent({
+  onClose,
+  onPaired,
+  initialServerUrl = '',
+}: Omit<QrPairingModalProps, 'visible'>) {
   const colors = useThemeColors();
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -100,19 +118,6 @@ export function QrPairingModal({
       mountedRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (visible) {
-      setErrorMessage(null);
-      setStatusMessage(null);
-      setIsBusy(false);
-      setScanLocked(false);
-      setMismatchSession(null);
-      if (initialServerUrl && !manualServer) {
-        setManualServer(initialServerUrl);
-      }
-    }
-  }, [visible, initialServerUrl]);
 
   const commitPairingSession = async (
     session: ExchangedSession,
@@ -336,7 +341,7 @@ export function QrPairingModal({
 
   return (
     <Modal
-      visible={visible}
+      visible
       animationType="slide"
       presentationStyle="pageSheet"
       onRequestClose={isBusy ? undefined : onClose}

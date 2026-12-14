@@ -1,4 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  useOfflineSyncStore,
+  OFFLINE_OUTBOX_STORAGE_KEY,
+  AUTH_TOKEN_KEY,
+  WINNER_RECORDS_STORAGE_KEY,
+  SYNC_PULL_CURSOR_KEY,
+  PULLED_SNAPSHOT_STORAGE_KEY,
+  EMPTY_PULLED_SNAPSHOT,
+  subscribeToWinnerRecords,
+} from './offlineSyncQueue.js';
+import { apiClient } from './api.js';
+
+const mockStorage = vi.hoisted(() => ({}) as Record<string, string>);
 
 // Mocks per moduli React Native ed Expo
 vi.mock('react-native', () => ({
@@ -11,7 +25,6 @@ vi.mock('expo-constants', () => ({
   },
 }));
 
-const mockStorage: Record<string, string> = {};
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
     getItem: vi.fn(async (key: string) => mockStorage[key] || null),
@@ -52,19 +65,6 @@ vi.mock('./api', () => ({
     async () => mockStorage['harukaizen.auth_token'] || mockStorage['@harukaizen:auth_token'] || null,
   ),
 }));
-
-import {
-  useOfflineSyncStore,
-  OFFLINE_OUTBOX_STORAGE_KEY,
-  AUTH_TOKEN_KEY,
-  WINNER_RECORDS_STORAGE_KEY,
-  SYNC_PULL_CURSOR_KEY,
-  PULLED_SNAPSHOT_STORAGE_KEY,
-  EMPTY_PULLED_SNAPSHOT,
-  subscribeToWinnerRecords,
-} from './offlineSyncQueue.js';
-import { apiClient } from './api.js';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const mockApiPost = apiClient.post as ReturnType<typeof vi.fn>;
 const mockApiGet = apiClient.get as ReturnType<typeof vi.fn>;
