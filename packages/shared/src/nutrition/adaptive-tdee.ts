@@ -95,12 +95,29 @@ export interface AdaptiveCheckInProposal {
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}/;
 
+function parseStrictFiniteNumber(value: unknown): number | null {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    (typeof value !== 'number' && typeof value !== 'string')
+  ) {
+    return null;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function toUtcDateKey(input: string): string | null {
   const trimmed = input?.trim();
   if (!trimmed || !DATE_RE.test(trimmed)) return null;
   const datePart = trimmed.slice(0, 10);
   const parsed = new Date(`${datePart}T12:00:00Z`);
-  return Number.isNaN(parsed.getTime()) ? null : datePart;
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10) === datePart ? datePart : null;
 }
 
 function diffDaysUtc(startDate: string, endDate: string): number {
@@ -123,8 +140,8 @@ export function calculateWeightTrend(weighIns: WeighInPoint[]): WeightTrendResul
   for (const item of weighIns) {
     const key = toUtcDateKey(item.date);
     if (!key) continue;
-    const weight = Number(item.weightKg);
-    if (!Number.isFinite(weight) || weight <= 20 || weight >= 400) continue;
+    const weight = parseStrictFiniteNumber(item.weightKg);
+    if (weight === null || weight <= 20 || weight >= 400) continue;
     byDate.set(key, weight);
   }
 
@@ -251,8 +268,8 @@ export function calculateAdaptiveTdee(
     if (!key) continue;
     if (windowStartKey && key < windowStartKey) continue;
     if (windowEndKey && key > windowEndKey) continue;
-    const kcal = Number(entry.calories);
-    if (!Number.isFinite(kcal) || kcal < 0) continue;
+    const kcal = parseStrictFiniteNumber(entry.calories);
+    if (kcal === null || kcal < 0) continue;
     intakeByDate.set(key, (intakeByDate.get(key) ?? 0) + kcal);
   }
 

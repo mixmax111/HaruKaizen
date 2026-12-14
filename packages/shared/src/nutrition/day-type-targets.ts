@@ -41,6 +41,22 @@ function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function parseStrictFiniteNumber(value: unknown): number | null {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    (typeof value !== 'number' && typeof value !== 'string')
+  ) {
+    return null;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function normalizeTargetModeSettings(raw: unknown): TargetModeSettings {
   if (!raw || typeof raw !== 'object') {
     return {
@@ -56,15 +72,17 @@ export function normalizeTargetModeSettings(raw: unknown): TargetModeSettings {
       ? obj.dayTypeCyclingEnabled
       : DEFAULT_TARGET_MODE_SETTINGS.dayTypeCyclingEnabled;
 
-  const rawWorkoutPct = Number(obj.workoutDayCalorieDeltaPct);
-  const workoutDayCalorieDeltaPct = Number.isFinite(rawWorkoutPct)
-    ? Math.round(clampNumber(rawWorkoutPct, 0, 25) * 10) / 10
-    : DEFAULT_TARGET_MODE_SETTINGS.workoutDayCalorieDeltaPct;
+  const rawWorkoutPct = parseStrictFiniteNumber(obj.workoutDayCalorieDeltaPct);
+  const workoutDayCalorieDeltaPct =
+    rawWorkoutPct !== null
+      ? Math.round(clampNumber(rawWorkoutPct, 0, 25) * 10) / 10
+      : DEFAULT_TARGET_MODE_SETTINGS.workoutDayCalorieDeltaPct;
 
-  const rawRestPct = Number(obj.restDayCalorieDeltaPct);
-  const restDayCalorieDeltaPct = Number.isFinite(rawRestPct)
-    ? Math.round(clampNumber(rawRestPct, -20, 0) * 10) / 10
-    : DEFAULT_TARGET_MODE_SETTINGS.restDayCalorieDeltaPct;
+  const rawRestPct = parseStrictFiniteNumber(obj.restDayCalorieDeltaPct);
+  const restDayCalorieDeltaPct =
+    rawRestPct !== null
+      ? Math.round(clampNumber(rawRestPct, -20, 0) * 10) / 10
+      : DEFAULT_TARGET_MODE_SETTINGS.restDayCalorieDeltaPct;
 
   const carbsModulationPriority =
     typeof obj.carbsModulationPriority === 'boolean'
@@ -75,8 +93,11 @@ export function normalizeTargetModeSettings(raw: unknown): TargetModeSettings {
     ? Array.from(
         new Set(
           obj.scheduledWorkoutDays
-            .map((d) => Number(d))
-            .filter((d) => Number.isInteger(d) && d >= 1 && d <= 7),
+            .map((d) => parseStrictFiniteNumber(d))
+            .filter(
+              (d): d is number =>
+                d !== null && Number.isInteger(d) && d >= 1 && d <= 7,
+            ),
         ),
       ).sort((a, b) => a - b)
     : [];
@@ -87,11 +108,9 @@ export function normalizeTargetModeSettings(raw: unknown): TargetModeSettings {
       : DEFAULT_TARGET_MODE_SETTINGS.autoDetectFromWorkoutLogs;
 
   let activeAdaptiveTdeeKcal: number | null = null;
-  if (obj.activeAdaptiveTdeeKcal !== null && obj.activeAdaptiveTdeeKcal !== undefined) {
-    const parsedAdaptive = Number(obj.activeAdaptiveTdeeKcal);
-    if (Number.isFinite(parsedAdaptive) && parsedAdaptive >= 1100 && parsedAdaptive <= 5500) {
-      activeAdaptiveTdeeKcal = Math.round(parsedAdaptive);
-    }
+  const parsedAdaptive = parseStrictFiniteNumber(obj.activeAdaptiveTdeeKcal);
+  if (parsedAdaptive !== null && parsedAdaptive >= 1100 && parsedAdaptive <= 5500) {
+    activeAdaptiveTdeeKcal = Math.round(parsedAdaptive);
   }
 
   return {

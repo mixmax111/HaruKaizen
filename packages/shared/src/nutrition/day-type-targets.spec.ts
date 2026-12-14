@@ -118,4 +118,91 @@ describe('Workout / Rest Day V3 Target Modulation', () => {
     expect(restPregnant.isModulated).toBe(false);
     expect(restPregnant.targetCalories).toBe(pregnantTargets.targetCalories);
   });
+
+  it('rejects null/boolean/empty-string coercion, handles balanced modulation, and protects fat floor on low-carb rest days', () => {
+    const coerced = normalizeTargetModeSettings({
+      workoutDayCalorieDeltaPct: null,
+      restDayCalorieDeltaPct: '',
+      scheduledWorkoutDays: [true, false, null, '', 1, 7, 1.5],
+      activeAdaptiveTdeeKcal: true,
+    });
+    expect(coerced.workoutDayCalorieDeltaPct).toBe(10);
+    expect(coerced.restDayCalorieDeltaPct).toBe(-10);
+    expect(coerced.scheduledWorkoutDays).toEqual([1, 7]);
+    expect(coerced.activeAdaptiveTdeeKcal).toBeNull();
+
+    // Sunday (ISO 7) scheduled workout + autoDetect disabled ignores hasWorkoutLogOnDate on Tuesday
+    const schedOnlySettings = normalizeTargetModeSettings({
+      dayTypeCyclingEnabled: true,
+      scheduledWorkoutDays: [1, 7],
+      autoDetectFromWorkoutLogs: false,
+    });
+    expect(resolveDayType('2026-12-20', false, schedOnlySettings)).toEqual({
+      dayType: 'WORKOUT',
+      source: 'SCHEDULE',
+    });
+    expect(resolveDayType('2026-12-15', true, schedOnlySettings)).toEqual({
+      dayType: 'REST',
+      source: 'DEFAULT',
+    });
+
+    // Balanced modulation (carbsModulationPriority = false) preserves protein and shifts both carbs and fat
+    const base = calculateNutritionalTargets({
+      weightKg: 82,
+      heightCm: 182,
+      sex: 'M',
+      birthDate: '1992-03-15',
+      lifestyleMultiplier: 1.55,
+      targetMode: 'AUTO',
+      goalType: 'BULK',
+      surplusPct: 10,
+    });
+    const balancedWorkout = applyDayTypeTargetModulation(base, 82, 'M', 'WORKOUT', {
+      ...DEFAULT_TARGET_MODE_SETTINGS,
+      dayTypeCyclingEnabled: true,
+      workoutDayCalorieDeltaPct: 15,
+      carbsModulationPriority: false,
+    });
+    expect(balancedWorkout.targetProteinG).toBe(base.targetProteinG);
+    expect(balancedWorkout.targetCarbsG).toBeGreaterThan(base.targetCarbsG);
+    expect(balancedWorkout.targetFatG).toBeGreaterThan(base.targetFatG);
+
+    // Low-carb manual rest day protects PRACTICAL_MIN_CARBS_G (30g) and MIN_FAT_PER_KG
+    const manualLowCarb = calculateNutritionalTargets({
+      weightKg: 70,
+      heightCm: 175,
+      sex: 'M',
+      birthDate: '1992-03-15',
+      targetMode: 'MANUAL',
+      manualTargets: {
+        targetCalories: 1700,
+        targetProteinG: 160,
+        targetCarbsG: 45,
+        targetFatG: 98,
+        targetFiberG: 24,
+      },
+    });
+    const restLowCarb = applyDayTypeTargetModulation(manualLowCarb, 70, 'M', 'REST', {
+      ...DEFAULT_TARGET_MODE_SETTINGS,
+      dayTypeCyclingEnabled: true,
+      restDayCalorieDeltaPct: -12,
+      carbsModulationPriority: true,
+    });
+    expect(restLowCarb.targetCarbsG).toBeGreaterThanOrEqual(30);
+    expect(restLowCarb.targetFatG).toBeGreaterThanOrEqual(Math.round(70 * 0.5));
+
+    // Unknown DOB disables cycling
+    const unknownDobTargets = calculateNutritionalTargets({
+      weightKg: 70,
+      heightCm: 175,
+      sex: 'M',
+      birthDate: null,
+    });
+    expect(
+      applyDayTypeTargetModulation(unknownDobTargets, 70, 'M', 'WORKOUT', {
+        ...DEFAULT_TARGET_MODE_SETTINGS,
+        dayTypeCyclingEnabled: true,
+      }).isModulated,
+    ).toBe(false);
+  });
 });

@@ -93,6 +93,14 @@ export function normalizeMicronutrients(raw: unknown): MicronutrientMap {
 
   for (const [key, val] of entries) {
     if (!VALID_KEYS.has(key)) continue;
+    if (
+      val === null ||
+      val === undefined ||
+      typeof val === 'boolean' ||
+      (typeof val !== 'number' && typeof val !== 'string')
+    ) {
+      continue;
+    }
     const numeric = typeof val === 'string' && val.trim() === '' ? Number.NaN : Number(val);
     if (!Number.isFinite(numeric) || numeric < 0 || numeric > 1_000_000) continue;
     normalized[key as MicronutrientKey] = roundMicro(numeric);

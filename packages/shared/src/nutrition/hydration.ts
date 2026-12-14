@@ -23,29 +23,45 @@ export interface DailyHydrationSummary {
   isGoalReached: boolean;
 }
 
-export function calculateHydrationTargetMl(input: CalculateHydrationTargetInput): number {
+function parseStrictFiniteNumber(value: unknown): number | null {
   if (
-    input.customTargetMl !== null &&
-    input.customTargetMl !== undefined &&
-    Number.isFinite(input.customTargetMl) &&
-    input.customTargetMl >= HYDRATION_LIMITS.MIN_TARGET_ML &&
-    input.customTargetMl <= HYDRATION_LIMITS.MAX_TARGET_ML
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    (typeof value !== 'number' && typeof value !== 'string')
   ) {
-    return Math.round(input.customTargetMl);
+    return null;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function calculateHydrationTargetMl(input: CalculateHydrationTargetInput): number {
+  const customTarget = parseStrictFiniteNumber(input.customTargetMl);
+  if (
+    customTarget !== null &&
+    customTarget >= HYDRATION_LIMITS.MIN_TARGET_ML &&
+    customTarget <= HYDRATION_LIMITS.MAX_TARGET_ML
+  ) {
+    return Math.round(customTarget);
   }
 
-  const rawWeight = Number(input.weightKg);
-  if (!Number.isFinite(rawWeight) || rawWeight <= 0) {
+  const rawWeight = parseStrictFiniteNumber(input.weightKg);
+  const parsedWorkoutMins = parseStrictFiniteNumber(input.workoutMinutesToday);
+  if (rawWeight === null || rawWeight <= 0) {
     const workoutBonusOnly =
-      Number.isFinite(input.workoutMinutesToday) && (input.workoutMinutesToday ?? 0) > 0
-        ? Math.round(((input.workoutMinutesToday ?? 0) / 60) * 500)
+      parsedWorkoutMins !== null && parsedWorkoutMins > 0
+        ? Math.round((parsedWorkoutMins / 60) * 500)
         : 0;
     const rounded = Math.round((HYDRATION_LIMITS.DEFAULT_TARGET_ML + workoutBonusOnly) / 50) * 50;
     return Math.min(4500, Math.max(1500, rounded));
   }
 
   const clampedWeight = Math.min(160, Math.max(35, rawWeight));
-  const workoutMins = Math.max(0, Number(input.workoutMinutesToday) || 0);
+  const workoutMins = Math.max(0, parsedWorkoutMins ?? 0);
   const workoutBonusMl = Math.round((workoutMins / 60) * 500);
   const rawMl = clampedWeight * 35 + workoutBonusMl;
   const rounded50 = Math.round(rawMl / 50) * 50;
@@ -56,16 +72,17 @@ export function calculateDailyHydrationSummary(
   entries: Array<{ amountMl: number }>,
   targetMl: number,
 ): DailyHydrationSummary {
+  const parsedTarget = parseStrictFiniteNumber(targetMl);
   const safeTarget =
-    Number.isFinite(targetMl) && targetMl >= HYDRATION_LIMITS.MIN_TARGET_ML
-      ? Math.round(targetMl)
+    parsedTarget !== null && parsedTarget >= HYDRATION_LIMITS.MIN_TARGET_ML
+      ? Math.round(parsedTarget)
       : HYDRATION_LIMITS.DEFAULT_TARGET_ML;
 
   let totalMl = 0;
   let entriesCount = 0;
   for (const e of entries) {
-    const ml = Number(e.amountMl);
-    if (Number.isFinite(ml) && ml > 0) {
+    const ml = parseStrictFiniteNumber(e.amountMl);
+    if (ml !== null && ml > 0) {
       totalMl += Math.round(ml);
       entriesCount += 1;
     }

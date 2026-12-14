@@ -227,4 +227,131 @@ describe('Adaptive TDEE V2 Engine (EWMA & Regression)', () => {
     });
     expect(maleProposal.proposedTargetKcal).toBeGreaterThanOrEqual(1500);
   });
+
+  it('verifies exact gap-aware EWMA, 7700 kcal/kg blend arithmetic, date non-overflow, and coercion guards', () => {
+    // Exact EWMA check: 80.0 -> (3d gap) 81.0 -> (10d gap clamped to 7d) 79.0
+    const ewma = calculateWeightTrend([
+      { date: '2026-11-01', weightKg: 80.0 },
+      { date: '2026-11-04', weightKg: 81.0 },
+      { date: '2026-11-14', weightKg: 79.0 },
+      // Invalid calendar dates & out-of-range/coerced weights must be ignored
+      { date: '2026-02-31', weightKg: 70.0 },
+      { date: '2026-04-31', weightKg: 70.0 },
+      { date: '2026-11-02', weightKg: 20 },
+      { date: '2026-11-03', weightKg: 400 },
+      { date: '2026-11-05', weightKg: true as unknown as number },
+      { date: '2026-11-06', weightKg: null as unknown as number },
+    ]);
+
+    expect(ewma.weighInDaysCount).toBe(3);
+    expect(ewma.spanDays).toBe(13);
+    expect(ewma.series.map((p) => p.trendWeightKg)).toEqual([80, 80.49, 79.31]);
+
+    // Exact 7700 regression & 0.35 prior blend with stable weight across 8 days
+    const stableStart = '2026-11-01';
+    const stableWeighIns = Array.from({ length: 8 }, (_, i) => ({
+      date: addDaysIso(stableStart, i),
+      weightKg: 80.0,
+    }));
+    const exactIntakes = [
+      ...Array.from({ length: 7 }, (_, i) => ({
+        date: addDaysIso(stableStart, i),
+        calories: 2700,
+      })),
+      { date: '2026-02-31', calories: 9000 }, // overflow date ignored
+      { date: addDaysIso(stableStart, 7), calories: true as unknown as number }, // boolean ignored
+    ];
+
+    const exactCheck = calculateAdaptiveTdee({
+      weighIns: stableWeighIns,
+      dailyIntakes: exactIntakes,
+      previousAdaptiveTdeeKcal: 2500,
+      tdeeInput: {
+        heightCm: 180,
+        sex: 'M',
+        birthDate: '1994-05-10',
+        lifestyleMultiplier: 1.5,
+        targetMode: 'MANUAL',
+        goalType: 'CUT',
+        manualTargets: {
+          targetCalories: 2250,
+          targetProteinG: 170,
+          targetCarbsG: 230,
+          targetFatG: 72,
+          targetFiberG: 32,
+        },
+      },
+    });
+
+    // 0.35 * 2700 + 0.65 * 2500 = 2570; MANUAL mode keeps targets untouched
+    expect(exactCheck.proposal.status).toBe('READY');
+    expect(exactCheck.proposal.confidence).toBe('LOW'); // 8 weigh-ins, 7 food days (<9 -> LOW)
+    expect(exactCheck.proposal.estimatedTdeeKcal).toBe(2570);
+    expect(exactCheck.proposal.proposedTargetKcal).toBe(2250);
+    expect(exactCheck.proposal.calorieDeltaFromPrevious).toBe(0);
+
+    // MEDIUM confidence boundary: 5 weigh-ins over 9 days + 9 food days
+    const medConf = buildWeeklyCheckInProposal({
+      weighIns: [
+        { date: addDaysIso(stableStart, 0), weightKg: 75 },
+        { date: addDaysIso(stableStart, 2), weightKg: 75 },
+        { date: addDaysIso(stableStart, 4), weightKg: 75 },
+        { date: addDaysIso(stableStart, 7), weightKg: 75 },
+        { date: addDaysIso(stableStart, 9), weightKg: 75 },
+      ],
+      dailyIntakes: Array.from({ length: 9 }, (_, i) => ({
+        date: addDaysIso(stableStart, i),
+        calories: 2300,
+      })),
+      tdeeInput: { heightCm: 175, sex: 'M', birthDate: '1994-05-10' },
+    });
+    expect(medConf.status).toBe('READY');
+    expect(medConf.confidence).toBe('MEDIUM');
+
+    // LOW confidence boundary: exact minimum 4 weigh-ins over 7 days + 7 meal days
+    const lowConf = buildWeeklyCheckInProposal({
+      weighIns: [
+        { date: addDaysIso(stableStart, 0), weightKg: 75 },
+        { date: addDaysIso(stableStart, 2), weightKg: 75 },
+        { date: addDaysIso(stableStart, 5), weightKg: 75 },
+        { date: addDaysIso(stableStart, 7), weightKg: 75 },
+      ],
+      dailyIntakes: Array.from({ length: 7 }, (_, i) => ({
+        date: addDaysIso(stableStart, i),
+        calories: 2300,
+      })),
+      tdeeInput: { heightCm: 175, sex: 'M', birthDate: '1994-05-10' },
+    });
+    expect(lowConf.status).toBe('READY');
+    expect(lowConf.confidence).toBe('LOW');
+
+    // Absolute MIN_TDEE_KCAL (1100) and MAX_TDEE_KCAL (5500) clamps
+    const absMin = buildWeeklyCheckInProposal({
+      weighIns: Array.from({ length: 8 }, (_, i) => ({
+        date: addDaysIso(stableStart, i),
+        weightKg: 60 + i * 0.25,
+      })),
+      dailyIntakes: Array.from({ length: 8 }, (_, i) => ({
+        date: addDaysIso(stableStart, i),
+        calories: 700,
+      })),
+      previousAdaptiveTdeeKcal: 1150,
+      tdeeInput: { heightCm: 165, sex: 'F', birthDate: '1994-05-10' },
+    });
+    expect(absMin.estimatedTdeeKcal).toBe(ADAPTIVE_TDEE_CONSTANTS.MIN_TDEE_KCAL);
+
+    const absMax = buildWeeklyCheckInProposal({
+      weighIns: Array.from({ length: 8 }, (_, i) => ({
+        date: addDaysIso(stableStart, i),
+        weightKg: 95 - i * 0.25,
+      })),
+      dailyIntakes: Array.from({ length: 8 }, (_, i) => ({
+        date: addDaysIso(stableStart, i),
+        calories: 5400,
+      })),
+      previousAdaptiveTdeeKcal: 5450,
+      tdeeInput: { heightCm: 195, sex: 'M', birthDate: '1994-05-10' },
+    });
+    expect(absMax.estimatedTdeeKcal).toBe(ADAPTIVE_TDEE_CONSTANTS.MAX_TDEE_KCAL);
+  });
 });

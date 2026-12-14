@@ -74,6 +74,7 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
   let userBAccessToken = '';
   let globalFoodId = '';
   let globalFoodBarcode = '';
+  let creaFoodId = '';
 
   async function fetchSolvedAltcha(): Promise<string> {
     const res = await request(app.getHttpServer())
@@ -141,6 +142,9 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
       }
       if (globalFoodId) {
         await prisma.foodItem.deleteMany({ where: { id: globalFoodId } });
+      }
+      if (creaFoodId) {
+        await prisma.foodItem.deleteMany({ where: { id: creaFoodId } });
       }
       await prisma.exercise.deleteMany({
         where: { name: { startsWith: runPrefix } },
@@ -612,7 +616,268 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     expect(deletedMeasurement.deletedAt).not.toBeNull();
   });
 
-  it('Flow 7: GDPR Export & Account Delete (export-data -> delete account -> subsequent /users/me rejected)', async () => {
+  it('Flow 7: Nutrition V2/V3, CREA catalog, Hydration, 18 Micronutrients, Adaptive TDEE & Sync parity', async () => {
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const yesterdayObj = new Date(Date.now() - 86_400_000);
+    const yesterdayDate = yesterdayObj.toISOString().slice(0, 10);
+    const creaSearchToken = `E2ECrea${runPrefix.slice(-6)}`;
+
+    const creaFood = await prisma.foodItem.create({
+      data: {
+        name: `${creaSearchToken} Parmigiano CREA`,
+        source: 'CREA_INRAN',
+        externalId: `${runPrefix}_CREA_E2E`,
+        isVerified: true,
+        calories100g: 398,
+        protein100g: 32.4,
+        carbs100g: 0,
+        fat100g: 29.7,
+        fiber100g: 0,
+        sodium100g: 650,
+        servingSizeG: 20,
+        micronutrients: {
+          calciumMg: 1160,
+          vitaminB12Mcg: 1.4,
+          sodiumMg: 650,
+          phosphorusMg: 680,
+        },
+      },
+    });
+    creaFoodId = creaFood.id;
+
+    // 1. CREA food search + micronutrient exposure
+    const searchRes = await request(app.getHttpServer())
+      .get(`/api/v1/food/search?q=${encodeURIComponent(creaSearchToken)}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+
+    const foundCrea = (searchRes.body.data as Array<{ id: string; source: string; micronutrients?: Record<string, number> }>).find(
+      (f) => f.id === creaFoodId,
+    );
+    expect(foundCrea).toBeDefined();
+    expect(foundCrea?.source).toBe('CREA_INRAN');
+    expect(foundCrea?.micronutrients?.calciumMg).toBe(1160);
+
+    // 2. Favorites CRUD lifecycle
+    await request(app.getHttpServer())
+      .post('/api/v1/nutrition/fast-log/favorites')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        foodItemId: creaFoodId,
+        defaultQuantityG: 150,
+        defaultMealType: 'LUNCH',
+      })
+      .expect(201);
+
+    const favListRes = await request(app.getHttpServer())
+      .get('/api/v1/nutrition/fast-log/favorites')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(
+      (favListRes.body.data as Array<{ foodItemId: string }>).some((f) => f.foodItemId === creaFoodId),
+    ).toBe(true);
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/nutrition/fast-log/favorites/${creaFoodId}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/nutrition/fast-log/favorites')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        foodItemId: creaFoodId,
+        defaultQuantityG: 150,
+        defaultMealType: 'LUNCH',
+      })
+      .expect(201);
+
+    // 3. Log 150g yesterday -> recents -> copy-day to today -> verify micronutrient scaling & preservation
+    await request(app.getHttpServer())
+      .post('/api/v1/nutrition/logs')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        entryType: 'FOOD_ITEM',
+        foodItemId: creaFoodId,
+        quantityG: 150,
+        loggedAt: `${yesterdayDate}T12:30:00.000Z`,
+        mealType: 'LUNCH',
+      })
+      .expect(201);
+
+    const recentsRes = await request(app.getHttpServer())
+      .get('/api/v1/nutrition/fast-log/recents?limit=10')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(
+      (recentsRes.body.data as Array<{ foodItemId?: string | null }>).some(
+        (r) => r.foodItemId === creaFoodId,
+      ),
+    ).toBe(true);
+
+    const copyDayRes = await request(app.getHttpServer())
+      .post('/api/v1/nutrition/logs/copy-day')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        sourceDate: yesterdayDate,
+        targetDate: todayDate,
+      })
+      .expect(201);
+    expect(copyDayRes.body.data.copiedCount).toBeGreaterThanOrEqual(1);
+    const copiedLog = (copyDayRes.body.data.logs as Array<{ micronutrientsConsumed?: Record<string, number> }>)[0];
+    expect(copiedLog?.micronutrientsConsumed?.calciumMg).toBe(1740);
+    expect(copiedLog?.micronutrientsConsumed?.sodiumMg).toBe(975);
+
+    // 4. Configure V3 Day Cycling + custom 2800ml hydration target
+    await request(app.getHttpServer())
+      .patch('/api/v1/settings')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        dailyWaterTargetMl: 2800,
+        targetModeSettings: {
+          dayTypeCyclingEnabled: true,
+          workoutDayCalorieDeltaPct: 12,
+          restDayCalorieDeltaPct: -10,
+          carbsModulationPriority: true,
+          scheduledWorkoutDays: [1, 2, 3, 4, 5, 6, 7],
+          autoDetectFromWorkoutLogs: true,
+        },
+      })
+      .expect(200);
+
+    // 5. Hydration POST + GET + DELETE
+    await request(app.getHttpServer())
+      .post('/api/v1/nutrition/hydration')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        amountMl: 500,
+        loggedAt: `${todayDate}T10:00:00.000Z`,
+      })
+      .expect(201);
+
+    const hyd750Res = await request(app.getHttpServer())
+      .post('/api/v1/nutrition/hydration')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        amountMl: 750,
+        loggedAt: `${todayDate}T11:00:00.000Z`,
+      })
+      .expect(201);
+    const hyd750Id = hyd750Res.body.data?.data?.id ?? hyd750Res.body.data?.id;
+    expect(hyd750Id).toEqual(expect.any(String));
+
+    const hydGet1250 = await request(app.getHttpServer())
+      .get(`/api/v1/nutrition/hydration?date=${todayDate}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(hydGet1250.body.data.totalMl).toBe(1250);
+    expect(hydGet1250.body.data.targetMl).toBe(2800);
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/nutrition/hydration/${hyd750Id}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+
+    // 6. Verify Nutrition Summary integrates V3 dayType, Hydration, and 18 Micronutrients
+    const summaryRes = await request(app.getHttpServer())
+      .get(`/api/v1/nutrition/summary?date=${todayDate}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+
+    expect(summaryRes.body.data.targets.dayType).toBe('WORKOUT');
+    expect(summaryRes.body.data.targets.isDayTypeModulated).toBe(true);
+    expect(summaryRes.body.data.hydration.totalMl).toBe(500);
+    expect(summaryRes.body.data.hydration.targetMl).toBe(2800);
+    expect(summaryRes.body.data.micronutrients.items).toHaveLength(18);
+    expect(summaryRes.body.data.micronutrients.trackedLogsCount).toBeGreaterThanOrEqual(1);
+    const summaryCalcium = (
+      summaryRes.body.data.micronutrients.items as Array<{ key: string; total: number }>
+    ).find((i) => i.key === 'calciumMg');
+    expect(summaryCalcium?.total).toBeGreaterThanOrEqual(1740);
+
+    // 7. Seed 8 historical days via Sync for Adaptive TDEE V2 check-in -> ACCEPT
+    const syncTs = new Date(Date.now() + 8000).toISOString();
+    const adaptiveMutations: Array<Record<string, unknown>> = [];
+    for (let offset = 8; offset >= 1; offset -= 1) {
+      const dStr = new Date(Date.now() - offset * 86_400_000).toISOString().slice(0, 10);
+      adaptiveMutations.push({
+        id: `${runPrefix}_tdee_w_${offset}`,
+        type: MutationType.CREATE_MEASUREMENT,
+        timestamp: syncTs,
+        payload: {
+          weightKg: Number((79.4 - (8 - offset) * 0.1).toFixed(1)),
+          recordedAt: `${dStr}T08:00:00.000Z`,
+        },
+      });
+      if (offset <= 7) {
+        adaptiveMutations.push({
+          id: `${runPrefix}_tdee_n_${offset}`,
+          type: MutationType.CREATE_NUTRITION_LOG,
+          timestamp: syncTs,
+          payload: {
+            entryType: 'QUICK_ADD',
+            customFoodName: `${runPrefix} Daily Meal D${offset}`,
+            loggedAt: `${dStr}T13:00:00.000Z`,
+            caloriesConsumed: 2100,
+            proteinConsumed: 155,
+            carbsConsumed: 210,
+            fatConsumed: 68,
+          },
+        });
+      }
+    }
+    const hydSyncId = `${runPrefix}_hyd_sync`;
+    adaptiveMutations.push({
+      id: hydSyncId,
+      type: MutationType.CREATE_HYDRATION_LOG,
+      timestamp: syncTs,
+      payload: {
+        amountMl: 300,
+        loggedAt: `${todayDate}T15:00:00.000Z`,
+        notes: 'Sync bottle',
+      },
+    });
+
+    const adaptiveBatchRes = await request(app.getHttpServer())
+      .post('/api/v1/sync/batch')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ mutations: adaptiveMutations })
+      .expect(201);
+    expect(
+      (adaptiveBatchRes.body.data.results as Array<{ status: string }>).every(
+        (r) => r.status === 'SYNCED',
+      ),
+    ).toBe(true);
+
+    const tdeeOverviewRes = await request(app.getHttpServer())
+      .get('/api/v1/nutrition/adaptive-tdee?windowDays=14')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(tdeeOverviewRes.body.data.proposal.status).toBe('READY');
+    expect(tdeeOverviewRes.body.data.proposal.canPropose).toBe(true);
+
+    const checkInRes = await request(app.getHttpServer())
+      .post('/api/v1/nutrition/adaptive-tdee/check-in')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ windowDays: 14, decision: 'ACCEPT' })
+      .expect(201);
+    expect(checkInRes.body.data.checkIn.decision).toBe('ACCEPTED');
+    expect(checkInRes.body.data.activeAdaptiveTdeeKcal).toEqual(expect.any(Number));
+
+    // Confirm Sync pull exposes hydrationLogs and dailyWaterTargetMl
+    const pullHealthRes = await request(app.getHttpServer())
+      .get('/api/v1/sync/pull')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(pullHealthRes.body.data.changes.settings.dailyWaterTargetMl).toBe(2800);
+    expect(
+      (pullHealthRes.body.data.changes.hydrationLogs as Array<{ clientSideId?: string }>).some(
+        (h) => h.clientSideId === hydSyncId,
+      ),
+    ).toBe(true);
+  });
+
+  it('Flow 8: GDPR Export & Account Delete (export-data -> delete account -> subsequent /users/me rejected)', async () => {
     const exportRes = await request(app.getHttpServer())
       .post('/api/v1/users/export-data')
       .set('Authorization', `Bearer ${userAAccessToken}`)
@@ -622,8 +887,12 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     expect(exportRes.body.data.profile.id).toBe(userAId);
     expect(exportRes.body.data.profile.email).toBe(userAEmail);
     expect(exportRes.body.data.settings.experienceMode).toBe(ExperienceMode.ADVANCED);
+    expect(exportRes.body.data.settings.dailyWaterTargetMl).toBe(2800);
     expect(exportRes.body.data.measurements.length).toBeGreaterThanOrEqual(1);
     expect(exportRes.body.data.workoutPlans.length).toBeGreaterThanOrEqual(1);
+    expect(exportRes.body.data.hydrationLogs.length).toBeGreaterThanOrEqual(1);
+    expect(exportRes.body.data.favoriteFoods.length).toBeGreaterThanOrEqual(1);
+    expect(exportRes.body.data.adaptiveCheckIns.length).toBeGreaterThanOrEqual(1);
 
     const deleteRes = await request(app.getHttpServer())
       .delete('/api/v1/users/account')

@@ -87,6 +87,14 @@ jobs:
       - name: 📦 Build Shared Packages (@harukaizen/shared)
         run: npm run build --workspace=@harukaizen/shared
 
+      - name: 🌱 Verify Idempotent Database Seed (CREA/INRAN)
+        env:
+          DATABASE_URL: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+          DATABASE_URL_TEST: postgresql://harukaizen:harukaizen_secret@localhost:5433/harukaizen_db?schema=public
+        run: |
+          npx tsx prisma/seed.ts
+          npx tsx prisma/seed.ts
+
       - name: 🚨 Verify No Disabled Tests in Repo (Oxlint)
         run: npm run lint:no-disabled-tests
 
