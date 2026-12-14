@@ -1,6 +1,6 @@
 # HaruKaizen v1.0 — Live Sprint, Quality & Backlog Tracker
 
-> **Active Execution Boundary**: **Block 2 (Sprints 4–6) COMPLETE on `feat/block-2-nutrition-v2-health-hub` -> PAUSED AT USER CHECKPOINT #2 (awaiting approval before merge to `main` & Block 3 / Sprint 7)**.  
+> **Active Execution Boundary**: **Block 2 (Sprints 4–6) MERGED into `main`; Block 3 starting (Sprint 7 `M8` Gym Pro on `feat/block-3-gym-pro-analytics`)**.  
 > **Master Blueprint**: [`docs/full-development-plan-objective.md`](../full-development-plan-objective.md)
 
 ---
@@ -16,7 +16,7 @@
 | **Sprint 4** | Block 2 | Dev | `M5` | Nutrition V2 (2s fast logging: Favorites, Recents, Copy meal/day, AI) + Adaptive TDEE V2 + Workout/Rest Day V3 (`Prisma #5`, `SQLite v3`) | **`DONE`** | [`sprint-04.md`](sprint-04.md) |
 | **Sprint 5** | Block 2 | Dev | `M6` | Nutrition Health Hub — Hydration tracking, 18 Micronutrients (`JSONB`, `ADVANCED`), Italian CREA/INRAN 100-food catalog (`Prisma #6`, `SQLite v4`) | **`DONE`** | [`sprint-05.md`](sprint-05.md) |
 | **Sprint 6** | Block 2 | **Debug #2** | `M7` | Math audit & edge-case fixes (`TDEE V2/V3`, `CREA`, `Hydration`), PG17 `0_init->6` & `Block 1->2` upgrade drills, SQLite `v1..3->v4` + FTS5 benchmark (`0.432ms`), API `8/8` & Playwright `10/10` Nutrition (`Simple` & `Advanced`) E2E | **`DONE`** | [`sprint-06-debug.md`](sprint-06-debug.md) |
-| **Sprint 7** | Block 3 | Dev | `M8` | Gym Pro — Inline last-session ghost + Progressive Overload, automatic 1RM & PR detection + charts, Plate Calculator & Warm-up | `PLANNED` | `sprint-07.md` *(awaiting Checkpoint #2)* |
+| **Sprint 7** | Block 3 | Dev | `M8` | Gym Pro — Inline last-session ghost + Progressive Overload, automatic 1RM & PR detection + charts, Plate Calculator & Warm-up | `IN_PROGRESS` | `sprint-07.md` *(next)* |
 | **Sprint 8** | Block 3 | Dev | `M9` | Gym Analytics — Supersets/Circuits grouping (Web + Mobile) & Weekly Muscle Volume Heatmap (MEV/MAV/MRV) | `PLANNED` | `sprint-08.md` *(deferred)* |
 | **Sprint 9** | Block 3 | **Debug #3** | `M10` | Live Logger/Timer/Superset stress tests, **Maestro YAML** Mobile E2E (airplane mode -> reconnect -> sync), Playwright Gym & Analytics | `PLANNED` | `sprint-09-debug.md` *(deferred)* |
 | **Sprint 10** | Block 4 | Dev | `M11` | Wearables Bridge — On-device Google Health Connect (Android) + Apple HealthKit (iOS) standalone + Garmin/Open Wearables Docker bridge | `PLANNED` | `sprint-10.md` *(deferred)* |
@@ -30,8 +30,8 @@
 | Checkpoint | Target Gate | Scope Delivered for Review | Status |
 |---|---|---|---|
 | **Checkpoint #1** | End of Sprint 3 (`M4`) | Sprint 0 Consolidation + `Simple ↔ Avanzata` + Mobile Standalone (`expo-sqlite`/FTS5) + QR Pairing + Zero ESLint/BUGS + Docker API & Playwright E2E (merged to `main` @ `6cca3e0`) | **`APPROVED & MERGED`** |
-| **Checkpoint #2** | End of Sprint 6 (`M7`) | Block 2 — Nutrition V2, Adaptive TDEE V2/V3, Hydration, 18 Micronutrients `JSONB`, CREA/INRAN 100-food catalog + Math Audit + PG17/SQLite Upgrade Drills + Live Docker Playwright & API E2E (`10/10` + `8/8`) | **`READY_FOR_REVIEW`** |
-| **Checkpoint #3** | End of Sprint 9 (`M10`) | Block 3 — Gym Pro (Ghost/Overload/1RM/Plates/Warm-up), Supersets, MEV/MAV/MRV Heatmap + Maestro Mobile E2E + Debug & Verify #3 | `PENDING` |
+| **Checkpoint #2** | End of Sprint 6 (`M7`) | Block 2 — Nutrition V2, Adaptive TDEE V2/V3, Hydration, 18 Micronutrients `JSONB`, CREA/INRAN 100-food catalog + Math Audit + PG17/SQLite Upgrade Drills + Live Docker Playwright & API E2E (`10/10` + `8/8`) | **`APPROVED & MERGED`** |
+| **Checkpoint #3** | End of Sprint 9 (`M10`) | Block 3 — Gym Pro (Ghost/Overload/1RM/Plates/Warm-up), Supersets, MEV/MAV/MRV Heatmap + Maestro Mobile E2E + Debug & Verify #3 | `IN_PROGRESS` |
 | **Checkpoint #4** | End of Sprint 12 (`M13`) | Block 4 — Wearables, Caddy HTTPS, Admin/Restore, 2FA, MCP, Hybrid AI, GHCR/Play Store AAB + Full v1.0.0-rc1 Audit | `PENDING` |
 
 ---
