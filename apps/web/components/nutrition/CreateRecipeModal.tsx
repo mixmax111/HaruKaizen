@@ -284,21 +284,23 @@ function CreateRecipeDialog({
             </label>
 
             {/* Ricerca per aggiungere ingredienti */}
-            <div className="relative">
-              <Search size={14} className="absolute left-3 top-2.5 text-outline" />
-              <input
-                type="text"
-                placeholder="Cerca ingrediente da aggiungere..."
-                value={searchQuery}
-                onChange={(e) => handleSearch(e.target.value)}
-                className="w-full bg-surface-container-low border border-outline-variant rounded-xl pl-9 pr-9 py-2 text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-              />
-              {isSearching && (
-                <Loader2 size={14} className="absolute right-3 top-2.5 animate-spin text-primary" />
-              )}
+            <div className="space-y-1.5">
+              <div className="relative">
+                <Search size={14} className="absolute left-3 top-2.5 text-outline" />
+                <input
+                  type="text"
+                  placeholder="Cerca ingrediente da aggiungere..."
+                  value={searchQuery}
+                  onChange={(e) => handleSearch(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl pl-9 pr-9 py-2 text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                />
+                {isSearching && (
+                  <Loader2 size={14} className="absolute right-3 top-2.5 animate-spin text-primary" />
+                )}
+              </div>
 
               {searchResults.length > 0 && (
-                <div className="absolute left-0 right-0 top-full mt-1 bg-surface-container-low border border-outline-variant rounded-xl max-h-40 overflow-y-auto z-10 shadow-lg divide-y divide-outline-variant/60">
+                <div className="bg-surface-container-low border border-outline-variant rounded-xl max-h-40 overflow-y-auto shadow-sm divide-y divide-outline-variant/60">
                   {searchResults.map((food) => (
                     <div
                       key={food.id ?? food.barcode ?? food.name}

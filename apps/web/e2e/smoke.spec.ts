@@ -84,7 +84,7 @@ test.describe('HaruKaizen Web E2E Smoke Journeys', () => {
       page.getByRole('heading', { name: /Allenati con costanza\./i })
     ).toBeVisible();
     await expect(page.getByText('Nutriti con equilibrio.')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Accedi', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Accedi', exact: true }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: /Inizia ora/i }).first()).toBeVisible();
 
     const bodyText = await page.locator('body').innerText();
