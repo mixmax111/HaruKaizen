@@ -13,6 +13,7 @@
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "db:dedup-foods": "tsx src/nutrition/migrations/run-dedup-migration.ts",
     "start": "nest start",
+    "prestart:dev": "npm --prefix ../.. run build:shared && npx prisma generate --schema=../../schema.prisma",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",

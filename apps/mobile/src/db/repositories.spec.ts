@@ -854,6 +854,11 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
       availablePlatesKg: [20, 10, 5, 2.5],
     });
 
+    const benchRow = db.getFirstSync<{ id: string }>(
+      `SELECT id FROM local_exercises WHERE name = 'Panca Piana con Bilanciere' LIMIT 1;`,
+    );
+    const benchId = benchRow?.id ?? 'seed-ex-bench-press';
+
     const baselineLog = createWorkoutLog(
       {
         id: 'wlog-sprint7-1',
@@ -863,7 +868,7 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
         finishedAt: '2026-12-01T10:45:00.000Z',
         exercises: [
           {
-            exerciseId: 'seed-ex-bench-press',
+            exerciseId: benchId,
             exerciseNameSnapshot: 'Panca Piana con Bilanciere',
             sets: [
               { orderIndex: 1, setType: 'WARMUP', weightKg: 60, repsCompleted: 8, rpe: 5 },
@@ -877,16 +882,16 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
     );
     expect(baselineLog.newPRs).toEqual([]);
 
-    const ghostBatch = getExerciseGhostBatch(['seed-ex-bench-press', 'seed-ex-squat'], {
-      repsTargets: { 'seed-ex-bench-press': '8-10', 'seed-ex-squat': '5-8' },
+    const ghostBatch = getExerciseGhostBatch([benchId, 'seed-ex-unlogged'], {
+      repsTargets: { [benchId]: '8-10', 'seed-ex-unlogged': '5-8' },
       db,
     });
-    expect(ghostBatch['seed-ex-bench-press'].hasHistory).toBe(true);
-    expect(ghostBatch['seed-ex-bench-press'].ghostSets).toHaveLength(3);
-    expect(ghostBatch['seed-ex-bench-press'].overload.action).toBe('INCREASE_WEIGHT');
-    expect(ghostBatch['seed-ex-bench-press'].overload.recommendedWeightKg).toBe(82.5);
-    expect(ghostBatch['seed-ex-squat'].hasHistory).toBe(false);
-    expect(ghostBatch['seed-ex-squat'].overload.action).toBe('ESTABLISH_BASELINE');
+    expect(ghostBatch[benchId].hasHistory).toBe(true);
+    expect(ghostBatch[benchId].ghostSets).toHaveLength(3);
+    expect(ghostBatch[benchId].overload.action).toBe('INCREASE_WEIGHT');
+    expect(ghostBatch[benchId].overload.recommendedWeightKg).toBe(82.5);
+    expect(ghostBatch['seed-ex-unlogged'].hasHistory).toBe(false);
+    expect(ghostBatch['seed-ex-unlogged'].overload.action).toBe('ESTABLISH_BASELINE');
 
     const prLog = createWorkoutLog(
       {
@@ -897,7 +902,7 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
         finishedAt: '2026-12-08T10:50:00.000Z',
         exercises: [
           {
-            exerciseId: 'seed-ex-bench-press',
+            exerciseId: benchId,
             exerciseNameSnapshot: 'Panca Piana con Bilanciere',
             sets: [
               { orderIndex: 1, setType: 'WORKING', weightKg: 85, repsCompleted: 10, rpe: 8.5 },
@@ -910,12 +915,12 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
     );
 
     expect(prLog.newPRs).toHaveLength(1);
-    expect(prLog.newPRs?.[0]?.exerciseId).toBe('seed-ex-bench-press');
+    expect(prLog.newPRs?.[0]?.exerciseId).toBe(benchId);
     expect(prLog.newPRs?.[0]?.newPrTypes).toEqual(
       expect.arrayContaining(['WEIGHT_PR', 'E1RM_PR', 'VOLUME_PR']),
     );
 
-    const historyBrzycki = getExerciseHistoryAndProgression('seed-ex-bench-press', {
+    const historyBrzycki = getExerciseHistoryAndProgression(benchId, {
       formula: 'BRZYCKI',
       repsTarget: '8-10',
       limit: 10,
@@ -929,7 +934,7 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
 
     const records = listExercisePersonalRecords(db);
     expect(records.length).toBeGreaterThanOrEqual(1);
-    const benchRec = records.find((r) => r.exerciseId === 'seed-ex-bench-press');
+    const benchRec = records.find((r) => r.exerciseId === benchId);
     expect(benchRec?.bestWeightKg).toBe(85);
     expect(benchRec?.totalSessions).toBe(2);
   });
