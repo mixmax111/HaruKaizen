@@ -417,5 +417,65 @@ describe('SettingsService', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('gymPlatePreferences (Sprint 7 Gym Pro)', () => {
+    it('findByUserId returns default 20kg metric barbell preferences when DB column is null', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        gymPlatePreferences: null,
+      });
+
+      const res = await service.findByUserId('user-1');
+
+      expect(res.gymPlatePreferences).toEqual({
+        barbellWeightKg: 20,
+        availablePlatesKg: [25, 20, 15, 10, 5, 2.5, 1.25],
+      });
+    });
+
+    it('update merges partial gymPlatePreferences and ValidationPipe rejects non-object', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        clientUpdatedAt: null,
+        gymPlatePreferences: {
+          barbellWeightKg: 15,
+          availablePlatesKg: [20, 10, 5, 2.5],
+        },
+      });
+      mockPrisma.userSettings.update.mockImplementationOnce(async ({ data }: any) => ({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        ...data,
+      }));
+
+      const res = await service.update('user-1', {
+        gymPlatePreferences: {
+          barbellWeightKg: 10,
+        },
+      });
+
+      expect(res.gymPlatePreferences).toEqual({
+        barbellWeightKg: 10,
+        availablePlatesKg: [20, 10, 5, 2.5],
+      });
+
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+      await expect(
+        pipe.transform(
+          { gymPlatePreferences: 'invalid-string' },
+          { type: 'body', metatype: UpdateSettingsDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });
 

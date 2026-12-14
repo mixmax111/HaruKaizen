@@ -11,8 +11,6 @@ export const metadata: Metadata = {
     "Il tuo diario personale per allenamenti, nutrizione e progressi fisici. Semplice, privato e guidato dal miglioramento continuo.",
 };
 
-const themeInitScript = `(function(){try{var t=localStorage.getItem('harukaizen-theme');var r=document.documentElement;r.classList.remove('light','dark','light-sage');r.classList.add(t==='dark'?'dark':'light');}catch(e){}})();`;
-
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -28,7 +26,6 @@ export default function RootLayout({
           href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..700&family=JetBrains+Mono:wght@400..700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-screen antialiased bg-background text-on-surface font-sans selection:bg-primary/20 selection:text-on-surface overflow-x-hidden">
         <QueryProvider>

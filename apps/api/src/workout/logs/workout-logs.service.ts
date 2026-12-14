@@ -328,6 +328,129 @@ export class WorkoutLogsService {
       finalGrossCaloriesBurned = null;
     }
 
+    const priorExerciseIds = Array.from(
+      new Set(
+        log.logExercises
+          .filter((ex) => !ex.isSkipped && typeof ex.exerciseId === 'string' && ex.exerciseId.trim().length > 0)
+          .map((ex) => ex.exerciseId!.trim()),
+      ),
+    );
+
+    const priorLogs =
+      priorExerciseIds.length > 0
+        ? ((await this.prisma.workoutLog.findMany({
+            where: {
+              userId,
+              deletedAt: null,
+              finishedAt: { not: null },
+              id: { not: logId },
+              logExercises: {
+                some: {
+                  isSkipped: false,
+                  exerciseId: { in: priorExerciseIds },
+                },
+              },
+            },
+            include: {
+              logExercises: {
+                where: {
+                  isSkipped: false,
+                  exerciseId: { in: priorExerciseIds },
+                },
+                include: {
+                  logSets: { orderBy: { orderIndex: 'asc' } },
+                },
+              },
+            },
+            orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+          })) ?? [])
+        : [];
+
+    const priorSessionsByExercise = new Map<string, ExerciseHistorySession[]>();
+    for (const priorLog of priorLogs) {
+      const priorDate = (priorLog.date ?? priorLog.startedAt ?? priorLog.createdAt).toISOString();
+      const groupedSets = new Map<string, ExerciseHistorySession['sets']>();
+      for (const priorEx of priorLog.logExercises ?? []) {
+        if (priorEx.isSkipped || !priorEx.exerciseId) continue;
+        const list = groupedSets.get(priorEx.exerciseId) ?? [];
+        for (const s of priorEx.logSets ?? []) {
+          list.push({
+            orderIndex: s.orderIndex,
+            setOrder: s.setOrder ?? s.orderIndex,
+            setType: s.setType,
+            repsCompleted: s.repsCompleted,
+            weightKg: s.weightKg,
+            rpe: s.rpe,
+          });
+        }
+        groupedSets.set(priorEx.exerciseId, list);
+      }
+
+      for (const [exId, sets] of groupedSets.entries()) {
+        const list = priorSessionsByExercise.get(exId) ?? [];
+        list.push({
+          logId: priorLog.id,
+          date: priorDate,
+          dayNameSnapshot: priorLog.dayNameSnapshot,
+          isSkipped: false,
+          sets,
+        });
+        priorSessionsByExercise.set(exId, list);
+      }
+    }
+
+    const currentExercisesById = new Map<
+      string,
+      {
+        exerciseName: string;
+        sets: ExerciseHistorySession['sets'];
+      }
+    >();
+    for (const ex of log.logExercises) {
+      if (ex.isSkipped || !ex.exerciseId) continue;
+      const exId = ex.exerciseId.trim();
+      if (!exId) continue;
+      const entry = currentExercisesById.get(exId) ?? {
+        exerciseName: ex.exerciseNameSnapshot || ex.exercise?.name || 'Esercizio',
+        sets: [],
+      };
+      for (const s of ex.logSets ?? []) {
+        entry.sets.push({
+          orderIndex: s.orderIndex,
+          setOrder: s.setOrder ?? s.orderIndex,
+          setType: s.setType,
+          repsCompleted: s.repsCompleted,
+          weightKg: s.weightKg,
+          rpe: s.rpe,
+        });
+      }
+      currentExercisesById.set(exId, entry);
+    }
+
+    const newPRs: Array<{
+      exerciseId: string | null;
+      exerciseName: string;
+      newPrTypes: PrType[];
+      bestWeightKg: number;
+      best1RmKg: number;
+      sessionVolumeKg: number;
+    }> = [];
+
+    for (const [exId, entry] of currentExercisesById.entries()) {
+      const priorSessions = priorSessionsByExercise.get(exId) ?? [];
+      const prDetection = detectExercisePRs(priorSessions, entry.sets, 'EPLEY');
+      if (prDetection.newPrTypes.length > 0) {
+        newPRs.push({
+          exerciseId: exId,
+          exerciseName: entry.exerciseName,
+          newPrTypes: prDetection.newPrTypes,
+          bestWeightKg: prDetection.currentBestWeightKg,
+          best1RmKg: prDetection.currentBest1RmKg,
+          sessionVolumeKg: prDetection.currentSessionVolumeKg,
+        });
+      }
+    }
+
     const updatedLog = await this.prisma.workoutLog.update({
       where: { id: logId },
       data: {
@@ -355,7 +478,415 @@ export class WorkoutLogsService {
         manualCaloriesBurned: manualCalories ?? null,
         totalWorkingVolumeKg: expenditure.totalWorkingVolumeKg,
         weightWarning,
+        newPRs,
       },
+    };
+  }
+
+  private normalizeFormula(formula?: string): OneRmFormula {
+    const upper = String(formula ?? 'EPLEY').trim().toUpperCase();
+    if (upper === 'BRZYCKI') return 'BRZYCKI';
+    if (upper === 'AVERAGE') return 'AVERAGE';
+    return 'EPLEY';
+  }
+
+  private normalizeHistoryLimit(limitStr?: string): number {
+    if (!limitStr) return 24;
+    const parsed = Number(limitStr);
+    if (!Number.isFinite(parsed) || parsed <= 0) return 24;
+    return Math.min(100, Math.max(1, Math.trunc(parsed)));
+  }
+
+  async getGhostBatch(userId: string, dto: GhostBatchDto) {
+    const exerciseIds = Array.from(
+      new Set(
+        (dto.exerciseIds ?? [])
+          .map((id) => (typeof id === 'string' ? id.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
+
+    if (exerciseIds.length === 0) {
+      return { byExerciseId: {} };
+    }
+
+    const excludeLogId = dto.excludeLogId?.trim() || undefined;
+
+    const [exerciseRows, completedLogs] = await Promise.all([
+      this.prisma.exercise?.findMany
+        ? this.prisma.exercise.findMany({
+            where: { id: { in: exerciseIds } },
+            select: { id: true, name: true, category: true, equipment: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.workoutLog.findMany({
+        where: {
+          userId,
+          deletedAt: null,
+          finishedAt: { not: null },
+          ...(excludeLogId ? { id: { not: excludeLogId } } : {}),
+          logExercises: {
+            some: {
+              isSkipped: false,
+              exerciseId: { in: exerciseIds },
+            },
+          },
+        },
+        include: {
+          logExercises: {
+            where: {
+              isSkipped: false,
+              exerciseId: { in: exerciseIds },
+            },
+            include: {
+              logSets: { orderBy: { orderIndex: 'asc' } },
+              exercise: {
+                select: { id: true, name: true, category: true, equipment: true },
+              },
+            },
+          },
+        },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+        take: 120,
+      }),
+    ]);
+
+    const metaById = new Map<
+      string,
+      { id: string; name: string; category: string | null; equipment: string | null }
+    >();
+    for (const row of exerciseRows ?? []) {
+      metaById.set(row.id, row);
+    }
+
+    const sessionsByExercise = new Map<string, ExerciseHistorySession[]>();
+    const snapshotNames = new Map<string, string>();
+
+    for (const log of completedLogs ?? []) {
+      const logDate = (log.date ?? log.startedAt ?? log.createdAt).toISOString();
+      const grouped = new Map<string, ExerciseHistorySession['sets']>();
+
+      for (const ex of log.logExercises ?? []) {
+        if (ex.isSkipped || !ex.exerciseId) continue;
+        const exId = ex.exerciseId;
+        if (ex.exercise && !metaById.has(exId)) {
+          metaById.set(exId, ex.exercise);
+        }
+        if (!snapshotNames.has(exId) && ex.exerciseNameSnapshot?.trim()) {
+          snapshotNames.set(exId, ex.exerciseNameSnapshot.trim());
+        }
+        const sets = grouped.get(exId) ?? [];
+        for (const s of ex.logSets ?? []) {
+          sets.push({
+            orderIndex: s.orderIndex,
+            setOrder: s.setOrder ?? s.orderIndex,
+            setType: s.setType,
+            repsCompleted: s.repsCompleted,
+            weightKg: s.weightKg,
+            rpe: s.rpe,
+          });
+        }
+        grouped.set(exId, sets);
+      }
+
+      for (const [exId, sets] of grouped.entries()) {
+        const list = sessionsByExercise.get(exId) ?? [];
+        list.push({
+          logId: log.id,
+          date: logDate,
+          dayNameSnapshot: log.dayNameSnapshot,
+          isSkipped: false,
+          sets,
+        });
+        sessionsByExercise.set(exId, list);
+      }
+    }
+
+    const byExerciseId: Record<
+      string,
+      ReturnType<typeof buildExerciseGhostAndOverload> & {
+        exerciseId: string;
+        exerciseName: string;
+      }
+    > = {};
+
+    for (const exId of exerciseIds) {
+      const meta = metaById.get(exId);
+      const sessions = sessionsByExercise.get(exId) ?? [];
+      const ghostAndOverload = buildExerciseGhostAndOverload(sessions, {
+        repsTarget: dto.repsTargets?.[exId],
+        equipment: meta?.equipment ?? null,
+        category: meta?.category ?? null,
+        formula: 'EPLEY',
+      });
+      byExerciseId[exId] = {
+        exerciseId: exId,
+        exerciseName: meta?.name ?? snapshotNames.get(exId) ?? 'Esercizio',
+        ...ghostAndOverload,
+      };
+    }
+
+    return { byExerciseId };
+  }
+
+  async getPersonalRecordsOverview(userId: string) {
+    const completedLogs =
+      (await this.prisma.workoutLog.findMany({
+        where: {
+          userId,
+          deletedAt: null,
+          finishedAt: { not: null },
+          logExercises: {
+            some: {
+              isSkipped: false,
+              exerciseId: { not: null },
+            },
+          },
+        },
+        include: {
+          logExercises: {
+            where: {
+              isSkipped: false,
+              exerciseId: { not: null },
+            },
+            include: {
+              logSets: { orderBy: { orderIndex: 'asc' } },
+              exercise: {
+                select: { id: true, name: true, category: true, equipment: true },
+              },
+            },
+          },
+        },
+        orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+      })) ?? [];
+
+    const buckets = new Map<
+      string,
+      {
+        exerciseId: string;
+        exerciseName: string;
+        category: string | null;
+        equipment: string | null;
+        sessions: ExerciseHistorySession[];
+      }
+    >();
+
+    for (const log of completedLogs) {
+      const logDate = (log.date ?? log.startedAt ?? log.createdAt).toISOString();
+      const grouped = new Map<
+        string,
+        {
+          name: string;
+          category: string | null;
+          equipment: string | null;
+          sets: ExerciseHistorySession['sets'];
+        }
+      >();
+
+      for (const ex of log.logExercises ?? []) {
+        if (ex.isSkipped || !ex.exerciseId) continue;
+        const exId = ex.exerciseId;
+        const existing = grouped.get(exId) ?? {
+          name: ex.exercise?.name || ex.exerciseNameSnapshot || 'Esercizio',
+          category: ex.exercise?.category ?? null,
+          equipment: ex.exercise?.equipment ?? null,
+          sets: [],
+        };
+        for (const s of ex.logSets ?? []) {
+          existing.sets.push({
+            orderIndex: s.orderIndex,
+            setOrder: s.setOrder ?? s.orderIndex,
+            setType: s.setType,
+            repsCompleted: s.repsCompleted,
+            weightKg: s.weightKg,
+            rpe: s.rpe,
+          });
+        }
+        grouped.set(exId, existing);
+      }
+
+      for (const [exId, data] of grouped.entries()) {
+        let bucket = buckets.get(exId);
+        if (!bucket) {
+          bucket = {
+            exerciseId: exId,
+            exerciseName: data.name,
+            category: data.category,
+            equipment: data.equipment,
+            sessions: [],
+          };
+          buckets.set(exId, bucket);
+        }
+        bucket.sessions.push({
+          logId: log.id,
+          date: logDate,
+          dayNameSnapshot: log.dayNameSnapshot,
+          isSkipped: false,
+          sets: data.sets,
+        });
+      }
+    }
+
+    const records = [];
+    for (const bucket of buckets.values()) {
+      const progression = buildExerciseProgressionSeries(bucket.sessions, 'EPLEY', {
+        exerciseId: bucket.exerciseId,
+        exerciseName: bucket.exerciseName,
+      });
+      if (progression.totalSessions === 0) continue;
+      const lastPoint = progression.points[progression.points.length - 1];
+      records.push({
+        exerciseId: bucket.exerciseId,
+        exerciseName: bucket.exerciseName,
+        category: bucket.category,
+        equipment: bucket.equipment,
+        personalRecords: progression.personalRecords,
+        totalSessions: progression.totalSessions,
+        lastPerformedAt: lastPoint?.date ?? null,
+        trendDelta1RmPct: progression.trendDelta1RmPct,
+      });
+    }
+
+    records.sort((a, b) => {
+      const ta = a.lastPerformedAt ? Date.parse(a.lastPerformedAt) : 0;
+      const tb = b.lastPerformedAt ? Date.parse(b.lastPerformedAt) : 0;
+      if (tb !== ta) return tb - ta;
+      if (b.personalRecords.best1RmKg !== a.personalRecords.best1RmKg) {
+        return b.personalRecords.best1RmKg - a.personalRecords.best1RmKg;
+      }
+      return a.exerciseName.localeCompare(b.exerciseName);
+    });
+
+    return { records };
+  }
+
+  async getExerciseHistory(
+    userId: string,
+    exerciseId: string,
+    repsTarget?: string,
+    limitStr?: string,
+    formulaStr?: string,
+  ) {
+    const cleanExerciseId = exerciseId.trim();
+    const formula = this.normalizeFormula(formulaStr);
+    const limit = this.normalizeHistoryLimit(limitStr);
+
+    const [exerciseMeta, completedLogs] = await Promise.all([
+      this.prisma.exercise?.findUnique
+        ? this.prisma.exercise.findUnique({
+            where: { id: cleanExerciseId },
+            select: {
+              id: true,
+              name: true,
+              category: true,
+              equipment: true,
+              deletedAt: true,
+            },
+          })
+        : Promise.resolve(null),
+      this.prisma.workoutLog.findMany({
+        where: {
+          userId,
+          deletedAt: null,
+          finishedAt: { not: null },
+          logExercises: {
+            some: {
+              isSkipped: false,
+              exerciseId: cleanExerciseId,
+            },
+          },
+        },
+        include: {
+          logExercises: {
+            where: {
+              isSkipped: false,
+              exerciseId: cleanExerciseId,
+            },
+            include: {
+              logSets: { orderBy: { orderIndex: 'asc' } },
+              exercise: {
+                select: { id: true, name: true, category: true, equipment: true },
+              },
+            },
+          },
+        },
+        orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+      }),
+    ]);
+
+    const logsList = completedLogs ?? [];
+    if ((!exerciseMeta || exerciseMeta.deletedAt) && logsList.length === 0) {
+      throw new NotFoundException('Esercizio non trovato.');
+    }
+
+    let fallbackName: string | null = null;
+    let fallbackCategory: string | null = null;
+    let fallbackEquipment: string | null = null;
+    const sessions: ExerciseHistorySession[] = [];
+
+    for (const log of logsList) {
+      const logDate = (log.date ?? log.startedAt ?? log.createdAt).toISOString();
+      const sets: ExerciseHistorySession['sets'] = [];
+      for (const ex of log.logExercises ?? []) {
+        if (ex.isSkipped) continue;
+        if (!fallbackName) {
+          fallbackName = ex.exercise?.name || ex.exerciseNameSnapshot || null;
+        }
+        if (!fallbackCategory && ex.exercise?.category) {
+          fallbackCategory = ex.exercise.category;
+        }
+        if (!fallbackEquipment && ex.exercise?.equipment) {
+          fallbackEquipment = ex.exercise.equipment;
+        }
+        for (const s of ex.logSets ?? []) {
+          sets.push({
+            orderIndex: s.orderIndex,
+            setOrder: s.setOrder ?? s.orderIndex,
+            setType: s.setType,
+            repsCompleted: s.repsCompleted,
+            weightKg: s.weightKg,
+            rpe: s.rpe,
+          });
+        }
+      }
+      if (sets.length > 0) {
+        sessions.push({
+          logId: log.id,
+          date: logDate,
+          dayNameSnapshot: log.dayNameSnapshot,
+          isSkipped: false,
+          sets,
+        });
+      }
+    }
+
+    const exerciseName = exerciseMeta?.name ?? fallbackName ?? 'Esercizio';
+    const category = exerciseMeta?.category ?? fallbackCategory ?? null;
+    const equipment = exerciseMeta?.equipment ?? fallbackEquipment ?? null;
+
+    const fullProgression = buildExerciseProgressionSeries(sessions, formula, {
+      exerciseId: exerciseMeta?.id ?? cleanExerciseId,
+      exerciseName,
+    });
+    const ghostAndOverload = buildExerciseGhostAndOverload(sessions, {
+      repsTarget,
+      equipment,
+      category,
+      formula,
+    });
+
+    return {
+      exercise: {
+        id: exerciseMeta?.id ?? cleanExerciseId,
+        name: exerciseName,
+        category,
+        equipment,
+      },
+      progression: {
+        ...fullProgression,
+        points: fullProgression.points.slice(-limit),
+      },
+      ghostAndOverload,
     };
   }
 

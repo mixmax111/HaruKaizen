@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { WorkoutLogsService } from './workout-logs.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SetType } from '@harukaizen/shared';
@@ -10,6 +10,10 @@ describe('WorkoutLogsService', () => {
 
   beforeEach(() => {
     mockPrisma = {
+      exercise: {
+        findMany: vi.fn().mockResolvedValue([]),
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
       workoutPlan: {
         findUnique: vi.fn(),
       },
@@ -17,7 +21,7 @@ describe('WorkoutLogsService', () => {
         create: vi.fn(),
         findUnique: vi.fn(),
         update: vi.fn(),
-        findMany: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
       },
       workoutLogExercise: {
         create: vi.fn(),
@@ -433,6 +437,222 @@ describe('WorkoutLogsService', () => {
           clientSideId: 'dup-id-2',
         }),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('Sprint 7 Gym Pro (Ghost Batch, Overload, 1RM/PR Detection & History)', () => {
+    it('finishSession detects WEIGHT_PR, E1RM_PR, and VOLUME_PR against prior logs and ignores WARMUP/skipped', async () => {
+      const started = new Date(Date.now() - 20 * 60 * 1000);
+
+      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce({
+        id: 'log-curr',
+        userId: 'user-1',
+        date: new Date('2026-12-14T10:00:00.000Z'),
+        startedAt: started,
+        finishedAt: null,
+        deletedAt: null,
+        logExercises: [
+          {
+            id: 'lex-bench',
+            exerciseId: 'ex-bench',
+            isSkipped: false,
+            exerciseNameSnapshot: 'Panca Piana',
+            exercise: { name: 'Panca Piana' },
+            logSets: [
+              { orderIndex: 1, setOrder: 1, setType: SetType.WARMUP, repsCompleted: 5, weightKg: 140, rpe: 5 },
+              { orderIndex: 2, setOrder: 2, setType: SetType.WORKING, repsCompleted: 8, weightKg: 105, rpe: 8.5 },
+              { orderIndex: 3, setOrder: 3, setType: SetType.WORKING, repsCompleted: 8, weightKg: 105, rpe: 9 },
+            ],
+          },
+          {
+            id: 'lex-skip',
+            exerciseId: 'ex-squat',
+            isSkipped: true,
+            exerciseNameSnapshot: 'Squat',
+            exercise: { name: 'Squat' },
+            logSets: [
+              { orderIndex: 1, setOrder: 1, setType: SetType.WORKING, repsCompleted: 5, weightKg: 250, rpe: 9 },
+            ],
+          },
+        ],
+      });
+
+      mockPrisma.measurement.findFirst.mockResolvedValueOnce({ weightKg: 80 });
+      mockPrisma.workoutLog.findMany.mockResolvedValueOnce([
+        {
+          id: 'log-prev',
+          date: new Date('2026-12-07T10:00:00.000Z'),
+          dayNameSnapshot: 'Push Day',
+          logExercises: [
+            {
+              exerciseId: 'ex-bench',
+              isSkipped: false,
+              logSets: [
+                { orderIndex: 1, setOrder: 1, setType: SetType.WORKING, repsCompleted: 8, weightKg: 100, rpe: 8 },
+                { orderIndex: 2, setOrder: 2, setType: SetType.WORKING, repsCompleted: 8, weightKg: 100, rpe: 8 },
+              ],
+            },
+          ],
+        },
+      ]);
+
+      mockPrisma.workoutLog.update.mockImplementationOnce((args: any) =>
+        Promise.resolve({
+          id: 'log-curr',
+          ...args.data,
+          logExercises: [],
+        }),
+      );
+
+      const res = await service.finishSession('user-1', 'log-curr');
+
+      expect(res.summary.newPRs).toHaveLength(1);
+      expect(res.summary.newPRs[0]).toMatchObject({
+        exerciseId: 'ex-bench',
+        exerciseName: 'Panca Piana',
+        newPrTypes: ['WEIGHT_PR', 'E1RM_PR', 'VOLUME_PR'],
+        bestWeightKg: 105,
+        sessionVolumeKg: 1680,
+      });
+      expect(res.summary.newPRs[0].best1RmKg).toBe(133);
+    });
+
+    it('getGhostBatch returns ghost sets + INCREASE_WEIGHT overload and ESTABLISH_BASELINE for unlogged exercise', async () => {
+      mockPrisma.exercise.findMany.mockResolvedValueOnce([
+        { id: 'ex-bench', name: 'Panca Piana', category: 'CHEST', equipment: 'BARBELL' },
+        { id: 'ex-row', name: 'Rematore Bilanciere', category: 'BACK', equipment: 'BARBELL' },
+      ]);
+      mockPrisma.workoutLog.findMany.mockResolvedValueOnce([
+        {
+          id: 'log-1',
+          date: new Date('2026-12-10T10:00:00.000Z'),
+          dayNameSnapshot: 'Upper A',
+          logExercises: [
+            {
+              exerciseId: 'ex-bench',
+              isSkipped: false,
+              exerciseNameSnapshot: 'Panca Piana',
+              exercise: { id: 'ex-bench', name: 'Panca Piana', category: 'CHEST', equipment: 'BARBELL' },
+              logSets: [
+                { orderIndex: 1, setOrder: 1, setType: SetType.WORKING, repsCompleted: 10, weightKg: 80, rpe: 8 },
+                { orderIndex: 2, setOrder: 2, setType: SetType.WORKING, repsCompleted: 10, weightKg: 80, rpe: 8 },
+              ],
+            },
+          ],
+        },
+      ]);
+
+      const batch = await service.getGhostBatch('user-1', {
+        exerciseIds: ['ex-bench', 'ex-row'],
+        repsTargets: { 'ex-bench': '8-10', 'ex-row': '8-12' },
+        excludeLogId: 'log-active',
+      });
+
+      expect(batch.byExerciseId['ex-bench'].hasHistory).toBe(true);
+      expect(batch.byExerciseId['ex-bench'].ghostSets).toHaveLength(2);
+      expect(batch.byExerciseId['ex-bench'].overload.action).toBe('INCREASE_WEIGHT');
+      expect(batch.byExerciseId['ex-bench'].overload.recommendedWeightKg).toBe(82.5);
+      expect(batch.byExerciseId['ex-row'].hasHistory).toBe(false);
+      expect(batch.byExerciseId['ex-row'].overload.action).toBe('ESTABLISH_BASELINE');
+    });
+
+    it('getPersonalRecordsOverview summarizes PRs across exercises sorted by latest activity', async () => {
+      mockPrisma.workoutLog.findMany.mockResolvedValueOnce([
+        {
+          id: 'log-old',
+          date: new Date('2026-12-01T10:00:00.000Z'),
+          dayNameSnapshot: 'Pull',
+          logExercises: [
+            {
+              exerciseId: 'ex-row',
+              isSkipped: false,
+              exerciseNameSnapshot: 'Rematore',
+              exercise: { id: 'ex-row', name: 'Rematore Bilanciere', category: 'BACK', equipment: 'BARBELL' },
+              logSets: [{ orderIndex: 1, setOrder: 1, setType: SetType.WORKING, repsCompleted: 8, weightKg: 90, rpe: 8 }],
+            },
+          ],
+        },
+        {
+          id: 'log-new',
+          date: new Date('2026-12-12T10:00:00.000Z'),
+          dayNameSnapshot: 'Push',
+          logExercises: [
+            {
+              exerciseId: 'ex-bench',
+              isSkipped: false,
+              exerciseNameSnapshot: 'Panca Piana',
+              exercise: { id: 'ex-bench', name: 'Panca Piana', category: 'CHEST', equipment: 'BARBELL' },
+              logSets: [{ orderIndex: 1, setOrder: 1, setType: SetType.WORKING, repsCompleted: 5, weightKg: 100, rpe: 8 }],
+            },
+          ],
+        },
+      ]);
+
+      const overview = await service.getPersonalRecordsOverview('user-1');
+
+      expect(overview.records).toHaveLength(2);
+      expect(overview.records[0].exerciseId).toBe('ex-bench');
+      expect(overview.records[0].personalRecords.bestWeightKg).toBe(100);
+      expect(overview.records[1].exerciseId).toBe('ex-row');
+      expect(overview.records[1].personalRecords.bestWeightKg).toBe(90);
+    });
+
+    it('getExerciseHistory calculates 1RM formulas, respects limit, and throws NotFoundException on unknown exercise', async () => {
+      mockPrisma.exercise.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.workoutLog.findMany.mockResolvedValueOnce([]);
+
+      await expect(
+        service.getExerciseHistory('user-1', 'unknown-ex'),
+      ).rejects.toThrow(NotFoundException);
+
+      mockPrisma.exercise.findUnique.mockResolvedValueOnce({
+        id: 'ex-squat',
+        name: 'Squat',
+        category: 'LEGS',
+        equipment: 'BARBELL',
+        deletedAt: null,
+      });
+      mockPrisma.workoutLog.findMany.mockResolvedValueOnce([
+        {
+          id: 'log-1',
+          date: new Date('2026-12-01T10:00:00.000Z'),
+          dayNameSnapshot: 'Legs A',
+          logExercises: [
+            {
+              exerciseId: 'ex-squat',
+              isSkipped: false,
+              exerciseNameSnapshot: 'Squat',
+              exercise: { id: 'ex-squat', name: 'Squat', category: 'LEGS', equipment: 'BARBELL' },
+              logSets: [{ orderIndex: 1, setOrder: 1, setType: SetType.WORKING, repsCompleted: 5, weightKg: 120, rpe: 8 }],
+            },
+          ],
+        },
+        {
+          id: 'log-2',
+          date: new Date('2026-12-08T10:00:00.000Z'),
+          dayNameSnapshot: 'Legs B',
+          logExercises: [
+            {
+              exerciseId: 'ex-squat',
+              isSkipped: false,
+              exerciseNameSnapshot: 'Squat',
+              exercise: { id: 'ex-squat', name: 'Squat', category: 'LEGS', equipment: 'BARBELL' },
+              logSets: [{ orderIndex: 1, setOrder: 1, setType: SetType.WORKING, repsCompleted: 6, weightKg: 125, rpe: 8.5 }],
+            },
+          ],
+        },
+      ]);
+
+      const history = await service.getExerciseHistory('user-1', 'ex-squat', '5-6', '1', 'BRZYCKI');
+
+      expect(history.exercise.name).toBe('Squat');
+      expect(history.progression.totalSessions).toBe(2);
+      expect(history.progression.points).toHaveLength(1);
+      expect(history.progression.points[0].logId).toBe('log-2');
+      // 125 * (36 / (37 - 6)) = 145.2
+      expect(history.progression.allTimeBest1RmKg).toBe(145.2);
+      expect(history.ghostAndOverload.overload.action).toBe('INCREASE_WEIGHT');
+      expect(history.ghostAndOverload.overload.recommendedWeightKg).toBe(127.5);
     });
   });
 });

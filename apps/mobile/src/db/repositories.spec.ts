@@ -49,6 +49,9 @@ import {
   createWorkoutLog,
   createWorkoutPlan,
   getActiveWorkoutPlan,
+  getExerciseGhostBatch,
+  getExerciseHistoryAndProgression,
+  listExercisePersonalRecords,
   parsePrescribedWeightKg,
   setActiveWorkoutPlan,
 } from './repositories/workoutRepository';
@@ -830,5 +833,104 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
       24,
       2,
     );
+  });
+
+  it('computes offline Ghost Batch, Overload nudges, Epley/Brzycki progression, PRs on createWorkoutLog, and gymPlatePreferences in SQLite', () => {
+    upsertLocalProfile({ birthDate: '1994-03-10', sex: 'M', heightCm: 178 }, db);
+    addMeasurement({ recordedAt: '2026-12-01T07:00:00.000Z', weightKg: 80 }, db);
+
+    updateLocalSettings(
+      {
+        gymPlatePreferences: {
+          barbellWeightKg: 15,
+          availablePlatesKg: [20, 10, 5, 2.5],
+        },
+      },
+      { syncStatus: 'LOCAL_ONLY' },
+      db,
+    );
+    expect(getSettings(db).gymPlatePreferences).toEqual({
+      barbellWeightKg: 15,
+      availablePlatesKg: [20, 10, 5, 2.5],
+    });
+
+    const baselineLog = createWorkoutLog(
+      {
+        id: 'wlog-sprint7-1',
+        clientSideId: 'wlog-sprint7-cid-1',
+        date: '2026-12-01T10:00:00.000Z',
+        dayNameSnapshot: 'Push 1',
+        finishedAt: '2026-12-01T10:45:00.000Z',
+        exercises: [
+          {
+            exerciseId: 'seed-ex-bench-press',
+            exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+            sets: [
+              { orderIndex: 1, setType: 'WARMUP', weightKg: 60, repsCompleted: 8, rpe: 5 },
+              { orderIndex: 2, setType: 'WORKING', weightKg: 80, repsCompleted: 10, rpe: 8 },
+              { orderIndex: 3, setType: 'WORKING', weightKg: 80, repsCompleted: 10, rpe: 8 },
+            ],
+          },
+        ],
+      },
+      db,
+    );
+    expect(baselineLog.newPRs).toEqual([]);
+
+    const ghostBatch = getExerciseGhostBatch(['seed-ex-bench-press', 'seed-ex-squat'], {
+      repsTargets: { 'seed-ex-bench-press': '8-10', 'seed-ex-squat': '5-8' },
+      db,
+    });
+    expect(ghostBatch['seed-ex-bench-press'].hasHistory).toBe(true);
+    expect(ghostBatch['seed-ex-bench-press'].ghostSets).toHaveLength(3);
+    expect(ghostBatch['seed-ex-bench-press'].overload.action).toBe('INCREASE_WEIGHT');
+    expect(ghostBatch['seed-ex-bench-press'].overload.recommendedWeightKg).toBe(82.5);
+    expect(ghostBatch['seed-ex-squat'].hasHistory).toBe(false);
+    expect(ghostBatch['seed-ex-squat'].overload.action).toBe('ESTABLISH_BASELINE');
+
+    const prLog = createWorkoutLog(
+      {
+        id: 'wlog-sprint7-2',
+        clientSideId: 'wlog-sprint7-cid-2',
+        date: '2026-12-08T10:00:00.000Z',
+        dayNameSnapshot: 'Push 2',
+        finishedAt: '2026-12-08T10:50:00.000Z',
+        exercises: [
+          {
+            exerciseId: 'seed-ex-bench-press',
+            exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+            sets: [
+              { orderIndex: 1, setType: 'WORKING', weightKg: 85, repsCompleted: 10, rpe: 8.5 },
+              { orderIndex: 2, setType: 'WORKING', weightKg: 85, repsCompleted: 10, rpe: 9 },
+            ],
+          },
+        ],
+      },
+      db,
+    );
+
+    expect(prLog.newPRs).toHaveLength(1);
+    expect(prLog.newPRs?.[0]?.exerciseId).toBe('seed-ex-bench-press');
+    expect(prLog.newPRs?.[0]?.newPrTypes).toEqual(
+      expect.arrayContaining(['WEIGHT_PR', 'E1RM_PR', 'VOLUME_PR']),
+    );
+
+    const historyBrzycki = getExerciseHistoryAndProgression('seed-ex-bench-press', {
+      formula: 'BRZYCKI',
+      repsTarget: '8-10',
+      limit: 10,
+      db,
+    });
+    expect(historyBrzycki.totalSessions).toBe(2);
+    expect(historyBrzycki.allTimeBestWeightKg).toBe(85);
+    // 85 * (36 / (37 - 10)) = 113.3
+    expect(historyBrzycki.allTimeBest1RmKg).toBe(113.3);
+    expect(historyBrzycki.points[1].isPr1Rm).toBe(true);
+
+    const records = listExercisePersonalRecords(db);
+    expect(records.length).toBeGreaterThanOrEqual(1);
+    const benchRec = records.find((r) => r.exerciseId === 'seed-ex-bench-press');
+    expect(benchRec?.bestWeightKg).toBe(85);
+    expect(benchRec?.totalSessions).toBe(2);
   });
 });

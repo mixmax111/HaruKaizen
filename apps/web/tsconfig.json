@@ -25,6 +25,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@harukaizen/shared": [
+        "../../packages/shared/src/index.ts"
       ]
     }
   },

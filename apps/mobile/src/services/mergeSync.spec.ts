@@ -23,7 +23,12 @@ import { createNutritionLog, listNutritionLogsByDate } from '../db/repositories/
 import { upsertLocalProfile } from '../db/repositories/profileRepository';
 import { getProgressMediaById, saveProgressMedia } from '../db/repositories/progressMediaRepository';
 import { createRecipe } from '../db/repositories/recipeRepository';
-import { getSettings, updateLocalSettings } from '../db/repositories/settingsRepository';
+import {
+  buildSettingsSyncPayload,
+  getSettings,
+  updateLocalSettings,
+  upsertSettingsFromServer,
+} from '../db/repositories/settingsRepository';
 import { createWorkoutLog, createWorkoutPlan } from '../db/repositories/workoutRepository';
 import { setAuthTokensInStore, resetAuthStoreForTests } from '../stores/authStore';
 import { apiClient, resetApiAuthStateForTests } from './api';
@@ -744,15 +749,56 @@ describe('mergeStandaloneToCloud & Bidirectional SQLite Sync', () => {
     );
     expect(pulledMicroLog?.micronutrientsConsumed?.vitaminB12Mcg).toBeCloseTo(3.2, 2);
 
-    // LWW protection on dailyWaterTargetMl when local PENDING setting is newer than pulled setting
+    // LWW protection on dailyWaterTargetMl & gymPlatePreferences when local PENDING setting is newer than pulled setting
     updateLocalSettings(
-      { dailyWaterTargetMl: 3400 },
+      {
+        dailyWaterTargetMl: 3400,
+        gymPlatePreferences: {
+          barbellWeightKg: 15,
+          availablePlatesKg: [20, 10, 5, 2.5],
+        },
+      },
       { syncStatus: 'PENDING', clientUpdatedAt: '2026-12-20T12:00:00.000Z' },
       db,
     );
+    const syncedSettingsPayload = buildSettingsSyncPayload(getSettings(db));
+    expect(syncedSettingsPayload?.gymPlatePreferences).toEqual({
+      barbellWeightKg: 15,
+      availablePlatesKg: [20, 10, 5, 2.5],
+    });
     useOfflineSyncStore.setState({ lastPulledAt: null });
     await useOfflineSyncStore.getState().pullSyncChanges(db);
     expect(getSettings(db).dailyWaterTargetMl).toBe(3400);
+    expect(getSettings(db).gymPlatePreferences).toEqual({
+      barbellWeightKg: 15,
+      availablePlatesKg: [20, 10, 5, 2.5],
+    });
+
+    // Pulled server gymPlatePreferences apply cleanly when local settings are synced
+    updateLocalSettings(
+      {
+        gymPlatePreferences: {
+          barbellWeightKg: 15,
+          availablePlatesKg: [20, 10, 5, 2.5],
+        },
+      },
+      { markSynced: true, clientUpdatedAt: '2026-12-10T08:00:00.000Z' },
+      db,
+    );
+    upsertSettingsFromServer(
+      {
+        gymPlatePreferences: {
+          barbellWeightKg: 10,
+          availablePlatesKg: [15, 10, 5],
+        },
+        clientUpdatedAt: '2026-12-21T08:00:00.000Z',
+      },
+      db,
+    );
+    expect(getSettings(db).gymPlatePreferences).toEqual({
+      barbellWeightKg: 10,
+      availablePlatesKg: [15, 10, 5],
+    });
 
     // Account switch cleanup deletes local_hydration_logs & resets dailyWaterTargetMl while preserving CREA seeds
     await clearUserOwnedLocalData(db);

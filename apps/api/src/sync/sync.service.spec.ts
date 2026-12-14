@@ -1904,6 +1904,76 @@ describe('SyncService', () => {
       expect(fallbackPull.changes.hydrationLogs).toEqual([]);
     });
   });
+
+  describe('Sprint 7 Sync (gymPlatePreferences)', () => {
+    it('validates, merges, and normalizes gymPlatePreferences in UPDATE_SETTINGS and pullChanges', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        clientUpdatedAt: new Date('2026-12-14T08:00:00.000Z'),
+        gymPlatePreferences: {
+          barbellWeightKg: 20,
+          availablePlatesKg: [25, 20, 15, 10, 5, 2.5, 1.25],
+        },
+      });
+      mockPrisma.userSettings.upsert.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        gymPlatePreferences: {
+          barbellWeightKg: 15,
+          availablePlatesKg: [20, 10, 5, 2.5],
+        },
+      });
+
+      const validRes = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-plate-prefs-1',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-14T10:00:00.000Z',
+          payload: {
+            gymPlatePreferences: {
+              barbellWeightKg: 15,
+              availablePlatesKg: [2.5, 20, 5, 10],
+            },
+          },
+        },
+      ]);
+
+      expect(validRes.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.userSettings.upsert.mock.calls[0][0].update.gymPlatePreferences).toEqual({
+        barbellWeightKg: 15,
+        availablePlatesKg: [20, 10, 5, 2.5],
+      });
+
+      // Invalid barbellWeightKg fails cleanly as FAILED
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce(null);
+      const invalidRes = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-plate-prefs-bad',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-14T10:05:00.000Z',
+          payload: {
+            gymPlatePreferences: { barbellWeightKg: 999 },
+          },
+        },
+      ]);
+      expect(invalidRes.results[0].status).toBe('FAILED');
+      expect(invalidRes.results[0].error).toContain('barbellWeightKg');
+
+      // pullChanges normalizes null gymPlatePreferences to standard 20kg defaults
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        gymPlatePreferences: null,
+      });
+      const pullRes = await service.pullChanges('user-1');
+      expect(pullRes.changes.settings?.gymPlatePreferences).toEqual({
+        barbellWeightKg: 20,
+        availablePlatesKg: [25, 20, 15, 10, 5, 2.5, 1.25],
+      });
+    });
+  });
 });
 
 

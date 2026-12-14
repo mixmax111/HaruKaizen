@@ -23,8 +23,14 @@ import {
 import { listMeasurements } from '../../src/db/repositories/measurementRepository';
 import { getProfile } from '../../src/db/repositories/profileRepository';
 import {
+  buildSettingsSyncPayload,
+  getSettings,
+  updateLocalSettings,
+} from '../../src/db/repositories/settingsRepository';
+import {
   createWorkoutLog,
   createWorkoutPlan,
+  getExerciseGhostBatch,
   listWorkoutLogs,
   listWorkoutPlans,
   markWorkoutPlanSynced,
@@ -34,6 +40,7 @@ import {
   upsertWorkoutPlanFromServer,
   type LocalWorkoutLogRecord,
   type LocalWorkoutPlanRecord,
+  type SessionExercisePrSummary,
 } from '../../src/db/repositories/workoutRepository';
 import { useAuthStore } from '../../src/stores/authStore';
 import { hapticFeedback } from '../../src/utils/haptics';
@@ -41,17 +48,24 @@ import { useOfflineSyncStore, generateClientSideId } from '../../src/services/of
 import { LocalWorkoutExercise, LocalWorkoutSet } from '../../src/types/sync';
 import { useRestTimer } from '../../src/hooks/useRestTimer';
 import { CollapsibleExerciseCard } from '../../src/components/CollapsibleExerciseCard';
+import { PlateCalculatorModal } from '../../src/components/PlateCalculatorModal';
+import { ExerciseProgressionModal } from '../../src/components/ExerciseProgressionModal';
 import { RestTimerBanner } from '../../src/components/workout/RestTimerBanner';
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
 import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
 import { generateUuid } from '../../src/utils/uuid';
 import { DumbbellIcon, FlameIcon } from '../../src/components/ZenIcons';
 import {
+  DEFAULT_GYM_PLATE_PREFERENCES,
   calculateWorkoutExpenditure,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
+  normalizeGymPlatePreferences,
   resolveUserWeightKg,
-  BiomechanicalSetInput,
+  type BiomechanicalSetInput,
+  type GhostAndOverloadResult,
+  type GymPlatePreferences,
+  type WarmupRampStep,
 } from '@harukaizen/shared';
 
 function cloneDefaultFreeExercises(): LocalWorkoutExercise[] {
@@ -137,12 +151,48 @@ export default function WorkoutScreen() {
   >([]);
   const [planExQuery, setPlanExQuery] = useState('');
 
+  // Sprint 7 Gym Pro State (Ghost, Overload, Plate Calculator, PRs & Progression)
+  const [gymPlatePreferences, setGymPlatePreferences] = useState<GymPlatePreferences>(() =>
+    normalizeGymPlatePreferences(DEFAULT_GYM_PLATE_PREFERENCES),
+  );
+  const [ghostRevision, setGhostRevision] = useState(0);
+  const [postWorkoutPrs, setPostWorkoutPrs] = useState<SessionExercisePrSummary[]>([]);
+  const [plateModalState, setPlateModalState] = useState<{
+    visible: boolean;
+    exerciseIndex: number | null;
+    exerciseName: string;
+    targetWeightKg: number;
+    workingReps: number;
+  }>({
+    visible: false,
+    exerciseIndex: null,
+    exerciseName: '',
+    targetWeightKg: 60,
+    workingReps: 8,
+  });
+  const [progressionModalState, setProgressionModalState] = useState<{
+    visible: boolean;
+    exerciseId: string | null;
+    exerciseName: string | null;
+    repsTarget: string | null;
+  }>({
+    visible: false,
+    exerciseId: null,
+    exerciseName: null,
+    repsTarget: null,
+  });
+
   const refreshLocalWorkoutState = useCallback(() => {
     if (!isDatabaseInitialized()) return;
     try {
       const localPlans = listWorkoutPlans();
       setPlans(localPlans);
       setHistoryLogs(listWorkoutLogs(30));
+
+      const settings = getSettings();
+      if (settings.gymPlatePreferences) {
+        setGymPlatePreferences(normalizeGymPlatePreferences(settings.gymPlatePreferences));
+      }
 
       const profile = getProfile();
       setUserBirthDate(profile.birthDate);
@@ -155,10 +205,124 @@ export default function WorkoutScreen() {
           createdAt: m.createdAt,
         })),
       );
+      setGhostRevision((prev) => prev + 1);
     } catch (err) {
       console.warn('[Workout] Errore caricamento SQLite:', err);
     }
   }, []);
+
+  const ghostMap = useMemo<Record<string, GhostAndOverloadResult>>(() => {
+    void ghostRevision;
+    if (!isDatabaseInitialized() || exercises.length === 0) return {};
+    try {
+      const ids: string[] = [];
+      const repsTargets: Record<string, string> = {};
+      const exerciseNames: Record<string, string> = {};
+      for (const ex of exercises) {
+        if (!ex.exerciseId) continue;
+        ids.push(ex.exerciseId);
+        if (ex.repsTarget) repsTargets[ex.exerciseId] = ex.repsTarget;
+        if (ex.exerciseName) exerciseNames[ex.exerciseId] = ex.exerciseName;
+      }
+      if (ids.length === 0) return {};
+      return getExerciseGhostBatch(ids, { repsTargets, exerciseNames });
+    } catch {
+      return {};
+    }
+  }, [exercises, ghostRevision]);
+
+  const handleSavePlatePreferences = useCallback(
+    async (nextPrefs: GymPlatePreferences) => {
+      const clean = normalizeGymPlatePreferences(nextPrefs);
+      setGymPlatePreferences(clean);
+      if (!isDatabaseInitialized()) return;
+      try {
+        const updated = updateLocalSettings(
+          { gymPlatePreferences: clean },
+          { syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING' },
+        );
+        if (!isStandalone) {
+          const payload = buildSettingsSyncPayload(updated);
+          if (payload) {
+            await enqueueOfflineMutation('UPDATE_SETTINGS', payload, 'sync-settings-local');
+          }
+        }
+      } catch (err) {
+        console.warn('[Workout] Errore salvataggio preferenze dischi:', err);
+      }
+    },
+    [enqueueOfflineMutation, isStandalone],
+  );
+
+  const handleInsertWarmupSets = useCallback(
+    (steps: WarmupRampStep[]) => {
+      const targetIdx = plateModalState.exerciseIndex;
+      if (targetIdx === null || steps.length === 0) return;
+      setExercises((prev) =>
+        prev.map((ex, ei) => {
+          if (ei !== targetIdx) return ex;
+          const warmupRows: LocalWorkoutSet[] = steps.map((step, idx) => ({
+            id: generateUuid(),
+            setNumber: idx + 1,
+            setType: 'WARMUP',
+            weightKg: step.weightKg,
+            repsCompleted: step.reps,
+            rpe: 5,
+            completed: false,
+          }));
+          const combined = [...warmupRows, ...ex.sets].map((s, sIdx) => ({
+            ...s,
+            setNumber: sIdx + 1,
+          }));
+          return { ...ex, sets: combined };
+        }),
+      );
+    },
+    [plateModalState.exerciseIndex],
+  );
+
+  const handleApplyOverload = useCallback((exIdx: number, weightKg: number, reps: number) => {
+    setExercises((prev) =>
+      prev.map((ex, ei) => {
+        if (ei !== exIdx) return ex;
+        return {
+          ...ex,
+          sets: ex.sets.map((s) =>
+            s.completed || s.setType === 'WARMUP'
+              ? s
+              : { ...s, weightKg, repsCompleted: reps },
+          ),
+        };
+      }),
+    );
+  }, []);
+
+  const handlePrefillGhost = useCallback(
+    (exIdx: number) => {
+      setExercises((prev) =>
+        prev.map((ex, ei) => {
+          if (ei !== exIdx) return ex;
+          const ghostSets = ghostMap[ex.exerciseId]?.ghostSets ?? [];
+          if (ghostSets.length === 0) return ex;
+          return {
+            ...ex,
+            sets: ex.sets.map((s, sIdx) => {
+              if (s.completed) return s;
+              const match = ghostSets[sIdx];
+              if (!match) return s;
+              return {
+                ...s,
+                weightKg: match.weightKg > 0 ? match.weightKg : s.weightKg,
+                repsCompleted: match.repsCompleted > 0 ? match.repsCompleted : s.repsCompleted,
+                rpe: match.rpe ?? s.rpe,
+              };
+            }),
+          };
+        }),
+      );
+    },
+    [ghostMap],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -525,9 +689,11 @@ export default function WorkoutScreen() {
     const startedAtIso = new Date(sessionStartTime).toISOString();
     const durationMinutes = Math.max(1, Math.round((Date.now() - sessionStartTime) / 60000));
 
+    let savedNewPrs: SessionExercisePrSummary[] = [];
+
     if (isDatabaseInitialized()) {
       try {
-        createWorkoutLog({
+        const savedLog = createWorkoutLog({
           id: clientSyncId,
           clientSideId: clientSyncId,
           planId: selectedPlanId ?? null,
@@ -554,16 +720,23 @@ export default function WorkoutScreen() {
           })),
           syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
         });
+        savedNewPrs = savedLog.newPRs ?? [];
+        setPostWorkoutPrs(savedNewPrs);
         refreshLocalWorkoutState();
       } catch (err) {
         console.warn('[Workout] Errore salvataggio SQLite sessione:', err);
       }
     }
 
+    const prNotice =
+      savedNewPrs.length > 0
+        ? `\n\n🏆 Nuovi PR: ${savedNewPrs.map((p) => `${p.exerciseName} (${p.currentBestWeightKg} kg)`).join(', ')}`
+        : '';
+
     if (isStandalone) {
       Alert.alert(
         'Allenamento salvato',
-        'La sessione è stata salvata localmente sul tuo telefono.',
+        `La sessione è stata salvata localmente sul tuo telefono.${prNotice}`,
       );
       return;
     }
@@ -588,7 +761,7 @@ export default function WorkoutScreen() {
 
     Alert.alert(
       'Allenamento registrato',
-      'La sessione è stata salvata sul dispositivo ed è pronta per la sincronizzazione con il tuo server.',
+      `La sessione è stata salvata sul dispositivo ed è pronta per la sincronizzazione con il tuo server.${prNotice}`,
       [
         {
           text: 'Sincronizza ora',
@@ -704,6 +877,19 @@ export default function WorkoutScreen() {
               <View style={styles.topMiniActions}>
                 <TouchableOpacity
                   style={styles.miniHeaderBtn}
+                  onPress={() =>
+                    setProgressionModalState({
+                      visible: true,
+                      exerciseId: exercises[0]?.exerciseId ?? null,
+                      exerciseName: exercises[0]?.exerciseName ?? null,
+                      repsTarget: exercises[0]?.repsTarget ?? null,
+                    })
+                  }
+                >
+                  <Text style={styles.miniHeaderBtnText}>PR & Grafici</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.miniHeaderBtn}
                   onPress={() => setIsCreatePlanOpen(true)}
                 >
                   <Text style={styles.miniHeaderBtnText}>+ Scheda</Text>
@@ -719,6 +905,22 @@ export default function WorkoutScreen() {
                 </TouchableOpacity>
               </View>
             </View>
+
+            {postWorkoutPrs.length > 0 && (
+              <View style={styles.prCelebrationCard}>
+                <View style={styles.prCelebrationHeader}>
+                  <Text style={styles.prCelebrationTitle}>Nuovi Record Personali (PR)!</Text>
+                  <TouchableOpacity onPress={() => setPostWorkoutPrs([])}>
+                    <Text style={styles.prCelebrationDismiss}>Chiudi</Text>
+                  </TouchableOpacity>
+                </View>
+                {postWorkoutPrs.map((pr, idx) => (
+                  <Text key={`${pr.exerciseId ?? pr.exerciseName}-${idx}`} style={styles.prCelebrationLine}>
+                    • {pr.exerciseName}: {pr.currentBestWeightKg} kg · 1RM {pr.currentBest1RmKg} kg ({pr.newPrTypes.join(', ')})
+                  </Text>
+                ))}
+              </View>
+            )}
 
             {/* Riepilogo Sessione */}
             <View style={styles.statsRow}>
@@ -824,6 +1026,31 @@ export default function WorkoutScreen() {
             exercise={item}
             exerciseIndex={index}
             isAdvanced={isAdvanced}
+            ghostInfo={ghostMap[item.exerciseId] ?? null}
+            onOpenPlateCalculator={(exIdx, suggestedWeightKg) => {
+              const targetEx = exercises[exIdx];
+              const firstWorkingReps =
+                targetEx?.sets.find((s) => s.setType !== 'WARMUP')?.repsCompleted ?? 8;
+              setPlateModalState({
+                visible: true,
+                exerciseIndex: exIdx,
+                exerciseName: targetEx?.exerciseName ?? 'Bilanciere',
+                targetWeightKg: suggestedWeightKg ?? 60,
+                workingReps: firstWorkingReps,
+              });
+            }}
+            onOpenProgression={(exIdx) => {
+              const targetEx = exercises[exIdx];
+              if (!targetEx) return;
+              setProgressionModalState({
+                visible: true,
+                exerciseId: targetEx.exerciseId,
+                exerciseName: targetEx.exerciseName,
+                repsTarget: targetEx.repsTarget ?? null,
+              });
+            }}
+            onApplyOverload={handleApplyOverload}
+            onPrefillGhost={handlePrefillGhost}
             onToggleSet={handleToggleSet}
             onUpdateWeight={handleUpdateWeight}
             onUpdateReps={handleUpdateReps}
@@ -1053,6 +1280,27 @@ export default function WorkoutScreen() {
           </View>
         </View>
       </Modal>
+
+      <PlateCalculatorModal
+        visible={plateModalState.visible}
+        onClose={() => setPlateModalState((prev) => ({ ...prev, visible: false }))}
+        exerciseName={plateModalState.exerciseName}
+        initialTargetWeightKg={plateModalState.targetWeightKg}
+        initialWorkingReps={plateModalState.workingReps}
+        preferences={gymPlatePreferences}
+        onSavePreferences={(nextPrefs) => {
+          void handleSavePlatePreferences(nextPrefs);
+        }}
+        onInsertWarmupSets={handleInsertWarmupSets}
+      />
+
+      <ExerciseProgressionModal
+        visible={progressionModalState.visible}
+        onClose={() => setProgressionModalState((prev) => ({ ...prev, visible: false }))}
+        initialExerciseId={progressionModalState.exerciseId}
+        initialExerciseName={progressionModalState.exerciseName}
+        initialRepsTarget={progressionModalState.repsTarget}
+      />
     </View>
   );
 }
@@ -1360,6 +1608,36 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       fontWeight: '600',
       marginTop: 6,
+    },
+    prCelebrationCard: {
+      backgroundColor: colors.secondaryContainer,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 16,
+      padding: 12,
+      marginBottom: 14,
+    },
+    prCelebrationHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 6,
+    },
+    prCelebrationTitle: {
+      color: colors.secondary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    prCelebrationDismiss: {
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    prCelebrationLine: {
+      color: colors.text,
+      fontSize: 12,
+      fontWeight: '600',
+      lineHeight: 18,
     },
   });
 

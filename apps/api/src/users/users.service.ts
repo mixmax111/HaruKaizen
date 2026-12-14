@@ -43,6 +43,7 @@ export class UsersService {
             experienceMode: true,
             targetModeSettings: true,
             dailyWaterTargetMl: true,
+            gymPlatePreferences: true,
           },
         },
       },
@@ -173,6 +174,7 @@ export class UsersService {
           experienceMode: true,
           targetModeSettings: true,
           dailyWaterTargetMl: true,
+          gymPlatePreferences: true,
         },
       }),
       this.prisma.measurement.findMany({

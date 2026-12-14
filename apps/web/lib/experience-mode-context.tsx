@@ -18,6 +18,10 @@ import {
 import { apiClient } from './api';
 import { useAuth } from './auth-context';
 
+const SIMPLE_MODE = (ExperienceMode?.SIMPLE ?? 'SIMPLE') as ExperienceMode;
+const ADVANCED_MODE = (ExperienceMode?.ADVANCED ?? 'ADVANCED') as ExperienceMode;
+const SAFE_DEFAULT_MODE = (DEFAULT_EXPERIENCE_MODE ?? SIMPLE_MODE) as ExperienceMode;
+
 const EXPERIENCE_MODE_STORAGE_KEY = 'harukaizen-experience-mode';
 const EXPERIENCE_MODE_EVENT_NAME = 'harukaizen-experience-mode-change';
 
@@ -31,7 +35,7 @@ interface ExperienceModeContextType {
 }
 
 const ExperienceModeContext = createContext<ExperienceModeContextType>({
-  experienceMode: DEFAULT_EXPERIENCE_MODE,
+  experienceMode: SAFE_DEFAULT_MODE,
   isSimple: true,
   isAdvanced: false,
   isUpdating: false,
@@ -40,13 +44,13 @@ const ExperienceModeContext = createContext<ExperienceModeContextType>({
 });
 
 function readStoredExperienceMode(): ExperienceMode {
-  if (typeof window === 'undefined') return DEFAULT_EXPERIENCE_MODE;
+  if (typeof window === 'undefined') return SAFE_DEFAULT_MODE;
   try {
     return normalizeExperienceMode(
       window.localStorage.getItem(EXPERIENCE_MODE_STORAGE_KEY)
     );
   } catch {
-    return DEFAULT_EXPERIENCE_MODE;
+    return SAFE_DEFAULT_MODE;
   }
 }
 
@@ -89,7 +93,7 @@ export function ExperienceModeProvider({
   const experienceMode = useSyncExternalStore<ExperienceMode>(
     subscribeExperienceMode,
     readStoredExperienceMode,
-    () => DEFAULT_EXPERIENCE_MODE
+    () => SAFE_DEFAULT_MODE
   );
 
   // Sincronizza in modo sicuro la preferenza dal profilo backend senza setState in useEffect
@@ -141,9 +145,9 @@ export function ExperienceModeProvider({
 
   const toggleExperienceMode = useCallback(async () => {
     const next =
-      readStoredExperienceMode() === ExperienceMode.ADVANCED
-        ? ExperienceMode.SIMPLE
-        : ExperienceMode.ADVANCED;
+      readStoredExperienceMode() === ADVANCED_MODE
+        ? SIMPLE_MODE
+        : ADVANCED_MODE;
     await setExperienceMode(next);
   }, [setExperienceMode]);
 
@@ -151,8 +155,8 @@ export function ExperienceModeProvider({
     <ExperienceModeContext.Provider
       value={{
         experienceMode,
-        isSimple: experienceMode === ExperienceMode.SIMPLE,
-        isAdvanced: experienceMode === ExperienceMode.ADVANCED,
+        isSimple: experienceMode === SIMPLE_MODE,
+        isAdvanced: experienceMode === ADVANCED_MODE,
         isUpdating,
         setExperienceMode,
         toggleExperienceMode,

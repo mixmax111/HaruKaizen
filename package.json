@@ -7,8 +7,13 @@
     "packages/*"
   ],
   "scripts": {
+    "build:shared": "npm run build --workspace=@harukaizen/shared",
+    "predev": "npm run build:shared && prisma generate",
+    "predev:api": "npm run build:shared && prisma generate",
     "dev:api": "npm run start:dev --workspace=api",
+    "predev:web": "npm run build:shared",
     "dev:web": "npm run dev --workspace=web",
+    "predev:mobile": "npm run build:shared",
     "dev:mobile": "npm start --workspace=mobile",
     "dev:mobile:clean": "npm run start:clean --workspace=mobile",
     "dev:mobile:tunnel": "npm start --workspace=mobile -- --tunnel",
@@ -21,7 +26,7 @@
     "db:seed": "prisma db seed",
     "db:dedup-foods": "npm run db:dedup-foods --workspace=api",
     "lint:no-disabled-tests": "oxlint --vitest-plugin --jest-plugin -A all -D vitest/no-disabled-tests -D jest/no-disabled-tests",
-    "postinstall": "prisma generate"
+    "postinstall": "npm run build:shared && prisma generate"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

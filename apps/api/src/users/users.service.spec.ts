@@ -75,6 +75,7 @@ describe('UsersService', () => {
             experienceMode: true,
             targetModeSettings: true,
             dailyWaterTargetMl: true,
+            gymPlatePreferences: true,
           }),
         },
       },
@@ -99,6 +100,7 @@ describe('UsersService', () => {
       isDarkMode: false,
       targetModeSettings: { dayTypeCyclingEnabled: true },
       dailyWaterTargetMl: 3000,
+      gymPlatePreferences: { barbellWeightKg: 15, availablePlatesKg: [20, 10, 5] },
     });
     mockPrisma.hydrationLog.findMany.mockResolvedValueOnce([
       { id: 'hyd-1', amountMl: 500 },
@@ -118,10 +120,15 @@ describe('UsersService', () => {
         experienceMode: true,
         targetModeSettings: true,
         dailyWaterTargetMl: true,
+        gymPlatePreferences: true,
       }),
     });
     expect(exported.settings?.experienceMode).toBe(ExperienceMode.ADVANCED);
     expect(exported.settings?.dailyWaterTargetMl).toBe(3000);
+    expect(exported.settings?.gymPlatePreferences).toEqual({
+      barbellWeightKg: 15,
+      availablePlatesKg: [20, 10, 5],
+    });
     expect(exported.hydrationLogs).toHaveLength(1);
     expect(exported.favoriteFoods).toHaveLength(1);
     expect(exported.adaptiveCheckIns).toHaveLength(1);

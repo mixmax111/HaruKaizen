@@ -231,4 +231,35 @@ describe('Workout DTOs Validation Limits (Step 1 Security)', () => {
       expect(errors.length).toBeGreaterThan(0);
     });
   });
+
+  describe('GhostBatchDto (Sprint 7 Gym Pro)', () => {
+    it('accepts valid exerciseIds batch and rejects non-array, empty item, or >100 items', async () => {
+      const { GhostBatchDto } = await import('./logs/dto/workout-log.dto.js');
+
+      const validDto = plainToInstance(GhostBatchDto, {
+        exerciseIds: ['ex-bench', 'ex-squat'],
+        repsTargets: { 'ex-bench': '8-10' },
+        excludeLogId: 'log-current',
+      });
+      expect(await validate(validDto)).toHaveLength(0);
+
+      const emptyStringItem = plainToInstance(GhostBatchDto, {
+        exerciseIds: [''],
+      });
+      const errEmpty = await validate(emptyStringItem);
+      expect(errEmpty.some((e) => e.property === 'exerciseIds')).toBe(true);
+
+      const overLimit = plainToInstance(GhostBatchDto, {
+        exerciseIds: Array.from({ length: 101 }, (_, idx) => `ex-${idx}`),
+      });
+      const errOverLimit = await validate(overLimit);
+      expect(errOverLimit.some((e) => e.property === 'exerciseIds')).toBe(true);
+
+      const notArray = plainToInstance(GhostBatchDto, {
+        exerciseIds: 'ex-bench',
+      });
+      const errNotArray = await validate(notArray);
+      expect(errNotArray.some((e) => e.property === 'exerciseIds')).toBe(true);
+    });
+  });
 });

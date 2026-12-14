@@ -1538,21 +1538,23 @@ export function upsertWorkoutLogFromServer(
 // Sprint 7: Gym Pro Offline History, Ghost Sets, Overload, PRs & Progression
 // ─────────────────────────────────────────────────────────────────────────────
 
+export interface DetectSessionPrSetInput {
+  orderIndex?: number | null;
+  setOrder?: number | null;
+  setNumber?: number | null;
+  setType?: string | null;
+  repsCompleted?: number | null;
+  weightKg?: number | null;
+  rpe?: number | null;
+  completed?: boolean;
+}
+
 export interface DetectSessionPrExerciseInput {
   exerciseId?: string | null;
   exerciseNameSnapshot?: string | null;
   exerciseName?: string | null;
   isSkipped?: boolean | null;
-  sets: Array<{
-    orderIndex?: number | null;
-    setOrder?: number | null;
-    setNumber?: number | null;
-    setType?: string | null;
-    repsCompleted?: number | null;
-    weightKg?: number | null;
-    rpe?: number | null;
-    completed?: boolean;
-  }>;
+  sets: DetectSessionPrSetInput[];
 }
 
 export interface ExerciseHistoryQueryOptions {
@@ -1749,7 +1751,7 @@ function fetchCompletedExerciseHistorySessions(params: {
   const cleanExclude = excludeLogId?.trim() || null;
 
   let matchSql = '';
-  const matchArgs: Array<string | null> = [];
+  const matchArgs: (string | null)[] = [];
 
   if (identity.matchedCatalogId && identity.canonicalName) {
     matchSql = `(le.exercise_id = ? OR LOWER(TRIM(le.exercise_name_snapshot)) = LOWER(TRIM(?)))`;

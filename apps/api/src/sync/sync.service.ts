@@ -18,6 +18,7 @@ import {
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
   isExperienceMode,
+  normalizeGymPlatePreferences,
   normalizeMicronutrients,
   normalizeTargetModeSettings,
   resolveUserWeightKg,
@@ -352,11 +353,19 @@ export class SyncService {
   }
 
   private sanitizeSettings(rawSettings: Record<string, any>): Record<string, any> {
-    const { llmApiKey, targetModeSettings, ...safeSettings } = rawSettings;
+    const {
+      llmApiKey,
+      targetModeSettings,
+      gymPlatePreferences,
+      ...safeSettings
+    } = rawSettings;
     return {
       ...safeSettings,
       ...(targetModeSettings !== undefined && {
         targetModeSettings: normalizeTargetModeSettings(targetModeSettings),
+      }),
+      ...(gymPlatePreferences !== undefined && {
+        gymPlatePreferences: normalizeGymPlatePreferences(gymPlatePreferences),
       }),
       ...(rawSettings.dailyWaterTargetMl !== undefined && {
         dailyWaterTargetMl: rawSettings.dailyWaterTargetMl ?? null,
@@ -566,6 +575,35 @@ export class SyncService {
       data.targetModeSettings = normalizeTargetModeSettings({
         ...baseTargetModeSettings,
         ...(p.targetModeSettings as Record<string, unknown>),
+      });
+    }
+
+    if (p.gymPlatePreferences !== undefined) {
+      if (
+        !p.gymPlatePreferences ||
+        typeof p.gymPlatePreferences !== 'object' ||
+        Array.isArray(p.gymPlatePreferences)
+      ) {
+        throw new BadRequestException('gymPlatePreferences non valido.');
+      }
+      const gp = p.gymPlatePreferences as Record<string, unknown>;
+      if (gp.barbellWeightKg !== undefined) {
+        expectFiniteRange('barbellWeightKg', gp.barbellWeightKg, 0, 50);
+      }
+      if (gp.availablePlatesKg !== undefined) {
+        if (!Array.isArray(gp.availablePlatesKg)) {
+          throw new BadRequestException('availablePlatesKg deve essere un array numerico.');
+        }
+        for (const plate of gp.availablePlatesKg) {
+          expectFiniteRange('availablePlatesKg', plate, 0.25, 50);
+        }
+      }
+      const basePlatePrefs = normalizeGymPlatePreferences(
+        existingSettings?.gymPlatePreferences,
+      );
+      data.gymPlatePreferences = normalizeGymPlatePreferences({
+        ...basePlatePrefs,
+        ...gp,
       });
     }
 

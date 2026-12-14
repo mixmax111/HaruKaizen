@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from 'react';
+import React, { createContext, useCallback, useContext, useInsertionEffect, useSyncExternalStore } from 'react';
 
 export type Theme = 'light' | 'dark';
 
@@ -35,6 +35,10 @@ function applyThemeClass(theme: Theme) {
   root.classList.add(theme);
 }
 
+if (typeof window !== 'undefined') {
+  applyThemeClass(readStoredTheme());
+}
+
 function subscribeTheme(callback: () => void) {
   if (typeof window === 'undefined') return () => {};
   const handleStorage = (event: StorageEvent) => {
@@ -58,7 +62,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     () => 'light'
   );
 
-  useEffect(() => {
+  useInsertionEffect(() => {
     applyThemeClass(theme);
   }, [theme]);
 
