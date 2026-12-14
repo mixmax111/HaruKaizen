@@ -153,6 +153,10 @@ export class UpdateSettingsDto {
   dailyWaterTargetMl?: number | null;
 
   @ValidateIf((_o, v) => v !== undefined)
+  @IsObject()
+  gymPlatePreferences?: Record<string, unknown>;
+
+  @ValidateIf((_o, v) => v !== undefined)
   @IsDateString()
   clientUpdatedAt?: string;
 }

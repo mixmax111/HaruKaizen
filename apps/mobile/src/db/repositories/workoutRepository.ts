@@ -1,8 +1,19 @@
 import {
+  buildExerciseGhostAndOverload,
+  buildExerciseProgressionSeries,
   calculateWorkoutExpenditure,
+  detectExercisePRs,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
   resolveUserWeightKg,
+  type ExerciseHistorySession,
+  type ExerciseProgressionSeriesResult,
+  type ExerciseSetSample,
+  type GhostAndOverloadResult,
+  type GhostSetEntry,
+  type OneRmFormula,
+  type OverloadRecommendation,
+  type PrType,
 } from '@harukaizen/shared';
 import type { SQLiteExecutor } from '../client';
 import { getDatabase } from '../client';
@@ -131,6 +142,19 @@ export interface LocalWorkoutLogExerciseRecord {
   sets: LocalWorkoutLogSetRecord[];
 }
 
+export interface SessionExercisePrSummary {
+  exerciseId: string | null;
+  exerciseName: string;
+  newPrTypes: PrType[];
+  priorBestWeightKg: number;
+  priorBest1RmKg: number;
+  priorBestSessionVolumeKg: number;
+  currentBestWeightKg: number;
+  currentBest1RmKg: number;
+  currentSessionVolumeKg: number;
+  perSetPrFlags: Record<number, PrType[]>;
+}
+
 export interface LocalWorkoutLogRecord {
   id: string;
   clientSideId: string | null;
@@ -152,6 +176,7 @@ export interface LocalWorkoutLogRecord {
   updatedAt: string;
   deletedAt: string | null;
   exercises: LocalWorkoutLogExerciseRecord[];
+  newPRs?: SessionExercisePrSummary[];
 }
 
 interface RawPlanRow {
@@ -935,6 +960,7 @@ export function createWorkoutLog(
   }
 
   const syncStatus = input.syncStatus ?? 'LOCAL_ONLY';
+  const finishedAt = input.finishedAt !== undefined ? input.finishedAt : now;
 
   db.runSync(
     `INSERT INTO local_workout_logs (
@@ -951,7 +977,7 @@ export function createWorkoutLog(
       date,
       input.dayNameSnapshot?.trim() || 'Live Session',
       input.startedAt ?? null,
-      input.finishedAt ?? now,
+      finishedAt,
       durationMinutes,
       caloriesBurned,
       manualCaloriesBurned,
@@ -1017,7 +1043,16 @@ export function createWorkoutLog(
   if (!created) {
     throw new Error('Impossibile leggere la sessione salvata');
   }
-  return created;
+
+  const newPRs =
+    finishedAt !== null
+      ? detectSessionPrsFromLocalHistory(input.exercises, id, db)
+      : [];
+
+  return {
+    ...created,
+    newPRs,
+  };
 }
 
 export function softDeleteWorkoutLog(
@@ -1406,9 +1441,15 @@ export function upsertWorkoutLogFromServer(
     ],
   );
 
-  if (Array.isArray(serverLog.exercises)) {
+  const rawExercises = Array.isArray(serverLog.exercises)
+    ? serverLog.exercises
+    : Array.isArray(serverLog.logExercises)
+      ? serverLog.logExercises
+      : null;
+
+  if (rawExercises) {
     db.runSync(`DELETE FROM local_workout_log_exercises WHERE workout_log_id = ?`, [targetId]);
-    for (const rawEx of serverLog.exercises) {
+    for (const rawEx of rawExercises) {
       if (!rawEx || typeof rawEx !== 'object') continue;
       const exMeta = findExistingExerciseRow(
         typeof rawEx.exerciseId === 'string' ? rawEx.exerciseId : rawEx.exercise?.id,
@@ -1440,8 +1481,14 @@ export function upsertWorkoutLogFromServer(
         ],
       );
 
-      if (Array.isArray(rawEx.sets)) {
-        rawEx.sets.forEach((rawSet: Record<string, any>, idx: number) => {
+      const rawSets = Array.isArray(rawEx.sets)
+        ? rawEx.sets
+        : Array.isArray(rawEx.logSets)
+          ? rawEx.logSets
+          : null;
+
+      if (rawSets) {
+        rawSets.forEach((rawSet: Record<string, any>, idx: number) => {
           if (!rawSet || typeof rawSet !== 'object') return;
           const setServerId =
             typeof rawSet.id === 'string' && rawSet.id.trim() ? rawSet.id.trim() : null;
@@ -1485,4 +1532,574 @@ export function upsertWorkoutLogFromServer(
   }
 
   return getWorkoutLogById(targetId, db);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sprint 7: Gym Pro Offline History, Ghost Sets, Overload, PRs & Progression
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface DetectSessionPrExerciseInput {
+  exerciseId?: string | null;
+  exerciseNameSnapshot?: string | null;
+  exerciseName?: string | null;
+  isSkipped?: boolean | null;
+  sets: Array<{
+    orderIndex?: number | null;
+    setOrder?: number | null;
+    setNumber?: number | null;
+    setType?: string | null;
+    repsCompleted?: number | null;
+    weightKg?: number | null;
+    rpe?: number | null;
+    completed?: boolean;
+  }>;
+}
+
+export interface ExerciseHistoryQueryOptions {
+  exerciseName?: string | null;
+  repsTarget?: string | null;
+  limit?: number;
+  formula?: OneRmFormula;
+  excludeLogId?: string;
+  db?: SQLiteExecutor;
+}
+
+export interface ExerciseHistoryAndProgressionResult extends ExerciseProgressionSeriesResult {
+  exerciseId: string;
+  exerciseName: string;
+  category: string | null;
+  equipment: string | null;
+  formula: OneRmFormula;
+  sessions: ExerciseHistorySession[];
+  hasHistory: boolean;
+  lastSessionDate: string | null;
+  lastDayName: string | null;
+  ghostSets: GhostSetEntry[];
+  overload: OverloadRecommendation;
+}
+
+export interface ExerciseGhostBatchOptions {
+  repsTargets?: Record<string, string | null | undefined>;
+  exerciseNames?: Record<string, string | null | undefined>;
+  excludeLogId?: string;
+  formula?: OneRmFormula;
+  db?: SQLiteExecutor;
+}
+
+export interface ExercisePersonalRecordItem {
+  exerciseId: string;
+  exerciseName: string;
+  category: string | null;
+  equipment: string | null;
+  totalSessions: number;
+  lastSessionDate: string | null;
+  bestWeightKg: number;
+  best1RmKg: number;
+  bestSessionVolumeKg: number;
+  bestWeightDate: string | null;
+  best1RmDate: string | null;
+  bestVolumeDate: string | null;
+  trendDelta1RmPct: number | null;
+}
+
+interface CatalogExerciseMeta {
+  id: string;
+  name: string;
+  category: string | null;
+  equipment: string | null;
+}
+
+interface ResolvedExerciseIdentity {
+  matchedCatalogId: string | null;
+  canonicalId: string | null;
+  canonicalName: string | null;
+  rawLookup: string | null;
+  category: string | null;
+  equipment: string | null;
+}
+
+interface RawHistoryLogExerciseRow {
+  log_id: string;
+  log_date: string;
+  log_created_at: string;
+  day_name_snapshot: string;
+  log_ex_id: string;
+  exercise_id: string | null;
+  exercise_name_snapshot: string;
+  is_skipped: number;
+}
+
+function decodeExerciseNamePrefix(rawId: string): string | null {
+  if (rawId.startsWith('name:')) {
+    const rest = rawId.slice(5);
+    try {
+      return decodeURIComponent(rest).trim() || null;
+    } catch {
+      return rest.trim() || null;
+    }
+  }
+  if (rawId.startsWith('custom:')) {
+    return rawId.slice(7).trim() || null;
+  }
+  return null;
+}
+
+function resolveExerciseIdentity(
+  exerciseId: string | null | undefined,
+  exerciseName: string | null | undefined,
+  db: SQLiteExecutor,
+): ResolvedExerciseIdentity {
+  const rawId = typeof exerciseId === 'string' ? exerciseId.trim() : '';
+  const prefixedName = rawId ? decodeExerciseNamePrefix(rawId) : null;
+  const isSyntheticNameKey = rawId.startsWith('name:') || rawId.startsWith('custom:');
+  let explicitName = (typeof exerciseName === 'string' ? exerciseName.trim() : '') || prefixedName || '';
+
+  let matched: CatalogExerciseMeta | null = null;
+  if (rawId && !isSyntheticNameKey) {
+    matched = db.getFirstSync<CatalogExerciseMeta>(
+      `SELECT id, name, category, equipment
+       FROM local_exercises
+       WHERE id = ? OR server_id = ? OR client_side_id = ?
+       LIMIT 1`,
+      [rawId, rawId, rawId],
+    );
+  }
+
+  if (!matched && explicitName) {
+    matched = db.getFirstSync<CatalogExerciseMeta>(
+      `SELECT id, name, category, equipment
+       FROM local_exercises
+       WHERE deleted_at IS NULL AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+       LIMIT 1`,
+      [explicitName],
+    );
+  }
+
+  if (!matched && rawId && !isSyntheticNameKey && !explicitName) {
+    matched = db.getFirstSync<CatalogExerciseMeta>(
+      `SELECT id, name, category, equipment
+       FROM local_exercises
+       WHERE deleted_at IS NULL AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+       LIMIT 1`,
+      [rawId],
+    );
+  }
+
+  if (matched && !explicitName) {
+    explicitName = matched.name;
+  }
+
+  return {
+    matchedCatalogId: matched?.id ?? null,
+    canonicalId: matched?.id ?? (rawId && !isSyntheticNameKey ? rawId : null),
+    canonicalName: matched?.name ?? (explicitName || null),
+    rawLookup: rawId && !isSyntheticNameKey ? rawId : null,
+    category: matched?.category ?? null,
+    equipment: matched?.equipment ?? null,
+  };
+}
+
+function fetchSetsForLogExerciseIds(
+  logExIds: string[],
+  db: SQLiteExecutor,
+): Map<string, ExerciseSetSample[]> {
+  const map = new Map<string, ExerciseSetSample[]>();
+  if (logExIds.length === 0) return map;
+
+  const CHUNK_SIZE = 200;
+  for (let i = 0; i < logExIds.length; i += CHUNK_SIZE) {
+    const chunk = logExIds.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = db.getAllSync<RawLogSetRow>(
+      `SELECT *
+       FROM local_workout_log_sets
+       WHERE workout_log_exercise_id IN (${placeholders})
+       ORDER BY COALESCE(set_order, order_index) ASC, order_index ASC, id ASC`,
+      chunk,
+    );
+    for (const row of rows) {
+      const list = map.get(row.workout_log_exercise_id) ?? [];
+      list.push({
+        orderIndex: row.order_index,
+        setOrder: row.set_order ?? row.order_index,
+        setType: row.set_type || 'WORKING',
+        repsCompleted: row.reps_completed,
+        weightKg: row.weight_kg,
+        rpe: row.rpe,
+      });
+      map.set(row.workout_log_exercise_id, list);
+    }
+  }
+  return map;
+}
+
+function fetchCompletedExerciseHistorySessions(params: {
+  exerciseId?: string | null;
+  exerciseName?: string | null;
+  excludeLogId?: string | null;
+  limit?: number;
+  db: SQLiteExecutor;
+}): {
+  identity: ResolvedExerciseIdentity;
+  sessions: ExerciseHistorySession[];
+  fallbackSnapshotName: string | null;
+} {
+  const { exerciseId, exerciseName, excludeLogId, limit, db } = params;
+  const identity = resolveExerciseIdentity(exerciseId, exerciseName, db);
+  const cleanExclude = excludeLogId?.trim() || null;
+
+  let matchSql = '';
+  const matchArgs: Array<string | null> = [];
+
+  if (identity.matchedCatalogId && identity.canonicalName) {
+    matchSql = `(le.exercise_id = ? OR LOWER(TRIM(le.exercise_name_snapshot)) = LOWER(TRIM(?)))`;
+    matchArgs.push(identity.matchedCatalogId, identity.canonicalName);
+  } else if (identity.canonicalId && identity.canonicalName) {
+    matchSql = `(le.exercise_id = ? OR LOWER(TRIM(le.exercise_name_snapshot)) = LOWER(TRIM(?)))`;
+    matchArgs.push(identity.canonicalId, identity.canonicalName);
+  } else if (identity.canonicalName) {
+    matchSql = `LOWER(TRIM(le.exercise_name_snapshot)) = LOWER(TRIM(?))`;
+    matchArgs.push(identity.canonicalName);
+  } else if (identity.rawLookup) {
+    matchSql = `(le.exercise_id = ? OR LOWER(TRIM(le.exercise_name_snapshot)) = LOWER(TRIM(?)))`;
+    matchArgs.push(identity.rawLookup, identity.rawLookup);
+  } else {
+    return { identity, sessions: [], fallbackSnapshotName: null };
+  }
+
+  const rows = db.getAllSync<RawHistoryLogExerciseRow>(
+    `SELECT
+       wl.id AS log_id,
+       wl.date AS log_date,
+       wl.created_at AS log_created_at,
+       wl.day_name_snapshot AS day_name_snapshot,
+       le.id AS log_ex_id,
+       le.exercise_id AS exercise_id,
+       le.exercise_name_snapshot AS exercise_name_snapshot,
+       le.is_skipped AS is_skipped
+     FROM local_workout_log_exercises le
+     JOIN local_workout_logs wl ON wl.id = le.workout_log_id
+     WHERE wl.deleted_at IS NULL
+       AND wl.finished_at IS NOT NULL
+       AND le.is_skipped = 0
+       AND (? IS NULL OR (wl.id != ? AND COALESCE(wl.client_side_id, '') != ? AND COALESCE(wl.server_id, '') != ?))
+       AND ${matchSql}
+     ORDER BY wl.date DESC, wl.created_at DESC, le.id ASC`,
+    [cleanExclude, cleanExclude, cleanExclude, cleanExclude, ...matchArgs],
+  );
+
+  if (rows.length === 0) {
+    return { identity, sessions: [], fallbackSnapshotName: null };
+  }
+
+  const maxSessions =
+    limit !== undefined && Number.isFinite(limit) && limit > 0
+      ? Math.trunc(limit)
+      : Number.POSITIVE_INFINITY;
+
+  const grouped = new Map<
+    string,
+    {
+      logId: string;
+      date: string;
+      dayNameSnapshot: string;
+      isSkipped: boolean;
+      logExIds: string[];
+    }
+  >();
+
+  let fallbackSnapshotName: string | null = null;
+  for (const row of rows) {
+    if (!fallbackSnapshotName && row.exercise_name_snapshot?.trim()) {
+      fallbackSnapshotName = row.exercise_name_snapshot.trim();
+    }
+    const existing = grouped.get(row.log_id);
+    if (existing) {
+      existing.logExIds.push(row.log_ex_id);
+    } else if (grouped.size < maxSessions) {
+      grouped.set(row.log_id, {
+        logId: row.log_id,
+        date: row.log_date,
+        dayNameSnapshot: row.day_name_snapshot,
+        isSkipped: Boolean(row.is_skipped),
+        logExIds: [row.log_ex_id],
+      });
+    }
+  }
+
+  const allLogExIds = Array.from(grouped.values()).flatMap((g) => g.logExIds);
+  const setsByLogExId = fetchSetsForLogExerciseIds(allLogExIds, db);
+
+  const sessions: ExerciseHistorySession[] = Array.from(grouped.values()).map((entry) => ({
+    logId: entry.logId,
+    date: entry.date,
+    dayNameSnapshot: entry.dayNameSnapshot,
+    isSkipped: entry.isSkipped,
+    sets: entry.logExIds.flatMap((logExId) => setsByLogExId.get(logExId) ?? []),
+  }));
+
+  return { identity, sessions, fallbackSnapshotName };
+}
+
+export function detectSessionPrsFromLocalHistory(
+  exercises: DetectSessionPrExerciseInput[],
+  excludeLogId?: string | null,
+  db: SQLiteExecutor = getDatabase(),
+): SessionExercisePrSummary[] {
+  if (!Array.isArray(exercises) || exercises.length === 0) {
+    return [];
+  }
+
+  const summaries: SessionExercisePrSummary[] = [];
+
+  for (const ex of exercises) {
+    if (!ex || ex.isSkipped) continue;
+    const rawName = (ex.exerciseNameSnapshot || ex.exerciseName || '').trim();
+    const exName = rawName || 'Esercizio';
+
+    const activeSets: ExerciseSetSample[] = (ex.sets ?? [])
+      .filter((s) => s && s.completed !== false)
+      .map((s, idx) => ({
+        orderIndex: s.orderIndex ?? s.setOrder ?? s.setNumber ?? idx + 1,
+        setOrder: s.setOrder ?? s.setNumber ?? s.orderIndex ?? idx + 1,
+        setType: s.setType || 'WORKING',
+        repsCompleted: s.repsCompleted ?? null,
+        weightKg: s.weightKg ?? null,
+        rpe: s.rpe ?? null,
+      }));
+
+    if (activeSets.length === 0) continue;
+
+    const { identity, sessions } = fetchCompletedExerciseHistorySessions({
+      exerciseId: ex.exerciseId,
+      exerciseName: exName,
+      excludeLogId,
+      db,
+    });
+
+    const prCheck = detectExercisePRs(sessions, activeSets, 'EPLEY');
+    if (prCheck.newPrTypes.length > 0) {
+      summaries.push({
+        exerciseId: identity.matchedCatalogId ?? ex.exerciseId ?? null,
+        exerciseName: identity.canonicalName || exName,
+        newPrTypes: prCheck.newPrTypes,
+        priorBestWeightKg: prCheck.priorBestWeightKg,
+        priorBest1RmKg: prCheck.priorBest1RmKg,
+        priorBestSessionVolumeKg: prCheck.priorBestSessionVolumeKg,
+        currentBestWeightKg: prCheck.currentBestWeightKg,
+        currentBest1RmKg: prCheck.currentBest1RmKg,
+        currentSessionVolumeKg: prCheck.currentSessionVolumeKg,
+        perSetPrFlags: prCheck.perSetPrFlags,
+      });
+    }
+  }
+
+  return summaries;
+}
+
+export function getExerciseHistoryAndProgression(
+  exerciseId: string,
+  options?: ExerciseHistoryQueryOptions,
+): ExerciseHistoryAndProgressionResult {
+  const db = options?.db ?? getDatabase();
+  const formula: OneRmFormula = options?.formula ?? 'EPLEY';
+  const limit = options?.limit ?? 50;
+
+  const { identity, sessions, fallbackSnapshotName } = fetchCompletedExerciseHistorySessions({
+    exerciseId,
+    exerciseName: options?.exerciseName,
+    excludeLogId: options?.excludeLogId,
+    limit,
+    db,
+  });
+
+  const resolvedId = identity.matchedCatalogId ?? identity.canonicalId ?? exerciseId;
+  const resolvedName =
+    identity.canonicalName ?? fallbackSnapshotName ?? (exerciseId.trim() || 'Esercizio');
+
+  const series = buildExerciseProgressionSeries(sessions, formula, {
+    exerciseId: resolvedId,
+    exerciseName: resolvedName,
+  });
+  const ghost = buildExerciseGhostAndOverload(sessions, {
+    repsTarget: options?.repsTarget,
+    equipment: identity.equipment,
+    category: identity.category,
+    formula,
+  });
+
+  return {
+    ...series,
+    exerciseId: resolvedId,
+    exerciseName: resolvedName,
+    category: identity.category,
+    equipment: identity.equipment,
+    formula,
+    sessions,
+    hasHistory: ghost.hasHistory,
+    lastSessionDate: ghost.lastSessionDate,
+    lastDayName: ghost.lastDayName,
+    ghostSets: ghost.ghostSets,
+    overload: ghost.overload,
+  };
+}
+
+export function getExerciseGhostBatch(
+  exerciseIds: string[],
+  options?: ExerciseGhostBatchOptions,
+): Record<string, GhostAndOverloadResult> {
+  const db = options?.db ?? getDatabase();
+  const formula: OneRmFormula = options?.formula ?? 'EPLEY';
+  const result: Record<string, GhostAndOverloadResult> = {};
+
+  const seen = new Set<string>();
+  for (const rawId of exerciseIds) {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+
+    const { identity, sessions } = fetchCompletedExerciseHistorySessions({
+      exerciseId: id,
+      exerciseName: options?.exerciseNames?.[id] ?? options?.exerciseNames?.[rawId],
+      excludeLogId: options?.excludeLogId,
+      limit: 30,
+      db,
+    });
+
+    result[rawId] = buildExerciseGhostAndOverload(sessions, {
+      repsTarget: options?.repsTargets?.[id] ?? options?.repsTargets?.[rawId],
+      equipment: identity.equipment,
+      category: identity.category,
+      formula,
+    });
+  }
+
+  return result;
+}
+
+export function listExercisePersonalRecords(
+  db: SQLiteExecutor = getDatabase(),
+): ExercisePersonalRecordItem[] {
+  const catalogRows = db.getAllSync<CatalogExerciseMeta>(
+    `SELECT id, name, category, equipment
+     FROM local_exercises
+     WHERE deleted_at IS NULL`,
+  );
+  const catalogById = new Map<string, CatalogExerciseMeta>();
+  const catalogByLowerName = new Map<string, CatalogExerciseMeta>();
+  for (const row of catalogRows) {
+    catalogById.set(row.id, row);
+    catalogByLowerName.set(row.name.trim().toLowerCase(), row);
+  }
+
+  const rows = db.getAllSync<RawHistoryLogExerciseRow>(
+    `SELECT
+       wl.id AS log_id,
+       wl.date AS log_date,
+       wl.created_at AS log_created_at,
+       wl.day_name_snapshot AS day_name_snapshot,
+       le.id AS log_ex_id,
+       le.exercise_id AS exercise_id,
+       le.exercise_name_snapshot AS exercise_name_snapshot,
+       le.is_skipped AS is_skipped
+     FROM local_workout_log_exercises le
+     JOIN local_workout_logs wl ON wl.id = le.workout_log_id
+     WHERE wl.deleted_at IS NULL
+       AND wl.finished_at IS NOT NULL
+       AND le.is_skipped = 0
+     ORDER BY wl.date DESC, wl.created_at DESC, le.id ASC`,
+  );
+
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const allLogExIds = rows.map((r) => r.log_ex_id);
+  const setsByLogExId = fetchSetsForLogExerciseIds(allLogExIds, db);
+
+  interface GroupedExerciseBucket {
+    exerciseId: string;
+    exerciseName: string;
+    category: string | null;
+    equipment: string | null;
+    lastSessionDate: string | null;
+    sessionsByLogId: Map<string, ExerciseHistorySession>;
+  }
+
+  const buckets = new Map<string, GroupedExerciseBucket>();
+
+  for (const row of rows) {
+    const snapName = row.exercise_name_snapshot?.trim() || 'Esercizio';
+    const lowerSnap = snapName.toLowerCase();
+    const meta =
+      (row.exercise_id ? catalogById.get(row.exercise_id) : undefined) ??
+      catalogByLowerName.get(lowerSnap);
+
+    const groupKey = meta ? `id:${meta.id}` : `name:${lowerSnap}`;
+    const exerciseId = meta ? meta.id : `name:${encodeURIComponent(snapName)}`;
+    const exerciseName = meta ? meta.name : snapName;
+
+    let bucket = buckets.get(groupKey);
+    if (!bucket) {
+      bucket = {
+        exerciseId,
+        exerciseName,
+        category: meta?.category ?? null,
+        equipment: meta?.equipment ?? null,
+        lastSessionDate: row.log_date,
+        sessionsByLogId: new Map<string, ExerciseHistorySession>(),
+      };
+      buckets.set(groupKey, bucket);
+    }
+
+    const rowSets = setsByLogExId.get(row.log_ex_id) ?? [];
+    const existingSession = bucket.sessionsByLogId.get(row.log_id);
+    if (existingSession) {
+      existingSession.sets.push(...rowSets);
+    } else {
+      bucket.sessionsByLogId.set(row.log_id, {
+        logId: row.log_id,
+        date: row.log_date,
+        dayNameSnapshot: row.day_name_snapshot,
+        isSkipped: Boolean(row.is_skipped),
+        sets: [...rowSets],
+      });
+    }
+  }
+
+  const records: ExercisePersonalRecordItem[] = [];
+  for (const bucket of buckets.values()) {
+    const sessions = Array.from(bucket.sessionsByLogId.values());
+    const series = buildExerciseProgressionSeries(sessions, 'EPLEY', {
+      exerciseId: bucket.exerciseId,
+      exerciseName: bucket.exerciseName,
+    });
+    if (series.totalSessions === 0) continue;
+
+    records.push({
+      exerciseId: bucket.exerciseId,
+      exerciseName: bucket.exerciseName,
+      category: bucket.category,
+      equipment: bucket.equipment,
+      totalSessions: series.totalSessions,
+      lastSessionDate: bucket.lastSessionDate,
+      bestWeightKg: series.personalRecords.bestWeightKg,
+      best1RmKg: series.personalRecords.best1RmKg,
+      bestSessionVolumeKg: series.personalRecords.bestSessionVolumeKg,
+      bestWeightDate: series.personalRecords.bestWeightDate,
+      best1RmDate: series.personalRecords.best1RmDate,
+      bestVolumeDate: series.personalRecords.bestVolumeDate,
+      trendDelta1RmPct: series.trendDelta1RmPct,
+    });
+  }
+
+  records.sort((a, b) => {
+    const ta = a.lastSessionDate ? Date.parse(a.lastSessionDate) : 0;
+    const tb = b.lastSessionDate ? Date.parse(b.lastSessionDate) : 0;
+    if (tb !== ta) return tb - ta;
+    if (b.best1RmKg !== a.best1RmKg) return b.best1RmKg - a.best1RmKg;
+    return a.exerciseName.localeCompare(b.exerciseName);
+  });
+
+  return records;
 }

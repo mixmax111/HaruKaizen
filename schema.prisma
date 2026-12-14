@@ -111,6 +111,7 @@ model UserSettings {
   experienceMode            String    @default("SIMPLE") @map("experience_mode")
   targetModeSettings        Json?     @map("target_mode_settings")
   dailyWaterTargetMl        Int?      @map("daily_water_target_ml")
+  gymPlatePreferences       Json?     @map("gym_plate_preferences")
   clientUpdatedAt           DateTime? @map("client_updated_at")
 
   updatedAt            DateTime @updatedAt @map("updated_at")
@@ -292,6 +293,7 @@ model WorkoutLog {
   logExercises     WorkoutLogExercise[]
 
   @@unique([userId, clientSideId])
+  @@index([userId, deletedAt, finishedAt, date])
   @@map("workout_logs")
 }
 
@@ -308,6 +310,7 @@ model WorkoutLogExercise {
   exercise               Exercise?   @relation(fields: [exerciseId], references: [id])
   logSets                WorkoutLogSet[]
 
+  @@index([exerciseId, workoutLogId])
   @@map("workout_log_exercises")
 }
 
@@ -326,6 +329,7 @@ model WorkoutLogSet {
 
   logExercise           WorkoutLogExercise @relation(fields: [workoutLogExerciseId], references: [id], onDelete: Cascade)
 
+  @@index([workoutLogExerciseId, orderIndex])
   @@map("workout_log_sets")
 }
 

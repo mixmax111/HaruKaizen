@@ -28,6 +28,7 @@ import {
   WorkoutPlanBuilderModal,
   WorkoutPlanItem,
 } from '../../components/workouts/WorkoutPlanBuilderModal';
+import { ExerciseProgressionPanel } from '../../components/workouts/ExerciseProgressionPanel';
 
 interface WorkoutLogSummary {
   id: string;
@@ -610,8 +611,11 @@ export default function WorkoutsPage() {
           </div>
         )}
 
+        {/* Record Personali e Progressione Esercizi */}
+        <ExerciseProgressionPanel />
+
         {/* Storico Recente Sessioni */}
-        <div className="bg-surface-container-low border border-outline-variant p-5 sm:p-6 rounded-2xl mt-2 shadow-sm">
+        <div className="bg-surface-container-low border border-outline-variant p-5 sm:p-6 rounded-2xl shadow-sm">
           <h3 className="text-sm font-semibold text-on-surface mb-1">
             Storico Sessioni Concluse
           </h3>

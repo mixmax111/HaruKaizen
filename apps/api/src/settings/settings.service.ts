@@ -1,5 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { normalizeTargetModeSettings } from '@harukaizen/shared';
+import {
+  normalizeGymPlatePreferences,
+  normalizeTargetModeSettings,
+} from '@harukaizen/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CryptoService } from '../crypto/crypto.service.js';
 import { UpdateSettingsDto } from './dto/update-settings.dto.js';
@@ -18,10 +21,16 @@ export class SettingsService {
 
     if (!settings) throw new NotFoundException('Impostazioni non trovate.');
 
-    const { llmApiKey, targetModeSettings, ...safeSettings } = settings;
+    const {
+      llmApiKey,
+      targetModeSettings,
+      gymPlatePreferences,
+      ...safeSettings
+    } = settings;
     return {
       ...safeSettings,
       targetModeSettings: normalizeTargetModeSettings(targetModeSettings),
+      gymPlatePreferences: normalizeGymPlatePreferences(gymPlatePreferences),
       hasApiKey: Boolean(llmApiKey),
     };
   }
@@ -45,7 +54,13 @@ export class SettingsService {
    * - Se clientUpdatedAt è esplicito ma precedente allo stato server, preserva lo stato più recente senza sovrascrivere.
    */
   async update(userId: string, dto: UpdateSettingsDto) {
-    const { llmApiKey, clientUpdatedAt, targetModeSettings, ...otherFields } = dto;
+    const {
+      llmApiKey,
+      clientUpdatedAt,
+      targetModeSettings,
+      gymPlatePreferences,
+      ...otherFields
+    } = dto;
 
     const existing = await this.prisma.userSettings.findUnique({
       where: { userId },
@@ -65,11 +80,15 @@ export class SettingsService {
       const {
         llmApiKey: existingKey,
         targetModeSettings: existingTargetModeSettings,
+        gymPlatePreferences: existingGymPlatePreferences,
         ...safeExisting
       } = existing;
       return {
         ...safeExisting,
         targetModeSettings: normalizeTargetModeSettings(existingTargetModeSettings),
+        gymPlatePreferences: normalizeGymPlatePreferences(
+          existingGymPlatePreferences,
+        ),
         hasApiKey: Boolean(existingKey),
       };
     }
@@ -89,6 +108,16 @@ export class SettingsService {
       });
     }
 
+    if (gymPlatePreferences !== undefined) {
+      const basePlatePrefs = normalizeGymPlatePreferences(
+        existing.gymPlatePreferences,
+      );
+      data['gymPlatePreferences'] = normalizeGymPlatePreferences({
+        ...basePlatePrefs,
+        ...gymPlatePreferences,
+      });
+    }
+
     if (llmApiKey !== undefined) {
       data['llmApiKey'] = llmApiKey ? this.crypto.encrypt(llmApiKey) : null;
     }
@@ -101,11 +130,15 @@ export class SettingsService {
     const {
       llmApiKey: _key,
       targetModeSettings: updatedTargetModeSettings,
+      gymPlatePreferences: updatedGymPlatePreferences,
       ...safeUpdated
     } = updated;
     return {
       ...safeUpdated,
       targetModeSettings: normalizeTargetModeSettings(updatedTargetModeSettings),
+      gymPlatePreferences: normalizeGymPlatePreferences(
+        updatedGymPlatePreferences,
+      ),
       hasApiKey: Boolean(updated.llmApiKey),
     };
   }

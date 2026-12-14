@@ -9,6 +9,9 @@ import {
   IsIn,
   IsBoolean,
   IsDateString,
+  IsArray,
+  ArrayMaxSize,
+  IsObject,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { SetType } from '@prisma/client';
@@ -100,4 +103,20 @@ export class FinishWorkoutLogDto {
   @Min(0)
   @Max(10000)
   manualCaloriesBurned?: number;
+}
+
+export class GhostBatchDto {
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  exerciseIds: string[];
+
+  @IsOptional()
+  @IsObject()
+  repsTargets?: Record<string, string>;
+
+  @IsOptional()
+  @IsString()
+  excludeLogId?: string;
 }

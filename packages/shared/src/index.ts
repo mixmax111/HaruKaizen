@@ -22,4 +22,6 @@ export * from './workout/eligibility.js';
 export * from './workout/expenditure.js';
 export * from './workout/timer-machine.js';
 export * from './workout/weight.js';
+export * from './workout/progression.js';
+export * from './workout/plate-calculator.js';
 

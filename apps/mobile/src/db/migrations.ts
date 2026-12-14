@@ -1,6 +1,6 @@
 import type { SQLiteExecutor } from './client';
 
-export const CURRENT_DB_VERSION = 4;
+export const CURRENT_DB_VERSION = 5;
 
 export const CORE_TABLE_NAMES = [
   'local_profile',
@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS local_settings (
   is_lactating INTEGER NOT NULL DEFAULT 0,
   ai_daily_request_limit INTEGER NOT NULL DEFAULT 20,
   has_api_key INTEGER NOT NULL DEFAULT 0,
+  gym_plate_preferences_json TEXT,
   sync_status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
   client_updated_at TEXT,
   updated_at TEXT NOT NULL
@@ -472,6 +473,12 @@ CREATE TABLE IF NOT EXISTS local_hydration_logs (
 CREATE INDEX IF NOT EXISTS idx_hydration_logs_logged_at ON local_hydration_logs(logged_at, deleted_at);
 `;
 
+const V5_MIGRATION_SQL = `
+CREATE INDEX IF NOT EXISTS idx_local_workout_logs_history ON local_workout_logs(deleted_at, finished_at, date);
+CREATE INDEX IF NOT EXISTS idx_local_workout_log_ex_lookup ON local_workout_log_exercises(exercise_id, workout_log_id);
+CREATE INDEX IF NOT EXISTS idx_local_workout_log_sets_order ON local_workout_log_sets(workout_log_exercise_id, order_index);
+`;
+
 function ensureColumnExists(
   db: SQLiteExecutor,
   tableName: string,
@@ -482,6 +489,11 @@ function ensureColumnExists(
   if (!columns.some((c) => c.name === columnName)) {
     db.execSync(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDefinition};`);
   }
+}
+
+export function migrateToV5(db: SQLiteExecutor): void {
+  ensureColumnExists(db, 'local_settings', 'gym_plate_preferences_json', 'TEXT');
+  db.execSync(V5_MIGRATION_SQL);
 }
 
 export function getUserVersion(db: SQLiteExecutor): number {
@@ -526,6 +538,10 @@ export function runMigrations(db: SQLiteExecutor): number {
       ensureColumnExists(db, 'local_nutrition_logs', 'micronutrients_consumed_json', 'TEXT');
       db.execSync(V4_MIGRATION_SQL);
       db.execSync('PRAGMA user_version = 4;');
+    }
+    if (versionInTxn < 5) {
+      migrateToV5(db);
+      db.execSync('PRAGMA user_version = 5;');
     }
   });
 

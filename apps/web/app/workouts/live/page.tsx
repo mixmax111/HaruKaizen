@@ -1,19 +1,29 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppLayout } from '../../../components/layout/app-layout';
 import { apiClient, getApiErrorMessage } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth-context';
 import { useExperienceMode } from '../../../lib/experience-mode-context';
 import {
+  calculateEstimated1RM,
   calculateWorkoutExpenditure,
+  DEFAULT_GYM_PLATE_PREFERENCES,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
+  normalizeGymPlatePreferences,
   resolveUserWeightKg,
-  BiomechanicalSetInput,
-  MeasurementRecord,
+  type BiomechanicalSetInput,
+  type GhostAndOverloadResult,
+  type GhostSetEntry,
+  type GymPlatePreferences,
+  type MeasurementRecord,
+  type OverloadRecommendation,
+  type PrType,
+  type WarmupRampStep,
 } from '@harukaizen/shared';
+import { PlateCalculatorModal } from '../../../components/workouts/PlateCalculatorModal';
 import {
   Dumbbell,
   Play,
@@ -27,6 +37,9 @@ import {
   X,
   Loader2,
   ArrowLeft,
+  Disc3,
+  TrendingUp,
+  Award,
 } from 'lucide-react';
 
 type SetType = 'WARMUP' | 'WORKING' | 'DROPSET' | 'FAILURE';
@@ -112,6 +125,7 @@ interface ActiveLogExercise {
   isExtraExercise: boolean;
   notes?: string;
   restSeconds?: number;
+  repsTarget?: string;
   sets: SetRowState[];
 }
 
@@ -121,6 +135,22 @@ interface ActiveWorkoutSession {
   dayNameSnapshot: string;
   startedAt: string;
   exercises: ActiveLogExercise[];
+}
+
+interface FinishSummaryNewPr {
+  exerciseId: string | null;
+  exerciseName: string;
+  newPrTypes: PrType[];
+  bestWeightKg: number;
+  best1RmKg: number;
+  sessionVolumeKg: number;
+}
+
+function unwrapApiData<T>(payload: unknown): T | null {
+  if (typeof payload === 'object' && payload !== null && 'data' in payload) {
+    return (payload as { data: T }).data;
+  }
+  return (payload as T) ?? null;
 }
 
 function playRestChime(ctxRef: React.MutableRefObject<AudioContext | null>) {
@@ -169,6 +199,23 @@ export default function LiveGymLoggerPage() {
   const [session, setSession] = useState<ActiveWorkoutSession | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
+  // Gym Pro: Ghost / Overload, Plate Preferences & Plate Modal
+  const [platePreferences, setPlatePreferences] = useState<GymPlatePreferences>(
+    DEFAULT_GYM_PLATE_PREFERENCES,
+  );
+  const [ghostMap, setGhostMap] = useState<Record<string, GhostAndOverloadResult>>({});
+  const [plateModalExerciseIdx, setPlateModalExerciseIdx] = useState<number | null>(null);
+
+  const isMountedRef = useRef(true);
+  const ghostEpochRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   // Rest Timer HUD State
   const [restTimerSeconds, setRestTimerSeconds] = useState<number>(0);
   const [isRestTimerRunning, setIsRestTimerRunning] = useState(false);
@@ -192,27 +239,86 @@ export default function LiveGymLoggerPage() {
     caloriesBurned: number | null;
     totalWorkingVolumeKg: number;
     totalSets: number;
+    newPRs: FinishSummaryNewPr[];
   } | null>(null);
 
-  // 1. Initial Data Fetch: Check for unfinished session or load plans
+  // Helper batch fetch ghost & overload data (graceful non-blocking)
+  const fetchGhostBatch = useCallback(
+    async (
+      exercises: Array<{ exerciseId?: string; repsTarget?: string }>,
+      excludeLogId?: string,
+      options?: { replace?: boolean },
+    ) => {
+      const exerciseIds = Array.from(
+        new Set(
+          exercises
+            .map((ex) => ex.exerciseId)
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+        ),
+      );
+      if (exerciseIds.length === 0) return;
+
+      const repsTargets: Record<string, string> = {};
+      for (const ex of exercises) {
+        if (ex.exerciseId && ex.repsTarget && ex.repsTarget.trim()) {
+          repsTargets[ex.exerciseId] = ex.repsTarget.trim();
+        }
+      }
+
+      const epoch = ++ghostEpochRef.current;
+
+      try {
+        const res = await apiClient.post('/workout/logs/ghost-batch', {
+          exerciseIds,
+          ...(Object.keys(repsTargets).length > 0 ? { repsTargets } : {}),
+          ...(excludeLogId ? { excludeLogId } : {}),
+        });
+        if (!isMountedRef.current) return;
+        if (options?.replace && ghostEpochRef.current !== epoch) return;
+
+        const payload = unwrapApiData<{
+          byExerciseId?: Record<
+            string,
+            GhostAndOverloadResult & { exerciseId?: string; exerciseName?: string }
+          >;
+        }>(res.data);
+
+        const byExerciseId = payload?.byExerciseId;
+        if (!byExerciseId || typeof byExerciseId !== 'object') return;
+
+        setGhostMap((prev) =>
+          options?.replace ? { ...byExerciseId } : { ...prev, ...byExerciseId },
+        );
+      } catch {
+        // Non-blocking: live workout logging continues uninterrupted
+      }
+    },
+    [],
+  );
+
+  // 1. Initial Data Fetch: Check for unfinished session, load plans, measurements & settings
   useEffect(() => {
     let mounted = true;
 
     async function init() {
       try {
         setIsLoading(true);
-        const [plansRes, logsRes, measRes] = await Promise.all([
+        const [plansRes, logsRes, measRes, settingsRes] = await Promise.all([
           apiClient.get('/workout/plans').catch(() => ({ data: { data: [] } })),
           apiClient.get('/workout/logs').catch(() => ({ data: { data: [] } })),
           apiClient.get('/measurements').catch(() => ({ data: { data: [] } })),
+          apiClient.get('/settings').catch(() => ({ data: { data: null } })),
         ]);
 
-        if (!mounted) return;
+        if (!mounted || !isMountedRef.current) return;
 
         const measData = (measRes.data?.data ?? measRes.data ?? []) as MeasurementRecord[];
         if (Array.isArray(measData)) {
           setMeasurements(measData);
         }
+
+        const settingsData = unwrapApiData<{ gymPlatePreferences?: unknown }>(settingsRes.data);
+        setPlatePreferences(normalizeGymPlatePreferences(settingsData?.gymPlatePreferences));
 
         const rawPlans = plansRes.data?.data ?? plansRes.data ?? [];
         const availablePlans = Array.isArray(rawPlans) ? (rawPlans as LiveWorkoutPlan[]) : [];
@@ -235,7 +341,21 @@ export default function LiveGymLoggerPage() {
         if (unfinished) {
           // Ricostruisci lo stato della sessione attiva
           const fullSessionRes = await apiClient.get(`/workout/logs/${unfinished.id}`);
+          if (!mounted || !isMountedRef.current) return;
+
           const logData = (fullSessionRes.data?.data ?? fullSessionRes.data) as WorkoutLogApi;
+          const matchingPlan = availablePlans.find((p) => p.id === logData.planId);
+          const repsByExerciseId = new Map<string, string>();
+          if (matchingPlan?.workoutDays) {
+            for (const day of matchingPlan.workoutDays) {
+              for (const prescribed of day.exercises || []) {
+                const exId = prescribed.exerciseId || prescribed.exercise?.id;
+                if (exId && prescribed.repsTarget && !repsByExerciseId.has(exId)) {
+                  repsByExerciseId.set(exId, prescribed.repsTarget);
+                }
+              }
+            }
+          }
 
           const restoredExercises: ActiveLogExercise[] = (logData.logExercises || []).map((le) => {
             const sets: SetRowState[] = (le.logSets || []).map((s, idx) => ({
@@ -269,6 +389,7 @@ export default function LiveGymLoggerPage() {
               isExtraExercise: Boolean(le.isExtraExercise),
               notes: le.notes || '',
               restSeconds: 90,
+              repsTarget: le.exerciseId ? repsByExerciseId.get(le.exerciseId) : undefined,
               sets,
             };
           });
@@ -287,11 +408,13 @@ export default function LiveGymLoggerPage() {
             const nowMs = Date.now();
             setElapsedSeconds(Math.max(0, Math.floor((nowMs - startMs) / 1000)));
           }
+
+          void fetchGhostBatch(restoredExercises, logData.id, { replace: true });
         }
       } catch (err) {
         console.error('Errore inizializzazione live logger:', err);
       } finally {
-        if (mounted) setIsLoading(false);
+        if (mounted && isMountedRef.current) setIsLoading(false);
       }
     }
 
@@ -299,7 +422,7 @@ export default function LiveGymLoggerPage() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [fetchGhostBatch]);
 
   // 2. Timer allenamento continuo (derivato da startedAt per evitare drift o reset)
   const sessionId = session?.id;
@@ -373,6 +496,7 @@ export default function LiveGymLoggerPage() {
         dayNameSnapshot: dayName,
         date: new Date().toISOString(),
       });
+      if (!isMountedRef.current) return;
 
       const newLog = (res.data?.data ?? res.data) as WorkoutLogApi;
       const initialExercises: ActiveLogExercise[] = [];
@@ -386,6 +510,7 @@ export default function LiveGymLoggerPage() {
             notes: prescribed.notes || '',
             isExtraExercise: false,
           });
+          if (!isMountedRef.current) return;
           const createdEx = (exRes.data?.data ?? exRes.data) as WorkoutLogExerciseApi;
 
           const setsCount = prescribed.sets || 3;
@@ -409,11 +534,13 @@ export default function LiveGymLoggerPage() {
             isExtraExercise: false,
             notes: prescribed.notes || '',
             restSeconds: prescribed.restSeconds || 90,
+            repsTarget: prescribed.repsTarget,
             sets: initialSets,
           });
         }
       }
 
+      setGhostMap({});
       setSession({
         id: newLog.id,
         planId: selectedPlanId || undefined,
@@ -423,10 +550,12 @@ export default function LiveGymLoggerPage() {
       });
 
       setElapsedSeconds(0);
+      void fetchGhostBatch(initialExercises, newLog.id, { replace: true });
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       alert(`Errore avvio sessione: ${getApiErrorMessage(err, 'Impossibile avviare il workout')}`);
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current) setIsLoading(false);
     }
   };
 
@@ -436,6 +565,7 @@ export default function LiveGymLoggerPage() {
     if (catalogExercises.length === 0) {
       try {
         const res = await apiClient.get('/exercises');
+        if (!isMountedRef.current) return;
         const list = (res.data?.data ?? res.data ?? []) as ExerciseItem[];
         setCatalogExercises(Array.isArray(list) ? list : []);
       } catch (err) {
@@ -447,13 +577,15 @@ export default function LiveGymLoggerPage() {
   // 6. Aggiungi Esercizio Extra alla Sessione
   const handleAddExtraExercise = async (exercise: ExerciseItem) => {
     if (!session) return;
+    const currentSessionId = session.id;
     try {
-      const res = await apiClient.post(`/workout/logs/${session.id}/exercises`, {
+      const res = await apiClient.post(`/workout/logs/${currentSessionId}/exercises`, {
         exerciseId: exercise.id,
         exerciseNameSnapshot: exercise.name,
         notes: '',
         isExtraExercise: true,
       });
+      if (!isMountedRef.current) return;
 
       const createdEx = (res.data?.data ?? res.data) as WorkoutLogExerciseApi;
 
@@ -479,7 +611,9 @@ export default function LiveGymLoggerPage() {
 
       setSession((prev) => (prev ? { ...prev, exercises: [...prev.exercises, newEx] } : null));
       setIsCatalogOpen(false);
+      void fetchGhostBatch([newEx], currentSessionId);
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       alert(`Errore aggiunta esercizio: ${getApiErrorMessage(err, 'Riprova')}`);
     }
   };
@@ -507,11 +641,97 @@ export default function LiveGymLoggerPage() {
     });
   };
 
+  // 7b. Applica Progressive Overload alle serie allenanti non salvate
+  const handleApplyOverload = (exerciseIndex: number, overload: OverloadRecommendation) => {
+    if (!session) return;
+    if (overload.recommendedWeightKg === null && overload.recommendedReps === null) return;
+    setSession((prev) => {
+      if (!prev || !prev.exercises[exerciseIndex]) return prev;
+      const newExercises = [...prev.exercises];
+      const targetEx = { ...newExercises[exerciseIndex] };
+      targetEx.sets = targetEx.sets.map((s) => {
+        if (s.isSaved || s.setType !== 'WORKING') return s;
+        return {
+          ...s,
+          weightKg: overload.recommendedWeightKg ?? s.weightKg,
+          repsCompleted: overload.recommendedReps ?? s.repsCompleted,
+        };
+      });
+      newExercises[exerciseIndex] = targetEx;
+      return { ...prev, exercises: newExercises };
+    });
+  };
+
+  // 7c. Copia la serie precedente (Ghost) in una riga non salvata
+  const handleApplyGhostSet = (
+    exerciseIndex: number,
+    setIndex: number,
+    ghostSet: GhostSetEntry,
+  ) => {
+    if (!session) return;
+    setSession((prev) => {
+      if (!prev || !prev.exercises[exerciseIndex]) return prev;
+      const newExercises = [...prev.exercises];
+      const targetEx = { ...newExercises[exerciseIndex] };
+      const targetSet = targetEx.sets[setIndex];
+      if (!targetSet || targetSet.isSaved) return prev;
+      const newSets = [...targetEx.sets];
+      newSets[setIndex] = {
+        ...targetSet,
+        weightKg: ghostSet.weightKg,
+        repsCompleted: ghostSet.repsCompleted,
+        ...(isAdvanced && ghostSet.rpe !== null ? { rpe: ghostSet.rpe } : {}),
+      };
+      targetEx.sets = newSets;
+      newExercises[exerciseIndex] = targetEx;
+      return { ...prev, exercises: newExercises };
+    });
+  };
+
+  // 7d. Salva preferenze rack su backend & aggiorna stato locale
+  const handleSavePlatePreferences = async (nextPrefs: GymPlatePreferences) => {
+    const clean = normalizeGymPlatePreferences(nextPrefs);
+    const res = await apiClient.patch('/settings', {
+      gymPlatePreferences: clean,
+    });
+    if (!isMountedRef.current) return;
+    const updated = unwrapApiData<{ gymPlatePreferences?: unknown }>(res.data);
+    setPlatePreferences(normalizeGymPlatePreferences(updated?.gymPlatePreferences ?? clean));
+  };
+
+  // 7e. Inserisci serie di riscaldamento all'inizio dell'esercizio rinumerando setOrder 1..N
+  const handleInsertWarmupSets = (steps: WarmupRampStep[]) => {
+    if (plateModalExerciseIdx === null || steps.length === 0) return;
+    const targetIdx = plateModalExerciseIdx;
+    setSession((prev) => {
+      if (!prev || !prev.exercises[targetIdx]) return prev;
+      const newExercises = [...prev.exercises];
+      const targetEx = { ...newExercises[targetIdx] };
+      const warmupRows: SetRowState[] = steps.map((step) => ({
+        clientSideId: crypto.randomUUID(),
+        setOrder: 1,
+        setType: 'WARMUP',
+        weightKg: step.weightKg,
+        repsCompleted: step.reps,
+        rpe: undefined,
+        isSaved: false,
+      }));
+      targetEx.sets = [...warmupRows, ...targetEx.sets].map((s, idx) => ({
+        ...s,
+        setOrder: idx + 1,
+      }));
+      newExercises[targetIdx] = targetEx;
+      return { ...prev, exercises: newExercises };
+    });
+    setPlateModalExerciseIdx(null);
+  };
+
   // 8. Commit di una Serie (Salvataggio Idempotente & Avvio Rest Timer)
   const handleToggleCommitSet = async (exerciseIndex: number, setIndex: number) => {
     if (!session) return;
     const targetExercise = session.exercises[exerciseIndex];
-    const targetSet = targetExercise.sets[setIndex];
+    const targetSet = targetExercise?.sets[setIndex];
+    if (!targetExercise || !targetSet) return;
 
     try {
       const payload = {
@@ -525,14 +745,17 @@ export default function LiveGymLoggerPage() {
       };
 
       const res = await apiClient.post(`/workout/logs/exercises/${targetExercise.id}/sets`, payload);
+      if (!isMountedRef.current) return;
       const savedSet = (res.data?.data ?? res.data) as { id?: string };
 
       // Aggiorna stato locale come salvato
       setSession((prev) => {
         if (!prev) return null;
         const newExercises = [...prev.exercises];
-        const ex = { ...newExercises[exerciseIndex] };
+        const ex = newExercises[exerciseIndex] ? { ...newExercises[exerciseIndex] } : null;
+        if (!ex) return prev;
         const sets = [...ex.sets];
+        if (!sets[setIndex]) return prev;
         sets[setIndex] = {
           ...sets[setIndex],
           id: savedSet.id,
@@ -546,6 +769,7 @@ export default function LiveGymLoggerPage() {
       // Avvia timer di recupero (default 90 secondi o specifico)
       startRestTimer(targetExercise.restSeconds || 90);
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       alert(`Errore salvataggio serie: ${getApiErrorMessage(err, 'Verifica connessione')}`);
     }
   };
@@ -592,38 +816,50 @@ export default function LiveGymLoggerPage() {
     );
     if (!confirmFinish) return;
 
+    const sessionSnapshot = session;
+
     try {
       setIsLoading(true);
-      const res = await apiClient.post(`/workout/logs/${session.id}/finish`);
+      const res = await apiClient.post(`/workout/logs/${sessionSnapshot.id}/finish`);
+      if (!isMountedRef.current) return;
       const finishData = (res.data?.data ?? res.data) as {
         summary?: {
           durationMinutes?: number;
           caloriesBurned?: number | null;
           totalWorkingVolumeKg?: number;
+          newPRs?: FinishSummaryNewPr[];
         };
       };
 
       // Conta totale serie completate
       let totalCompletedSets = 0;
-      session.exercises.forEach((ex) => {
+      sessionSnapshot.exercises.forEach((ex) => {
         totalCompletedSets += ex.sets.filter((s) => s.isSaved).length;
       });
+
+      const rawNewPrs = Array.isArray(finishData.summary?.newPRs)
+        ? finishData.summary.newPRs
+        : [];
 
       setFinishSummary({
         durationMinutes: finishData.summary?.durationMinutes || Math.max(1, Math.round(elapsedSeconds / 60)),
         caloriesBurned: finishData.summary?.caloriesBurned ?? null,
         totalWorkingVolumeKg: finishData.summary?.totalWorkingVolumeKg || calculateCurrentVolume(),
         totalSets: totalCompletedSets,
+        newPRs: rawNewPrs,
       });
 
       setSession(null);
+      setGhostMap({});
+      setPlateModalExerciseIdx(null);
       restRemainingRef.current = 0;
       setIsRestTimerRunning(false);
       setRestTimerSeconds(0);
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       alert(`Errore chiusura sessione: ${getApiErrorMessage(err, 'Riprova')}`);
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current) setIsLoading(false);
     }
   };
 
@@ -733,6 +969,34 @@ export default function LiveGymLoggerPage() {
       return matchSearch && matchCat;
     });
   }, [catalogExercises, catalogSearch, catalogCategory]);
+
+  const plateModalTarget = useMemo(() => {
+    if (plateModalExerciseIdx === null || !session?.exercises[plateModalExerciseIdx]) {
+      return null;
+    }
+    const ex = session.exercises[plateModalExerciseIdx];
+    const working = ex.sets.filter((s) => s.setType !== 'WARMUP');
+    const candidates = working.length > 0 ? working : ex.sets;
+    const topSet = candidates.reduce<SetRowState | null>((best, cur) => {
+      if (!best) return cur;
+      return (cur.weightKg || 0) > (best.weightKg || 0) ? cur : best;
+    }, null);
+    const ghost = ex.exerciseId ? ghostMap[ex.exerciseId] : undefined;
+    const targetWeight =
+      topSet && topSet.weightKg > 0
+        ? topSet.weightKg
+        : ghost?.overload?.recommendedWeightKg ?? platePreferences.barbellWeightKg;
+    const targetReps =
+      topSet && topSet.repsCompleted > 0
+        ? topSet.repsCompleted
+        : ghost?.overload?.recommendedReps ?? 8;
+
+    return {
+      exerciseName: ex.exerciseNameSnapshot,
+      initialTargetWeightKg: targetWeight,
+      initialReps: targetReps,
+    };
+  }, [plateModalExerciseIdx, session, ghostMap, platePreferences.barbellWeightKg]);
 
   return (
     <AppLayout breadcrumbs={['HaruKaizen', 'Allenamenti', 'Sessione Live']}>
@@ -848,8 +1112,8 @@ export default function LiveGymLoggerPage() {
         {/* MODALE DI COMPLETAMENTO SESSIONE */}
         {finishSummary && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-            <div className="relative w-full max-w-md bg-surface-container border border-outline-variant text-on-surface rounded-2xl p-6 sm:p-8 text-center flex flex-col items-center gap-5 shadow-xl">
-              <div className="w-16 h-16 rounded-full bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
+            <div className="relative w-full max-w-md bg-surface-container border border-outline-variant text-on-surface rounded-2xl p-6 sm:p-8 text-center flex flex-col items-center gap-5 shadow-xl max-h-[90vh] overflow-y-auto">
+              <div className="w-16 h-16 rounded-full bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
                 <Trophy className="w-8 h-8" />
               </div>
 
@@ -927,6 +1191,47 @@ export default function LiveGymLoggerPage() {
                   </span>
                 </div>
               </div>
+
+              {/* Nuovi Record Personali (PR) */}
+              {finishSummary.newPRs.length > 0 && (
+                <div className="w-full p-3.5 rounded-xl bg-tertiary-container/60 border border-tertiary/30 text-left space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-on-tertiary-container">
+                    <Award className="w-4 h-4 shrink-0" />
+                    <span>Nuovi Record Personali!</span>
+                  </div>
+                  <div className="space-y-2">
+                    {finishSummary.newPRs.map((pr, idx) => (
+                      <div
+                        key={pr.exerciseId || `${pr.exerciseName}-${idx}`}
+                        className="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant/80 flex flex-col gap-1.5"
+                      >
+                        <span className="text-xs font-semibold text-on-surface">
+                          {pr.exerciseName}
+                        </span>
+                        <div className="flex flex-wrap gap-1.5 tabular-nums">
+                          {pr.newPrTypes.map((prType) => {
+                            const label =
+                              prType === 'WEIGHT_PR'
+                                ? `Carico Max · ${pr.bestWeightKg} kg`
+                                : prType === 'E1RM_PR'
+                                  ? `1RM Stimato · ${pr.best1RmKg} kg`
+                                  : `Volume · ${Math.round(pr.sessionVolumeKg).toLocaleString('it-IT')} kg`;
+                            return (
+                              <span
+                                key={prType}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/10 text-primary border border-primary/25"
+                              >
+                                <Trophy className="w-2.5 h-2.5" />
+                                <span>{label}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-col sm:flex-row gap-3 w-full mt-1">
                 <button
@@ -1097,179 +1402,343 @@ export default function LiveGymLoggerPage() {
                   </button>
                 </div>
               ) : (
-                session.exercises.map((ex, exIdx) => (
-                  <div
-                    key={ex.id || `ex-${exIdx}`}
-                    className="bg-surface-container-low border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-4 shadow-sm"
-                  >
-                    {/* Exercise Card Header */}
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-6 h-6 rounded-lg bg-surface-container text-on-surface-variant border border-outline-variant text-xs font-semibold flex items-center justify-center tabular-nums shrink-0">
-                          {exIdx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <h3 className="text-sm sm:text-base font-semibold text-on-surface truncate">
-                            {ex.exerciseNameSnapshot}
-                          </h3>
-                          {ex.isExtraExercise && (
-                            <span className="text-[10px] font-semibold text-on-secondary-container bg-secondary-container px-2 py-0.5 rounded-full border border-secondary/25 inline-block mt-0.5">
-                              Fuori Scheda
-                            </span>
-                          )}
+                session.exercises.map((ex, exIdx) => {
+                  const ghost = ex.exerciseId ? ghostMap[ex.exerciseId] : undefined;
+                  const overload = ghost?.overload;
+                  const hasUnsavedWorkingSets = ex.sets.some(
+                    (s) => !s.isSaved && s.setType === 'WORKING',
+                  );
+                  const canApplyOverload =
+                    Boolean(overload) &&
+                    (overload!.recommendedWeightKg !== null ||
+                      overload!.recommendedReps !== null) &&
+                    hasUnsavedWorkingSets;
+
+                  let overloadBadgeText = '';
+                  let overloadBadgeClass =
+                    'bg-surface-container-low text-on-surface-variant border-outline-variant';
+                  if (overload) {
+                    if (overload.action === 'INCREASE_WEIGHT') {
+                      overloadBadgeText = `+${overload.weightIncrementKg} kg → ${overload.recommendedWeightKg} kg × ${overload.recommendedReps}`;
+                      overloadBadgeClass =
+                        'bg-primary/10 text-primary border-primary/25';
+                    } else if (overload.action === 'ADD_REP') {
+                      overloadBadgeText = `Progressione · ${overload.recommendedWeightKg} kg × ${overload.recommendedReps} rip.`;
+                      overloadBadgeClass =
+                        'bg-primary/10 text-primary border-primary/25';
+                    } else if (overload.action === 'HOLD_AND_CONSOLIDATE') {
+                      overloadBadgeText = `Mantieni ${overload.recommendedWeightKg} kg · ${overload.recommendedReps} rip.`;
+                      overloadBadgeClass =
+                        'bg-tertiary-container text-on-tertiary-container border-tertiary/30';
+                    } else {
+                      overloadBadgeText = `Base iniziale · ${overload.recommendedReps ?? 10} rip.`;
+                    }
+                  }
+
+                  return (
+                    <div
+                      key={ex.id || `ex-${exIdx}`}
+                      className="bg-surface-container-low border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-4 shadow-sm"
+                    >
+                      {/* Exercise Card Header */}
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-6 h-6 rounded-lg bg-surface-container text-on-surface-variant border border-outline-variant text-xs font-semibold flex items-center justify-center tabular-nums shrink-0">
+                            {exIdx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <h3 className="text-sm sm:text-base font-semibold text-on-surface truncate">
+                              {ex.exerciseNameSnapshot}
+                            </h3>
+                            {ex.isExtraExercise && (
+                              <span className="text-[10px] font-semibold text-on-secondary-container bg-secondary-container px-2 py-0.5 rounded-full border border-secondary/25 inline-block mt-0.5">
+                                Fuori Scheda
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 flex-wrap shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setPlateModalExerciseIdx(exIdx)}
+                            className="px-2.5 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface-variant hover:text-primary hover:border-primary/40 hover:bg-surface-container-high transition-colors flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Disc3 className="w-3.5 h-3.5 text-primary" />
+                            <span>Dischi / Warm-up</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => startRestTimer(ex.restSeconds || 90)}
+                            className="px-2.5 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1.5 tabular-nums cursor-pointer"
+                          >
+                            <Timer className="w-3.5 h-3.5 text-primary" />
+                            <span>Recupero {ex.restSeconds || 90}s</span>
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => startRestTimer(ex.restSeconds || 90)}
-                          className="px-2.5 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1.5 tabular-nums cursor-pointer"
-                        >
-                          <Timer className="w-3.5 h-3.5 text-primary" />
-                          <span>Recupero {ex.restSeconds || 90}s</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Set Execution Matrix (Table) */}
-                    <div className="overflow-x-auto">
-                      <table
-                        className={`w-full ${
-                          isAdvanced ? 'min-w-[520px]' : 'min-w-[340px]'
-                        } text-left text-xs border-collapse`}
-                      >
-                        <thead>
-                          <tr className="border-b border-outline-variant text-[11px] text-on-surface-variant uppercase font-semibold">
-                            <th className="py-2 px-2 w-12 text-center">Set</th>
-                            {isAdvanced && <th className="py-2 px-2 w-32">Tipo</th>}
-                            <th className="py-2 px-2 w-24">Kg</th>
-                            <th className="py-2 px-2 w-20">Reps</th>
-                            {isAdvanced && <th className="py-2 px-2 w-16">RPE</th>}
-                            <th className="py-2 px-2 w-20 text-center">Fatto</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-outline-variant/50">
-                          {ex.sets.map((set, setIdx) => (
-                            <tr
-                              key={set.clientSideId}
-                              className={`transition-colors ${
-                                set.isSaved
-                                  ? 'bg-primary/5 hover:bg-primary/10'
-                                  : 'hover:bg-surface-container/60'
-                              }`}
+                      {/* Progressive Overload Recommendation Chip */}
+                      {overload && (
+                        <div className="rounded-xl bg-surface-container border border-outline-variant/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5 min-w-0">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold tabular-nums self-start sm:self-auto shrink-0 ${overloadBadgeClass}`}
                             >
-                              {/* Set Order */}
-                              <td className="py-2.5 px-2 text-center font-semibold text-on-surface-variant tabular-nums">
-                                #{set.setOrder}
-                              </td>
-
-                              {/* Set Type Dropdown (Avanzata) */}
-                              {isAdvanced && (
-                                <td className="py-2.5 px-2">
-                                  <select
-                                    value={set.setType}
-                                    onChange={(e) =>
-                                      handleUpdateSetField(
-                                        exIdx,
-                                        setIdx,
-                                        'setType',
-                                        e.target.value as SetType
-                                      )
-                                    }
-                                    className="w-full min-w-[105px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface focus:outline-none focus:border-primary"
-                                  >
-                                    <option value="WORKING">Serie Allenante</option>
-                                    <option value="WARMUP">Riscaldamento</option>
-                                    <option value="DROPSET">Dropset</option>
-                                    <option value="FAILURE">Cedimento</option>
-                                  </select>
-                                </td>
+                              <TrendingUp className="w-3 h-3 shrink-0" />
+                              <span>{overloadBadgeText}</span>
+                            </span>
+                            <span className="text-[11px] text-on-surface-variant leading-snug">
+                              {overload.rationale}
+                              {isAdvanced && ghost?.lastSessionDate && (
+                                <span className="text-outline ml-1.5 tabular-nums">
+                                  · Ultima:{' '}
+                                  {new Date(ghost.lastSessionDate).toLocaleDateString('it-IT', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                  })}
+                                </span>
                               )}
+                            </span>
+                          </div>
 
-                              {/* Weight Input */}
-                              <td className="py-2.5 px-2">
-                                <input
-                                  type="number"
-                                  step="0.5"
-                                  min="0"
-                                  value={set.weightKg || ''}
-                                  placeholder="0"
-                                  onChange={(e) =>
-                                    handleUpdateSetField(
-                                      exIdx,
-                                      setIdx,
-                                      'weightKg',
-                                      parseFloat(e.target.value) || 0
-                                    )
-                                  }
-                                  className="w-full min-w-[68px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface focus:outline-none focus:border-primary tabular-nums"
-                                />
-                              </td>
+                          {(overload.recommendedWeightKg !== null ||
+                            overload.recommendedReps !== null) && (
+                            <button
+                              type="button"
+                              onClick={() => handleApplyOverload(exIdx, overload)}
+                              disabled={!canApplyOverload}
+                              title={
+                                hasUnsavedWorkingSets
+                                  ? 'Applica carico e ripetizioni consigliati alle serie allenanti non ancora salvate'
+                                  : 'Tutte le serie allenanti sono già salvate'
+                              }
+                              className="px-3 py-1 rounded-lg bg-primary/10 hover:bg-primary/20 border border-primary/25 text-primary text-[11px] font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                            >
+                              Applica
+                            </button>
+                          )}
+                        </div>
+                      )}
 
-                              {/* Reps Input */}
-                              <td className="py-2.5 px-2">
-                                <input
-                                  type="number"
-                                  step="1"
-                                  min="0"
-                                  value={set.repsCompleted || ''}
-                                  placeholder="0"
-                                  onChange={(e) =>
-                                    handleUpdateSetField(
-                                      exIdx,
-                                      setIdx,
-                                      'repsCompleted',
-                                      parseInt(e.target.value, 10) || 0
-                                    )
-                                  }
-                                  className="w-full min-w-[60px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface focus:outline-none focus:border-primary tabular-nums"
-                                />
-                              </td>
-
-                              {/* RPE Input (Avanzata) */}
-                              {isAdvanced && (
-                                <td className="py-2.5 px-2">
-                                  <input
-                                    type="number"
-                                    step="0.5"
-                                    min="5"
-                                    max="10"
-                                    value={set.rpe || ''}
-                                    placeholder="8"
-                                    onChange={(e) =>
-                                      handleUpdateSetField(
-                                        exIdx,
-                                        setIdx,
-                                        'rpe',
-                                        parseFloat(e.target.value) || undefined
-                                      )
-                                    }
-                                    className="w-full min-w-[54px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-medium text-on-surface focus:outline-none focus:border-primary tabular-nums"
-                                  />
-                                </td>
-                              )}
-
-                              {/* Done Button / Status Checkbox */}
-                              <td className="py-2.5 px-2 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleCommitSet(exIdx, setIdx)}
-                                  className={`w-8 h-8 rounded-xl flex items-center justify-center mx-auto transition-colors cursor-pointer ${
-                                    set.isSaved
-                                      ? 'bg-primary text-on-primary shadow-sm'
-                                      : 'bg-surface-container border border-outline-variant text-on-surface-variant hover:border-primary hover:text-primary'
-                                  }`}
-                                  title={set.isSaved ? 'Serie completata (clicca per aggiornare)' : 'Segna come eseguita'}
-                                >
-                                  <Check className="w-4 h-4 stroke-[2.5]" />
-                                </button>
-                              </td>
+                      {/* Set Execution Matrix (Table) */}
+                      <div className="overflow-x-auto">
+                        <table
+                          className={`w-full ${
+                            isAdvanced ? 'min-w-[600px]' : 'min-w-[420px]'
+                          } text-left text-xs border-collapse`}
+                        >
+                          <thead>
+                            <tr className="border-b border-outline-variant text-[11px] text-on-surface-variant uppercase font-semibold">
+                              <th className="py-2 px-2 w-14 text-center">Set</th>
+                              {isAdvanced && <th className="py-2 px-2 w-32">Tipo</th>}
+                              <th className="py-2 px-2 w-24">Precedente</th>
+                              <th className="py-2 px-2 w-24">Kg</th>
+                              <th className="py-2 px-2 w-20">Reps</th>
+                              {isAdvanced && <th className="py-2 px-2 w-16">RPE</th>}
+                              <th className="py-2 px-2 w-20 text-center">Fatto</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody className="divide-y divide-outline-variant/50">
+                            {ex.sets.map((set, setIdx) => {
+                              const ghostSet = ghost?.ghostSets?.find(
+                                (g) => g.setOrder === set.setOrder,
+                              );
+                              const prSummary = ghost?.personalRecords;
+                              const numericWeight = Number(set.weightKg) || 0;
+                              const numericReps = Number(set.repsCompleted) || 0;
+                              const isWorkingRow = set.setType !== 'WARMUP';
+                              const beatsWeight = Boolean(
+                                prSummary &&
+                                  prSummary.bestWeightKg > 0 &&
+                                  numericWeight > prSummary.bestWeightKg,
+                              );
+                              const epley1Rm =
+                                isWorkingRow && numericWeight > 0 && numericReps > 0
+                                  ? calculateEstimated1RM(numericWeight, numericReps, 'EPLEY')
+                                      .estimated1RmKg
+                                  : 0;
+                              const beats1Rm = Boolean(
+                                prSummary &&
+                                  prSummary.best1RmKg > 0 &&
+                                  epley1Rm > prSummary.best1RmKg,
+                              );
+                              const isLivePr =
+                                isWorkingRow &&
+                                numericWeight > 0 &&
+                                numericReps > 0 &&
+                                (beatsWeight || beats1Rm);
+
+                              return (
+                                <tr
+                                  key={set.clientSideId}
+                                  className={`transition-colors ${
+                                    set.isSaved
+                                      ? 'bg-primary/5 hover:bg-primary/10'
+                                      : 'hover:bg-surface-container/60'
+                                  }`}
+                                >
+                                  {/* Set Order + Live PR! badge */}
+                                  <td className="py-2.5 px-2 text-center font-semibold text-on-surface-variant tabular-nums">
+                                    <div className="flex flex-col items-center gap-0.5">
+                                      <span>#{set.setOrder}</span>
+                                      {isLivePr && (
+                                        <span
+                                          title="Supera il tuo record personale di carico o 1RM stimato"
+                                          className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-tertiary-container text-on-tertiary-container border border-tertiary/40 leading-none"
+                                        >
+                                          PR!
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+
+                                  {/* Set Type Dropdown (Avanzata) */}
+                                  {isAdvanced && (
+                                    <td className="py-2.5 px-2">
+                                      <select
+                                        value={set.setType}
+                                        onChange={(e) =>
+                                          handleUpdateSetField(
+                                            exIdx,
+                                            setIdx,
+                                            'setType',
+                                            e.target.value as SetType,
+                                          )
+                                        }
+                                        className="w-full min-w-[105px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface focus:outline-none focus:border-primary"
+                                      >
+                                        <option value="WORKING">Serie Allenante</option>
+                                        <option value="WARMUP">Riscaldamento</option>
+                                        <option value="DROPSET">Dropset</option>
+                                        <option value="FAILURE">Cedimento</option>
+                                      </select>
+                                    </td>
+                                  )}
+
+                                  {/* Ghost / Precedente Column */}
+                                  <td className="py-2.5 px-2 tabular-nums">
+                                    {ghostSet ? (
+                                      !set.isSaved ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleApplyGhostSet(exIdx, setIdx, ghostSet)
+                                          }
+                                          title="Copia carico e ripetizioni dalla sessione precedente"
+                                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-container hover:bg-primary/10 border border-outline-variant hover:border-primary/40 text-[11px] font-medium text-on-surface-variant hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+                                        >
+                                          <span>
+                                            {ghostSet.weightKg} × {ghostSet.repsCompleted}
+                                          </span>
+                                          {isAdvanced && ghostSet.rpe !== null && (
+                                            <span className="text-[10px] opacity-75">
+                                              @{ghostSet.rpe}
+                                            </span>
+                                          )}
+                                        </button>
+                                      ) : (
+                                        <span className="text-[11px] text-on-surface-variant/75 whitespace-nowrap">
+                                          {ghostSet.weightKg} × {ghostSet.repsCompleted}
+                                          {isAdvanced && ghostSet.rpe !== null
+                                            ? ` @${ghostSet.rpe}`
+                                            : ''}
+                                        </span>
+                                      )
+                                    ) : (
+                                      <span className="text-[11px] text-outline">—</span>
+                                    )}
+                                  </td>
+
+                                  {/* Weight Input */}
+                                  <td className="py-2.5 px-2">
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      min="0"
+                                      value={set.weightKg || ''}
+                                      placeholder="0"
+                                      onChange={(e) =>
+                                        handleUpdateSetField(
+                                          exIdx,
+                                          setIdx,
+                                          'weightKg',
+                                          parseFloat(e.target.value) || 0,
+                                        )
+                                      }
+                                      className="w-full min-w-[68px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface focus:outline-none focus:border-primary tabular-nums"
+                                    />
+                                  </td>
+
+                                  {/* Reps Input */}
+                                  <td className="py-2.5 px-2">
+                                    <input
+                                      type="number"
+                                      step="1"
+                                      min="0"
+                                      value={set.repsCompleted || ''}
+                                      placeholder="0"
+                                      onChange={(e) =>
+                                        handleUpdateSetField(
+                                          exIdx,
+                                          setIdx,
+                                          'repsCompleted',
+                                          parseInt(e.target.value, 10) || 0,
+                                        )
+                                      }
+                                      className="w-full min-w-[60px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-semibold text-on-surface focus:outline-none focus:border-primary tabular-nums"
+                                    />
+                                  </td>
+
+                                  {/* RPE Input (Avanzata) */}
+                                  {isAdvanced && (
+                                    <td className="py-2.5 px-2">
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        min="5"
+                                        max="10"
+                                        value={set.rpe || ''}
+                                        placeholder="8"
+                                        onChange={(e) =>
+                                          handleUpdateSetField(
+                                            exIdx,
+                                            setIdx,
+                                            'rpe',
+                                            parseFloat(e.target.value) || undefined,
+                                          )
+                                        }
+                                        className="w-full min-w-[54px] py-1.5 px-2 rounded-lg bg-surface-container border border-outline-variant text-xs font-medium text-on-surface focus:outline-none focus:border-primary tabular-nums"
+                                      />
+                                    </td>
+                                  )}
+
+                                  {/* Done Button / Status Checkbox */}
+                                  <td className="py-2.5 px-2 text-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleCommitSet(exIdx, setIdx)}
+                                      className={`w-8 h-8 rounded-xl flex items-center justify-center mx-auto transition-colors cursor-pointer ${
+                                        set.isSaved
+                                          ? 'bg-primary text-on-primary shadow-sm'
+                                          : 'bg-surface-container border border-outline-variant text-on-surface-variant hover:border-primary hover:text-primary'
+                                      }`}
+                                      title={
+                                        set.isSaved
+                                          ? 'Serie completata (clicca per aggiornare)'
+                                          : 'Segna come eseguita'
+                                      }
+                                    >
+                                      <Check className="w-4 h-4 stroke-[2.5]" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
 
                     {/* Actions Card Footer: Aggiungi Serie & Note Personali */}
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
@@ -1303,7 +1772,8 @@ export default function LiveGymLoggerPage() {
                       </div>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 
@@ -1434,6 +1904,18 @@ export default function LiveGymLoggerPage() {
             </div>
           </div>
         )}
+
+        {/* MODALE CALCOLATORE DISCHI & RAMPA WARM-UP */}
+        <PlateCalculatorModal
+          isOpen={plateModalTarget !== null}
+          onClose={() => setPlateModalExerciseIdx(null)}
+          initialTargetWeightKg={plateModalTarget?.initialTargetWeightKg}
+          initialReps={plateModalTarget?.initialReps}
+          preferences={platePreferences}
+          onSavePreferences={handleSavePlatePreferences}
+          onInsertWarmupSets={handleInsertWarmupSets}
+          exerciseName={plateModalTarget?.exerciseName}
+        />
       </div>
     </AppLayout>
   );

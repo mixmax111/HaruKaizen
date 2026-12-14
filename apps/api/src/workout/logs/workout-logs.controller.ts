@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Body, Param, ParseUUIDPipe } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, Query, ParseUUIDPipe } from '@nestjs/common';
 import { WorkoutLogsService } from './workout-logs.service.js';
 import {
   StartWorkoutLogDto,
@@ -6,6 +6,7 @@ import {
   AddLogSetDto,
   UpdateLogExerciseNotesDto,
   FinishWorkoutLogDto,
+  GhostBatchDto,
 } from './dto/workout-log.dto.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../../auth/strategies/jwt.strategy.js';
@@ -20,6 +21,14 @@ export class WorkoutLogsController {
     @Body() dto: StartWorkoutLogDto,
   ) {
     return this.logsService.startSession(user.sub, dto);
+  }
+
+  @Post('ghost-batch')
+  getGhostBatch(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: GhostBatchDto,
+  ) {
+    return this.logsService.getGhostBatch(user.sub, dto);
   }
 
   @Post(':id/exercises')
@@ -64,6 +73,28 @@ export class WorkoutLogsController {
     @Body() dto?: FinishWorkoutLogDto,
   ) {
     return this.logsService.finishSession(user.sub, logId, dto);
+  }
+
+  @Get('records')
+  getPersonalRecordsOverview(@CurrentUser() user: JwtPayload) {
+    return this.logsService.getPersonalRecordsOverview(user.sub);
+  }
+
+  @Get('exercises/:exerciseId/history')
+  getExerciseHistory(
+    @CurrentUser() user: JwtPayload,
+    @Param('exerciseId') exerciseId: string,
+    @Query('repsTarget') repsTarget?: string,
+    @Query('limit') limit?: string,
+    @Query('formula') formula?: string,
+  ) {
+    return this.logsService.getExerciseHistory(
+      user.sub,
+      exerciseId,
+      repsTarget,
+      limit,
+      formula,
+    );
   }
 
   @Get()

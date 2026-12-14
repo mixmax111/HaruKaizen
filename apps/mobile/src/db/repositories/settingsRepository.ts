@@ -1,11 +1,14 @@
 import {
   DEFAULT_EXPERIENCE_MODE,
+  DEFAULT_GYM_PLATE_PREFERENCES,
   DEFAULT_TARGET_MODE_SETTINGS,
   ExperienceMode,
   HYDRATION_LIMITS,
   isExperienceMode,
   normalizeExperienceMode,
+  normalizeGymPlatePreferences,
   normalizeTargetModeSettings,
+  type GymPlatePreferences,
   type TargetModeSettings,
 } from '@harukaizen/shared';
 import type { SQLiteExecutor } from '../client';
@@ -56,6 +59,31 @@ export function parseTargetModeSettings(raw: unknown): TargetModeSettings {
   return normalizeTargetModeSettings(raw);
 }
 
+export function parseGymPlatePreferences(raw: unknown): GymPlatePreferences | null {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
+      return normalizeGymPlatePreferences(parsed);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    return normalizeGymPlatePreferences(raw);
+  }
+  return null;
+}
+
 export interface LocalSettingsRecord {
   id: string;
   userId: string | null;
@@ -79,6 +107,7 @@ export interface LocalSettingsRecord {
   targetFatG: number | null;
   targetFiberG: number | null;
   dailyWaterTargetMl: number | null;
+  gymPlatePreferences: GymPlatePreferences | null;
   goalType: string;
   deficitPct: number;
   surplusPct: number;
@@ -119,6 +148,7 @@ interface RawSettingsRow {
   target_fat_g: number | null;
   target_fiber_g: number | null;
   daily_water_target_ml?: number | null;
+  gym_plate_preferences_json?: string | null;
   goal_type: string;
   deficit_pct: number;
   surplus_pct: number;
@@ -160,6 +190,7 @@ function mapRow(row: RawSettingsRow): LocalSettingsRecord {
     targetFatG: row.target_fat_g,
     targetFiberG: row.target_fiber_g,
     dailyWaterTargetMl: normalizeDailyWaterTargetMl(row.daily_water_target_ml),
+    gymPlatePreferences: parseGymPlatePreferences(row.gym_plate_preferences_json),
     goalType: row.goal_type,
     deficitPct: row.deficit_pct,
     surplusPct: row.surplus_pct,
@@ -223,6 +254,10 @@ export function getSettings(db: SQLiteExecutor = getDatabase()): LocalSettingsRe
     return mapRow(ensureDefaultSettingsRow(db));
   }
   return mapRow(row);
+}
+
+export function ensureLocalSettings(db: SQLiteExecutor = getDatabase()): LocalSettingsRecord {
+  return mapRow(ensureDefaultSettingsRow(db));
 }
 
 export function getExperienceMode(db: SQLiteExecutor = getDatabase()): ExperienceMode {
@@ -315,6 +350,7 @@ export interface UpdateLocalSettingsInput {
   targetFatG?: number | null;
   targetFiberG?: number | null;
   dailyWaterTargetMl?: number | null;
+  gymPlatePreferences?: Partial<GymPlatePreferences> | GymPlatePreferences | null;
   goalType?: 'CUT' | 'MAINTENANCE' | 'BULK' | string;
   deficitPct?: number;
   surplusPct?: number;
@@ -357,6 +393,21 @@ export function updateLocalSettings(
     }
   }
 
+  const hasGymPlatePatch = patch.gymPlatePreferences !== undefined;
+  let nextGymPlateJson: string | null = null;
+  if (hasGymPlatePatch) {
+    if (patch.gymPlatePreferences === null) {
+      nextGymPlateJson = null;
+    } else {
+      const currentPlatePrefs = parseGymPlatePreferences(existing.gym_plate_preferences_json);
+      const merged = normalizeGymPlatePreferences({
+        ...(currentPlatePrefs ?? DEFAULT_GYM_PLATE_PREFERENCES),
+        ...patch.gymPlatePreferences,
+      });
+      nextGymPlateJson = JSON.stringify(merged);
+    }
+  }
+
   db.runSync(
     `UPDATE local_settings
      SET experience_mode = ?,
@@ -386,6 +437,7 @@ export function updateLocalSettings(
          is_lactating = CASE WHEN ? THEN ? ELSE is_lactating END,
          has_api_key = CASE WHEN ? THEN ? ELSE has_api_key END,
          target_mode_settings_json = CASE WHEN ? THEN ? ELSE target_mode_settings_json END,
+         gym_plate_preferences_json = CASE WHEN ? THEN ? ELSE gym_plate_preferences_json END,
          sync_status = ?,
          client_updated_at = ?,
          updated_at = ?
@@ -433,6 +485,8 @@ export function updateLocalSettings(
       patch.hasApiKey ? 1 : 0,
       hasTargetModePatch ? 1 : 0,
       nextTargetModeJson,
+      hasGymPlatePatch ? 1 : 0,
+      nextGymPlateJson,
       syncStatus,
       clientUpdatedAt,
       now,
@@ -469,6 +523,7 @@ export function buildSettingsSyncPayload(settings: LocalSettingsRecord): Record<
     isLactating: settings.isLactating,
     targetModeSettings: settings.targetModeSettings,
     dailyWaterTargetMl: settings.dailyWaterTargetMl,
+    gymPlatePreferences: settings.gymPlatePreferences,
     clientUpdatedAt: settings.clientUpdatedAt || settings.updatedAt,
   };
 
@@ -568,6 +623,21 @@ export function upsertSettingsFromServer(
     ? normalizeDailyWaterTargetMl(rawIncomingWaterTarget)
     : null;
 
+  const rawIncomingGymPlatePrefs =
+    settings.gymPlatePreferences !== undefined
+      ? settings.gymPlatePreferences
+      : settings.gym_plate_preferences !== undefined
+        ? settings.gym_plate_preferences
+        : settings.gym_plate_preferences_json;
+  const hasIncomingGymPlatePrefs = rawIncomingGymPlatePrefs !== undefined;
+  const parsedIncomingGymPlatePrefs = hasIncomingGymPlatePrefs
+    ? parseGymPlatePreferences(rawIncomingGymPlatePrefs)
+    : null;
+  const incomingGymPlatePrefsJson =
+    hasIncomingGymPlatePrefs && parsedIncomingGymPlatePrefs !== null
+      ? JSON.stringify(parsedIncomingGymPlatePrefs)
+      : null;
+
   db.runSync(
     `UPDATE local_settings
      SET user_id = COALESCE(?, user_id),
@@ -599,6 +669,7 @@ export function upsertSettingsFromServer(
          ai_daily_request_limit = COALESCE(?, ai_daily_request_limit),
          has_api_key = CASE WHEN ? THEN ? ELSE has_api_key END,
          target_mode_settings_json = CASE WHEN ? THEN ? ELSE target_mode_settings_json END,
+         gym_plate_preferences_json = CASE WHEN ? THEN ? ELSE gym_plate_preferences_json END,
          sync_status = 'SYNCED',
          client_updated_at = COALESCE(?, client_updated_at),
          updated_at = ?
@@ -646,6 +717,8 @@ export function upsertSettingsFromServer(
       settings.hasApiKey ? 1 : 0,
       hasIncomingTargetMode ? 1 : 0,
       incomingTargetModeJson,
+      hasIncomingGymPlatePrefs ? 1 : 0,
+      incomingGymPlatePrefsJson,
       incomingClientUpdatedAt,
       now,
       existing.id,

@@ -6,9 +6,25 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { StartWorkoutLogDto, AddLogExerciseDto, AddLogSetDto, FinishWorkoutLogDto } from './dto/workout-log.dto.js';
+import {
+  ExerciseHistorySession,
+  OneRmFormula,
+  PrType,
+  buildExerciseGhostAndOverload,
+  buildExerciseProgressionSeries,
+  detectExercisePRs,
+  getCalorieEstimateEligibility,
+  isEligibleForCalorieEstimate,
+  resolveUserWeightKg,
+} from '@harukaizen/shared';
+import {
+  StartWorkoutLogDto,
+  AddLogExerciseDto,
+  AddLogSetDto,
+  FinishWorkoutLogDto,
+  GhostBatchDto,
+} from './dto/workout-log.dto.js';
 import { mapPublicWorkoutPlan } from '../plans/dto/public-workout-plan.dto.js';
-import { getCalorieEstimateEligibility, isEligibleForCalorieEstimate, resolveUserWeightKg } from '@harukaizen/shared';
 import { calculateWorkoutExpenditure, BiomechanicalSetInput } from '../expenditure/biomechanical-expenditure.js';
 
 @Injectable()
