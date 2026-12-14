@@ -7,6 +7,7 @@ export * from './adaptiveCheckInRepository';
 export * from './exerciseRepository';
 export * from './mealSlotRepository';
 export * from './nutritionLogRepository';
+export * from './hydrationRepository';
 export * from './recipeRepository';
 export * from './workoutRepository';
 export * from './progressMediaRepository';

@@ -320,4 +320,102 @@ describe('SettingsService', () => {
       });
     });
   });
+
+  describe('dailyWaterTargetMl (Sprint 5 Hydration Target)', () => {
+    it('updates dailyWaterTargetMl to 3200 and resets back to null', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        dailyWaterTargetMl: null,
+        clientUpdatedAt: null,
+      });
+      mockPrisma.userSettings.update.mockImplementationOnce(async ({ data }: any) => ({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        ...data,
+      }));
+
+      const setRes = await service.update('user-1', {
+        dailyWaterTargetMl: 3200,
+      });
+
+      expect(setRes.dailyWaterTargetMl).toBe(3200);
+      expect(mockPrisma.userSettings.update).toHaveBeenCalledWith({
+        where: { userId: 'user-1' },
+        data: expect.objectContaining({
+          dailyWaterTargetMl: 3200,
+        }),
+      });
+
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        dailyWaterTargetMl: 3200,
+        clientUpdatedAt: null,
+      });
+      mockPrisma.userSettings.update.mockImplementationOnce(async ({ data }: any) => ({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        ...data,
+      }));
+
+      const resetRes = await service.update('user-1', {
+        dailyWaterTargetMl: null,
+      });
+
+      expect(resetRes.dailyWaterTargetMl).toBeNull();
+      expect(mockPrisma.userSettings.update).toHaveBeenLastCalledWith({
+        where: { userId: 'user-1' },
+        data: expect.objectContaining({
+          dailyWaterTargetMl: null,
+        }),
+      });
+    });
+
+    it('validates dailyWaterTargetMl bounds (1000..6000 integer or null) via ValidationPipe', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const validTarget = await pipe.transform(
+        { dailyWaterTargetMl: 3200 },
+        { type: 'body', metatype: UpdateSettingsDto },
+      );
+      expect(validTarget.dailyWaterTargetMl).toBe(3200);
+
+      const validNull = await pipe.transform(
+        { dailyWaterTargetMl: null },
+        { type: 'body', metatype: UpdateSettingsDto },
+      );
+      expect(validNull.dailyWaterTargetMl).toBeNull();
+
+      await expect(
+        pipe.transform(
+          { dailyWaterTargetMl: 999 },
+          { type: 'body', metatype: UpdateSettingsDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { dailyWaterTargetMl: 6001 },
+          { type: 'body', metatype: UpdateSettingsDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { dailyWaterTargetMl: 2500.5 },
+          { type: 'body', metatype: UpdateSettingsDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });
+

@@ -590,6 +590,7 @@ export function copyMealSlotLogs(
           carbsConsumed: src.carbsConsumed,
           fatConsumed: src.fatConsumed,
           fiberConsumed: src.fiberConsumed,
+          ...(src.micronutrientsConsumed ? { micronutrientsConsumed: src.micronutrientsConsumed } : {}),
           syncStatus,
         },
         db,
@@ -636,6 +637,7 @@ export function copyDayLogs(
           carbsConsumed: src.carbsConsumed,
           fatConsumed: src.fatConsumed,
           fiberConsumed: src.fiberConsumed,
+          ...(src.micronutrientsConsumed ? { micronutrientsConsumed: src.micronutrientsConsumed } : {}),
           syncStatus,
         },
         db,
@@ -700,6 +702,8 @@ export interface DailyNutritionSummaryResult {
   targets: DailyNutritionTargetsSummary;
   balance: DailyCalorieBalanceResult;
   fiberSummary: DailyFiberSummaryResult;
+  hydration: DailyHydrationSummaryResult;
+  micronutrients: DailyMicronutrientSummary;
   mealSlots: DailyNutritionMealSlotSummary[];
   unassignedLogs: LocalNutritionLogRecord[];
 }
@@ -754,6 +758,12 @@ export function getDailyNutritionSummary(
   const weightKg = latestMeasurement?.weightKg ?? 70;
   const sex: 'M' | 'F' = profile.sex === 'F' ? 'F' : 'M';
   const targetModeSettings = settings.targetModeSettings;
+
+  const hydration = getDailyHydrationSummary(ymd, db);
+  const micronutrients = aggregateDailyMicronutrients(
+    logs.map((l) => ({ micronutrients: l.micronutrientsConsumed })),
+    sex,
+  );
 
   const engineTargets = calculateNutritionalTargets({
     weightKg,
@@ -906,6 +916,8 @@ export function getDailyNutritionSummary(
     targets,
     balance,
     fiberSummary,
+    hydration,
+    micronutrients,
     mealSlots,
     unassignedLogs,
   };
@@ -997,6 +1009,10 @@ export function upsertNutritionLogFromServer(
   const resolvedFoodId = resolveFoodIdForFk(serverLog.foodItemId, db);
   const resolvedSlot = resolveMealSlotForFk(serverLog.mealSlotId, serverLog.mealType, db);
   const resolvedRecipeId = resolveRecipeIdForFk(serverLog.recipeId, db);
+  const hasIncomingMicros = serverLog.micronutrientsConsumed !== undefined;
+  const incomingMicrosJson = hasIncomingMicros
+    ? serializeMicronutrients(serverLog.micronutrientsConsumed)
+    : null;
 
   const toNum = (val: unknown, fallback = 0): number => {
     const n = Number(val);
@@ -1013,8 +1029,9 @@ export function upsertNutritionLogFromServer(
       id, client_side_id, server_id, food_item_id, meal_slot_id, recipe_id,
       logged_at, meal_type, entry_type, custom_food_name, recipe_name_snapshot,
       quantity_g, calories_consumed, protein_consumed, carbs_consumed, fat_consumed, fiber_consumed,
+      micronutrients_consumed_json,
       sync_status, client_updated_at, created_at, updated_at, deleted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, NULL)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, NULL)
     ON CONFLICT(id) DO UPDATE SET
       client_side_id = COALESCE(excluded.client_side_id, local_nutrition_logs.client_side_id),
       server_id = COALESCE(excluded.server_id, local_nutrition_logs.server_id),
@@ -1032,6 +1049,7 @@ export function upsertNutritionLogFromServer(
       carbs_consumed = excluded.carbs_consumed,
       fat_consumed = excluded.fat_consumed,
       fiber_consumed = excluded.fiber_consumed,
+      micronutrients_consumed_json = CASE WHEN ? THEN excluded.micronutrients_consumed_json ELSE local_nutrition_logs.micronutrients_consumed_json END,
       sync_status = 'SYNCED',
       client_updated_at = COALESCE(excluded.client_updated_at, local_nutrition_logs.client_updated_at),
       updated_at = excluded.updated_at,
@@ -1064,9 +1082,11 @@ export function upsertNutritionLogFromServer(
       toOpt(serverLog.carbsConsumed),
       toOpt(serverLog.fatConsumed),
       toOpt(serverLog.fiberConsumed),
+      incomingMicrosJson,
       incomingTs ?? existing?.client_updated_at ?? null,
       typeof serverLog.createdAt === 'string' ? serverLog.createdAt : existing?.created_at ?? now,
       incomingTs ?? now,
+      hasIncomingMicros ? 1 : 0,
     ],
   );
 

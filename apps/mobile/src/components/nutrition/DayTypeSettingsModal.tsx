@@ -6,11 +6,13 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import {
   DEFAULT_TARGET_MODE_SETTINGS,
+  HYDRATION_LIMITS,
   TargetModeSettings,
   normalizeTargetModeSettings,
 } from '@harukaizen/shared';
@@ -24,7 +26,11 @@ interface DayTypeSettingsModalProps {
   settings: TargetModeSettings;
   todayIsoWeekday: number;
   hasWorkoutLogToday: boolean;
-  onSave: (nextSettings: TargetModeSettings) => Promise<void> | void;
+  dailyWaterTargetMl?: number | null;
+  onSave: (
+    nextSettings: TargetModeSettings,
+    nextDailyWaterTargetMl: number | null,
+  ) => Promise<void> | void;
 }
 
 const WEEKDAY_CHIPS: { isoDay: number; label: string }[] = [
@@ -42,6 +48,7 @@ const DayTypeSettingsContent: React.FC<Omit<DayTypeSettingsModalProps, 'visible'
   settings,
   todayIsoWeekday,
   hasWorkoutLogToday,
+  dailyWaterTargetMl = null,
   onSave,
 }) => {
   const colors = useThemeColors();
@@ -50,6 +57,10 @@ const DayTypeSettingsContent: React.FC<Omit<DayTypeSettingsModalProps, 'visible'
   const [draft, setDraft] = useState<TargetModeSettings>(() =>
     normalizeTargetModeSettings(settings),
   );
+  const [waterTargetInput, setWaterTargetInput] = useState<string>(() =>
+    dailyWaterTargetMl != null ? String(dailyWaterTargetMl) : '',
+  );
+  const [waterError, setWaterError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const toggleScheduledDay = (isoDay: number) => {
@@ -112,9 +123,26 @@ const DayTypeSettingsContent: React.FC<Omit<DayTypeSettingsModalProps, 'visible'
   };
 
   const handleConfirmSave = async () => {
+    const trimmedWater = waterTargetInput.trim();
+    let parsedWaterTarget: number | null = null;
+    if (trimmedWater.length > 0) {
+      const numericWater = Number(trimmedWater.replace(',', '.'));
+      if (
+        !Number.isFinite(numericWater) ||
+        numericWater < HYDRATION_LIMITS.MIN_TARGET_ML ||
+        numericWater > HYDRATION_LIMITS.MAX_TARGET_ML
+      ) {
+        setWaterError(
+          `Inserisci un valore tra ${HYDRATION_LIMITS.MIN_TARGET_ML} e ${HYDRATION_LIMITS.MAX_TARGET_ML} ml, oppure lascia vuoto per il calcolo automatico.`,
+        );
+        return;
+      }
+      parsedWaterTarget = Math.round(numericWater);
+    }
+    setWaterError(null);
     setIsSaving(true);
     try {
-      await onSave(normalizeTargetModeSettings(draft));
+      await onSave(normalizeTargetModeSettings(draft), parsedWaterTarget);
       hapticFeedback.success();
       onClose();
     } finally {
@@ -343,17 +371,57 @@ const DayTypeSettingsContent: React.FC<Omit<DayTypeSettingsModalProps, 'visible'
             </View>
           )}
 
+          <View style={styles.card}>
+            <View style={styles.switchRow}>
+              <View style={styles.switchLabelBox}>
+                <Text style={styles.cardTitle}>Obiettivo acqua giornaliero (ml)</Text>
+                <Text style={styles.cardHint}>
+                  Opzionale ({HYDRATION_LIMITS.MIN_TARGET_ML}–{HYDRATION_LIMITS.MAX_TARGET_ML}{' '}
+                  ml). Vuoto = calcolo automatico (35 ml/kg + allenamento).
+                </Text>
+              </View>
+              {waterTargetInput.trim().length > 0 && (
+                <TouchableOpacity
+                  style={styles.quickToggleBtn}
+                  onPress={() => {
+                    hapticFeedback.light();
+                    setWaterTargetInput('');
+                    setWaterError(null);
+                  }}
+                >
+                  <Text style={styles.quickToggleText}>Auto</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <TextInput
+              style={[styles.waterInput, waterError ? styles.waterInputError : null]}
+              value={waterTargetInput}
+              onChangeText={(text) => {
+                setWaterError(null);
+                setWaterTargetInput(text);
+              }}
+              placeholder="Auto (es. 2500)"
+              placeholderTextColor={colors.textDim}
+              keyboardType="numeric"
+              maxLength={5}
+            />
+            {waterError ? <Text style={styles.waterErrorText}>{waterError}</Text> : null}
+          </View>
+
           <View style={styles.footerActions}>
             <TouchableOpacity
               style={styles.defaultBtn}
-              onPress={() =>
+              onPress={() => {
                 setDraft(
                   normalizeTargetModeSettings({
                     ...DEFAULT_TARGET_MODE_SETTINGS,
                     activeAdaptiveTdeeKcal: draft.activeAdaptiveTdeeKcal,
                   }),
-                )
-              }
+                );
+                setWaterTargetInput('');
+                setWaterError(null);
+              }}
             >
               <Text style={styles.defaultBtnText}>Predefiniti</Text>
             </TouchableOpacity>
@@ -600,6 +668,27 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       fontWeight: '700',
       color: colors.danger,
+    },
+    waterInput: {
+      backgroundColor: colors.card,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 15,
+      fontWeight: '600',
+      color: colors.text,
+      fontVariant: ['tabular-nums'],
+    },
+    waterInputError: {
+      borderColor: colors.danger,
+    },
+    waterErrorText: {
+      fontSize: 11,
+      lineHeight: 16,
+      color: colors.danger,
+      fontWeight: '600',
     },
     footerActions: {
       flexDirection: 'row',

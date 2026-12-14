@@ -64,7 +64,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('applies WAL, foreign_keys = ON, busy_timeout = 5000, user_version = 3 and creates all 20 core tables + FTS5 tables', async () => {
+  it('applies WAL, foreign_keys = ON, busy_timeout = 5000, user_version = 4 and creates all 21 core tables + FTS5 tables', async () => {
     await initializeDatabase(adapter, { skipLegacyMigration: true });
 
     const journalMode = adapter.getFirstSync<{ journal_mode: string }>('PRAGMA journal_mode;');
@@ -74,11 +74,12 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(journalMode?.journal_mode).toBe('wal');
     expect(foreignKeys?.foreign_keys).toBe(1);
     expect(busyTimeout?.timeout).toBe(5000);
-    expect(CURRENT_DB_VERSION).toBe(3);
-    expect(CORE_TABLE_NAMES).toHaveLength(20);
+    expect(CURRENT_DB_VERSION).toBe(4);
+    expect(CORE_TABLE_NAMES).toHaveLength(21);
     expect(CORE_TABLE_NAMES).toContain('local_favorite_foods');
     expect(CORE_TABLE_NAMES).toContain('local_adaptive_check_ins');
-    expect(getUserVersion(adapter)).toBe(3);
+    expect(CORE_TABLE_NAMES).toContain('local_hydration_logs');
+    expect(getUserVersion(adapter)).toBe(4);
 
     const tables = adapter
       .getAllSync<{ name: string }>(
@@ -96,6 +97,17 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       .getAllSync<{ name: string }>(`PRAGMA table_info(local_settings);`)
       .map((c) => c.name);
     expect(settingsCols).toContain('target_mode_settings_json');
+    expect(settingsCols).toContain('daily_water_target_ml');
+
+    const foodCols = adapter
+      .getAllSync<{ name: string }>(`PRAGMA table_info(local_food_items);`)
+      .map((c) => c.name);
+    expect(foodCols).toContain('micronutrients_json');
+
+    const logCols = adapter
+      .getAllSync<{ name: string }>(`PRAGMA table_info(local_nutrition_logs);`)
+      .map((c) => c.name);
+    expect(logCols).toContain('micronutrients_consumed_json');
   });
 
   it('enforces ON DELETE CASCADE across recipe ingredients, workout plan hierarchy, and workout log hierarchy', () => {
@@ -167,7 +179,9 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
 
     const first = seedDatabase(adapter);
     expect(first.exercisesCount).toBe(58);
-    expect(first.foodsCount).toBe(10);
+    expect(first.creaFoodsCount).toBeGreaterThanOrEqual(100);
+    expect(first.certifiedFoodsCount).toBe(SEED_CERTIFIED_FOODS.length);
+    expect(first.foodsCount).toBe(first.certifiedFoodsCount + first.creaFoodsCount);
     expect(first.mealSlotsInserted).toBe(4);
 
     // Re-run seeding -> zero duplicates
@@ -189,9 +203,9 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       'seed-shoulder-press-isolatela-macchina',
     );
 
-    const foods = listFoods(50, adapter);
-    expect(foods).toHaveLength(SEED_CERTIFIED_FOODS.length);
-    expect(foods).toHaveLength(10);
+    const foods = listFoods(200, adapter);
+    expect(foods).toHaveLength(first.foodsCount);
+    expect(foods.filter((f) => f.source === 'CREA_INRAN').length).toBeGreaterThanOrEqual(100);
     const basmati = findFoodByBarcode('8001234000034', adapter);
     expect(basmati?.name).toBe('Riso Basmati Bianco');
     expect(basmati?.calories100g).toBe(350);
@@ -236,7 +250,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(searchFoods('lavaz', 20, adapter).map((f) => f.id)).toContain(created.id);
     expect(searchFoods('800123400001', 20, adapter).map((f) => f.barcode)).toContain('8001234000010');
 
-    // UPDATE trigger refreshes FTS index
+    // UPDATE trigger refreshes FTS index (CREA catalog still contains its own Caffè/Orzo entries)
     upsertFoodItem(
       {
         id: created.id,
@@ -250,16 +264,16 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       },
       adapter,
     );
-    expect(searchFoods('caffe', 20, adapter)).toHaveLength(0);
+    expect(searchFoods('caffe', 20, adapter).map((f) => f.id)).not.toContain(created.id);
     expect(searchFoods('orzo', 20, adapter).map((f) => f.id)).toContain(created.id);
 
     // Soft-delete excludes row from FTS search results
     softDeleteFoodItem(created.id, '2026-12-05T13:00:00.000Z', adapter);
-    expect(searchFoods('orzo', 20, adapter)).toHaveLength(0);
+    expect(searchFoods('orzo', 20, adapter).map((f) => f.id)).not.toContain(created.id);
 
     // Hard DELETE trigger cleans FTS index
     adapter.runSync(`DELETE FROM local_food_items WHERE id = ?`, [created.id]);
-    expect(searchFoods('orzo', 20, adapter)).toHaveLength(0);
+    expect(searchFoods('orzo', 20, adapter).map((f) => f.id)).not.toContain(created.id);
 
     // Exercises FTS search
     const exResults = searchExercises('t-bar', undefined, 20, adapter);
@@ -1085,7 +1099,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     }
   });
 
-  it('upgrades a real v1 database non-destructively to v3 while preserving existing user rows', () => {
+  it('upgrades a real v1 database non-destructively to v4 while preserving existing user rows', () => {
     applyPragmas(adapter);
     runMigrations(adapter);
     seedDatabase(adapter);
@@ -1113,9 +1127,13 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     );
 
     // Simulate pre-v2 / v1 database schema state before running migration
+    adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_favorite_foods;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_adaptive_check_ins;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_seed_metadata;`);
+    adapter.runSync(`ALTER TABLE local_food_items DROP COLUMN micronutrients_json;`);
+    adapter.runSync(`ALTER TABLE local_nutrition_logs DROP COLUMN micronutrients_consumed_json;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN daily_water_target_ml;`);
     adapter.runSync(`ALTER TABLE local_settings DROP COLUMN target_mode_settings_json;`);
     adapter.runSync(`ALTER TABLE local_settings DROP COLUMN target_weight_kg;`);
     adapter.runSync(`ALTER TABLE local_settings DROP COLUMN paired_email;`);
@@ -1125,7 +1143,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(getUserVersion(adapter)).toBe(1);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(3);
+    expect(getUserVersion(adapter)).toBe(4);
 
     const tables = adapter
       .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
@@ -1137,6 +1155,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     const preservedSettings = getSettings(adapter);
     expect(preservedSettings.goalType).toBe('CUT');
     expect(preservedSettings.appMode).toBe('UNBOARDED');
+    expect(preservedSettings.dailyWaterTargetMl).toBeNull();
 
     const preservedFood = adapter.getFirstSync<{ name: string }>(
       `SELECT name FROM local_food_items WHERE id = 'v1-food-1';`,
@@ -1153,7 +1172,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(preservedMeas?.weight_kg).toBe(78.4);
   });
 
-  it('upgrades a real v2 database non-destructively to v3 while preserving existing user rows', () => {
+  it('upgrades a real v2 database non-destructively to v4 while preserving existing user rows', () => {
     applyPragmas(adapter);
     runMigrations(adapter);
     seedDatabase(adapter);
@@ -1181,31 +1200,38 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       [now, now],
     );
 
-    // Simulate v2 schema right before v3 migration runs
+    // Simulate v2 schema right before v3->v4 migration runs
+    adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_favorite_foods;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_adaptive_check_ins;`);
+    adapter.runSync(`ALTER TABLE local_food_items DROP COLUMN micronutrients_json;`);
+    adapter.runSync(`ALTER TABLE local_nutrition_logs DROP COLUMN micronutrients_consumed_json;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN daily_water_target_ml;`);
     adapter.runSync(`ALTER TABLE local_settings DROP COLUMN target_mode_settings_json;`);
     adapter.runSync(`PRAGMA user_version = 2;`);
     expect(getUserVersion(adapter)).toBe(2);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(3);
+    expect(getUserVersion(adapter)).toBe(4);
 
     const tables = adapter
       .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
       .map((r) => r.name);
     expect(tables).toContain('local_favorite_foods');
     expect(tables).toContain('local_adaptive_check_ins');
+    expect(tables).toContain('local_hydration_logs');
 
     const preservedSettings = getSettings(adapter);
     expect(preservedSettings.appMode).toBe('STANDALONE');
     expect(preservedSettings.goalType).toBe('BULK');
     expect(preservedSettings.targetWeightKg).toBe(82.5);
+    expect(preservedSettings.dailyWaterTargetMl).toBeNull();
 
     const settingsColumns = adapter
       .getAllSync<{ name: string }>(`PRAGMA table_info(local_settings);`)
       .map((c) => c.name);
     expect(settingsColumns).toContain('target_mode_settings_json');
+    expect(settingsColumns).toContain('daily_water_target_ml');
 
     expect(
       adapter.getFirstSync<{ name: string }>(`SELECT name FROM local_food_items WHERE id = 'v2-food-1';`)
@@ -1221,5 +1247,105 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
         `SELECT weight_kg FROM local_measurements WHERE id = 'v2-meas-1';`,
       )?.weight_kg,
     ).toBe(77.9);
+  });
+
+  it('upgrades a real v3 database non-destructively to v4 while preserving v3 rows and adding Sprint 5 schema', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+    setAppMode('CLOUD_PAIRED', { pairedUserId: 'usr-v3', pairedEmail: 'v3@harukaizen.it' }, adapter);
+    updateLocalSettings(
+      {
+        goalType: 'CUT',
+        targetWeightKg: 70,
+        targetModeSettings: {
+          dayTypeCyclingEnabled: true,
+          workoutDayCalorieDeltaPct: 12,
+          restDayCalorieDeltaPct: -10,
+          carbsModulationPriority: true,
+          scheduledWorkoutDays: [1, 3, 5],
+          autoDetectFromWorkoutLogs: true,
+        },
+      },
+      { syncStatus: 'SYNCED' },
+      adapter,
+    );
+
+    const now = '2026-12-03T10:00:00.000Z';
+    adapter.runSync(
+      `INSERT INTO local_food_items (id, client_side_id, source, name, calories_100g, protein_100g, carbs_100g, fat_100g, created_at, updated_at)
+       VALUES ('v3-food-1', 'v3-food-csid', 'CUSTOM', 'Fage 0% V3', 54, 10.3, 3.6, 0, ?, ?);`,
+      [now, now],
+    );
+    adapter.runSync(
+      `INSERT INTO local_favorite_foods (id, client_side_id, food_item_id, default_quantity_g, default_meal_type, pinned_order, created_at, updated_at)
+       VALUES ('v3-fav-1', 'v3-fav-csid', 'v3-food-1', 170, 'BREAKFAST', 0, ?, ?);`,
+      [now, now],
+    );
+
+    // Simulate v3 schema right before v4 migration runs
+    adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
+    adapter.runSync(`ALTER TABLE local_food_items DROP COLUMN micronutrients_json;`);
+    adapter.runSync(`ALTER TABLE local_nutrition_logs DROP COLUMN micronutrients_consumed_json;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN daily_water_target_ml;`);
+    adapter.runSync(`PRAGMA user_version = 3;`);
+    expect(getUserVersion(adapter)).toBe(3);
+
+    runMigrations(adapter);
+    expect(getUserVersion(adapter)).toBe(4);
+
+    const tables = adapter
+      .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
+      .map((r) => r.name);
+    expect(tables).toContain('local_hydration_logs');
+
+    const preservedSettings = getSettings(adapter);
+    expect(preservedSettings.appMode).toBe('CLOUD_PAIRED');
+    expect(preservedSettings.pairedEmail).toBe('v3@harukaizen.it');
+    expect(preservedSettings.targetModeSettings.dayTypeCyclingEnabled).toBe(true);
+    expect(preservedSettings.targetModeSettings.scheduledWorkoutDays).toEqual([1, 3, 5]);
+    expect(preservedSettings.dailyWaterTargetMl).toBeNull();
+
+    expect(
+      adapter.getFirstSync<{ name: string }>(`SELECT name FROM local_food_items WHERE id = 'v3-food-1';`)
+        ?.name,
+    ).toBe('Fage 0% V3');
+    expect(
+      adapter.getFirstSync<{ default_quantity_g: number }>(
+        `SELECT default_quantity_g FROM local_favorite_foods WHERE id = 'v3-fav-1';`,
+      )?.default_quantity_g,
+    ).toBe(170);
+  });
+
+  it('benchmarks FTS5 offline search over seeded CREA/INRAN foods under 5ms average latency', async () => {
+    await initializeDatabase(adapter, { skipLegacyMigration: true });
+
+    const queries = ['salmone', 'parmigiano', 'caffe', 'lenticchie'] as const;
+    for (const q of queries) {
+      const results = searchFoods(q, 15, adapter);
+      expect(results.length).toBeGreaterThan(0);
+      expect(results.some((r) => r.source === 'CREA_INRAN' && Boolean(r.micronutrients))).toBe(true);
+    }
+
+    // Warm up query planner
+    for (const q of queries) {
+      searchFoods(q, 15, adapter);
+    }
+
+    const iterations = 10;
+    const totalQueries = iterations * queries.length;
+    const startMs = performance.now();
+    for (let i = 0; i < iterations; i += 1) {
+      for (const q of queries) {
+        searchFoods(q, 15, adapter);
+      }
+    }
+    const elapsedMs = performance.now() - startMs;
+    const avgMs = elapsedMs / totalQueries;
+
+    console.info(
+      `[FTS5 CREA Benchmark] queries=${totalQueries} totalMs=${elapsedMs.toFixed(2)} avgMs=${avgMs.toFixed(3)}`,
+    );
+    expect(avgMs).toBeLessThan(5);
   });
 });

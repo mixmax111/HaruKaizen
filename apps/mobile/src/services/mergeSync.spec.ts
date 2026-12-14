@@ -12,6 +12,11 @@ import {
   toggleFavoriteFood,
 } from '../db/repositories/favoriteFoodRepository';
 import { listFoods, upsertFoodItem } from '../db/repositories/foodRepository';
+import {
+  createHydrationLog,
+  listHydrationLogsByDate,
+  softDeleteHydrationLog,
+} from '../db/repositories/hydrationRepository';
 import { addMeasurement, listMeasurements } from '../db/repositories/measurementRepository';
 import { upsertMealSlot } from '../db/repositories/mealSlotRepository';
 import { createNutritionLog, listNutritionLogsByDate } from '../db/repositories/nutritionLogRepository';
@@ -513,7 +518,7 @@ describe('mergeStandaloneToCloud & Bidirectional SQLite Sync', () => {
     expect(favMut?.payload?.foodItemId || favMut?.payload?.foodItemClientSideId).toBeTruthy();
 
     // Hydrated V3 rows from phase 1 pull
-    const pulledFood = listFoods(20, db).find((f) => f.serverId === 'srv-food-pull-1');
+    const pulledFood = listFoods(200, db).find((f) => f.serverId === 'srv-food-pull-1');
     expect(pulledFood).toBeDefined();
     expect(isFavoriteFood(pulledFood!.id, db)).toBe(true);
     expect(listFavoriteFoods(db).length).toBeGreaterThanOrEqual(2);
@@ -549,5 +554,210 @@ describe('mergeStandaloneToCloud & Bidirectional SQLite Sync', () => {
     expect(preserved.targetModeSettings.activeAdaptiveTdeeKcal).toBe(2680);
     expect(preserved.targetModeSettings.scheduledWorkoutDays).toEqual([1, 4]);
     expect(pullPhase).toBe(2);
+  });
+
+  it('syncs CREATE_HYDRATION_LOG, HYDRATION_LOG tombstone DELETE_RECORD, dailyWaterTargetMl, and micronutrients bidirectionally with clearUserOwnedLocalData cleanup', async () => {
+    await setAuthTokensInStore('access-token-s5', 'refresh-token-s5');
+
+    updateLocalSettings(
+      {
+        goalType: 'MAINTAIN',
+        dailyWaterTargetMl: 3150,
+      },
+      { syncStatus: 'LOCAL_ONLY', clientUpdatedAt: '2026-12-14T08:00:00.000Z' },
+      db,
+    );
+
+    const foodWithMicros = upsertFoodItem(
+      {
+        source: 'CUSTOM',
+        name: 'Salmone Selvaggio Sync',
+        calories100g: 182,
+        protein100g: 25,
+        carbs100g: 0,
+        fat100g: 8,
+        micronutrients: {
+          vitaminDMcg: 14,
+          potassiumMg: 490,
+          sodiumMg: 65,
+        },
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+
+    createNutritionLog(
+      {
+        foodItemId: foodWithMicros.id,
+        loggedAt: '2026-12-14T12:00:00.000Z',
+        mealType: 'LUNCH',
+        entryType: 'FOOD_ITEM',
+        customFoodName: foodWithMicros.name,
+        quantityG: 150,
+        caloriesConsumed: 273,
+        proteinConsumed: 37.5,
+        carbsConsumed: 0,
+        fatConsumed: 12,
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+
+    // One active local hydration entry and one soft-deleted synced entry (tombstone)
+    const activeHydration = createHydrationLog(
+      {
+        amountMl: 500,
+        loggedAt: '2026-12-14T09:15:00.000Z',
+        notes: 'Bicchierone mattino',
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+
+    const deletedHydration = createHydrationLog(
+      {
+        id: 'hyd-del-local',
+        clientSideId: 'hyd-del-csid',
+        serverId: 'srv-hyd-del-1',
+        amountMl: 250,
+        loggedAt: '2026-12-14T10:00:00.000Z',
+        syncStatus: 'PENDING',
+      },
+      db,
+    );
+    softDeleteHydrationLog(deletedHydration.id, db);
+
+    const postedBatches: any[][] = [];
+    vi.spyOn(apiClient, 'post').mockImplementation(async (url: string, body: any) => {
+      if (url === '/sync/batch') {
+        const mutations = (body?.mutations ?? []) as any[];
+        postedBatches.push(mutations);
+        return {
+          data: {
+            data: {
+              results: mutations.map((m) => ({
+                id: m.id,
+                type: m.type,
+                status: 'SYNCED',
+                serverId: m.type === 'CREATE_HYDRATION_LOG' ? 'srv-hyd-created-1' : `srv-${m.id}`,
+              })),
+            },
+          },
+        } as any;
+      }
+
+      return { data: {} } as any;
+    });
+
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url: string) => {
+      if (url.startsWith('/sync/pull')) {
+        return {
+          data: {
+            data: {
+              serverTimestamp: '2026-12-14T14:00:00.000Z',
+              changes: {
+                settings: {
+                  goalType: 'MAINTAIN',
+                  dailyWaterTargetMl: 2900,
+                  clientUpdatedAt: '2026-12-14T07:00:00.000Z',
+                },
+                hydrationLogs: [
+                  {
+                    id: 'srv-hyd-pull-1',
+                    clientSideId: 'hyd-pull-csid-1',
+                    amountMl: 750,
+                    loggedAt: '2026-12-14T13:00:00.000Z',
+                    notes: 'Allenamento',
+                  },
+                ],
+                nutritionLogs: [
+                  {
+                    id: 'srv-nlog-pull-micro-1',
+                    clientSideId: 'nlog-pull-micro-csid-1',
+                    loggedAt: '2026-12-14T13:15:00.000Z',
+                    mealType: 'LUNCH',
+                    entryType: 'FOOD_ITEM',
+                    customFoodName: 'Orata Pull',
+                    quantityG: 150,
+                    caloriesConsumed: 180,
+                    proteinConsumed: 30,
+                    carbsConsumed: 0,
+                    fatConsumed: 6,
+                    micronutrientsConsumed: {
+                      vitaminB12Mcg: 3.2,
+                      seleniumMcg: 42,
+                    },
+                  },
+                ],
+                foods: [],
+                favoriteFoods: [],
+                adaptiveCheckIns: [],
+                measurements: [],
+                workoutPlans: [],
+                workoutLogs: [],
+                mealSlots: [],
+                recipes: [],
+                progressMedia: [],
+              },
+            },
+          },
+        } as any;
+      }
+
+      return { data: {} } as any;
+    });
+
+    const mergeResult = await mergeStandaloneToCloud({ db, forceFullPull: true });
+    expect(mergeResult.failed).toBe(0);
+
+    const flat = postedBatches.flat();
+    const settingsMut = flat.find((m) => m.type === 'UPDATE_SETTINGS');
+    expect(settingsMut?.payload?.dailyWaterTargetMl).toBe(3150);
+
+    const foodMut = flat.find((m) => m.type === 'CREATE_FOOD_ITEM');
+    expect(foodMut?.payload?.micronutrients?.vitaminDMcg).toBe(14);
+
+    const nlogMut = flat.find((m) => m.type === 'CREATE_NUTRITION_LOG');
+    expect(nlogMut?.payload?.micronutrientsConsumed?.vitaminDMcg).toBeCloseTo(21, 2);
+
+    const createHydMut = flat.find((m) => m.type === 'CREATE_HYDRATION_LOG');
+    expect(createHydMut?.payload?.clientSideId).toBe(activeHydration.clientSideId);
+    expect(createHydMut?.payload?.amountMl).toBe(500);
+    expect(createHydMut?.payload?.notes).toBe('Bicchierone mattino');
+
+    const delHydMut = flat.find(
+      (m) => m.type === 'DELETE_RECORD' && m.payload?.entityType === 'HYDRATION_LOG',
+    );
+    expect(delHydMut?.payload?.serverId).toBe('srv-hyd-del-1');
+    expect(delHydMut?.payload?.clientSideId).toBe('hyd-del-csid');
+
+    // Hydrated server hydration log and nutrition log micronutrients
+    const dayHydLogs = listHydrationLogsByDate('2026-12-14', db);
+    expect(dayHydLogs.some((h) => h.serverId === 'srv-hyd-pull-1' && h.amountMl === 750)).toBe(true);
+    expect(dayHydLogs.some((h) => h.id === activeHydration.id && h.syncStatus === 'SYNCED')).toBe(
+      true,
+    );
+
+    const dayNutritionLogs = listNutritionLogsByDate('2026-12-14', db);
+    const pulledMicroLog = dayNutritionLogs.find(
+      (l) => l.serverId === 'srv-nlog-pull-micro-1',
+    );
+    expect(pulledMicroLog?.micronutrientsConsumed?.vitaminB12Mcg).toBeCloseTo(3.2, 2);
+
+    // LWW protection on dailyWaterTargetMl when local PENDING setting is newer than pulled setting
+    updateLocalSettings(
+      { dailyWaterTargetMl: 3400 },
+      { syncStatus: 'PENDING', clientUpdatedAt: '2026-12-20T12:00:00.000Z' },
+      db,
+    );
+    useOfflineSyncStore.setState({ lastPulledAt: null });
+    await useOfflineSyncStore.getState().pullSyncChanges(db);
+    expect(getSettings(db).dailyWaterTargetMl).toBe(3400);
+
+    // Account switch cleanup deletes local_hydration_logs & resets dailyWaterTargetMl while preserving CREA seeds
+    await clearUserOwnedLocalData(db);
+    expect(listHydrationLogsByDate('2026-12-14', db)).toHaveLength(0);
+    expect(getSettings(db).dailyWaterTargetMl).toBeNull();
+    expect(listFoods(200, db).some((f) => f.source === 'CREA_INRAN')).toBe(true);
   });
 });

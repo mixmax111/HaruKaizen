@@ -309,8 +309,8 @@ export function markHydrationLogSynced(
      SET sync_status = 'SYNCED',
          server_id = COALESCE(?, server_id),
          updated_at = ?
-     WHERE id = ? OR client_side_id = ?`,
-    [serverId ?? null, now, idOrClientSideId, idOrClientSideId],
+     WHERE id = ? OR client_side_id = ? OR (server_id IS NOT NULL AND server_id = ?)`,
+    [serverId ?? null, now, idOrClientSideId, idOrClientSideId, idOrClientSideId],
   );
 }
 

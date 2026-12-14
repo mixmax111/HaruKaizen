@@ -57,6 +57,11 @@ import {
   upsertNutritionLogFromServer,
 } from '../db/repositories/nutritionLogRepository';
 import {
+  listUnsyncedHydrationLogs,
+  markHydrationLogSynced,
+  upsertHydrationLogFromServer,
+} from '../db/repositories/hydrationRepository';
+import {
   listUnsyncedWorkoutLogs,
   listUnsyncedWorkoutPlans,
   markWorkoutLogSynced,
@@ -164,6 +169,9 @@ function applySingleWinnerToSqlite(
     case 'CREATE_NUTRITION_LOG':
       upsertNutritionLogFromServer(winner, db);
       break;
+    case 'CREATE_HYDRATION_LOG':
+      upsertHydrationLogFromServer(winner, db);
+      break;
     case 'CREATE_WORKOUT_PLAN':
     case 'UPDATE_WORKOUT_PLAN':
       upsertWorkoutPlanFromServer(winner, db);
@@ -187,6 +195,7 @@ export type OfflineMutationType =
   | 'UPDATE_PROFILE'
   | 'CREATE_MEASUREMENT'
   | 'CREATE_NUTRITION_LOG'
+  | 'CREATE_HYDRATION_LOG'
   | 'CREATE_WORKOUT_LOG'
   | 'CREATE_WORKOUT_PLAN'
   | 'UPDATE_WORKOUT_PLAN'
@@ -228,6 +237,7 @@ export interface PulledSnapshot {
   foodItems: any[];
   recipes: any[];
   nutritionLogs: any[];
+  hydrationLogs?: any[];
   settings: Record<string, any> | null;
   userProfile?: Record<string, any> | null;
   progressMedia?: any[];
@@ -243,6 +253,7 @@ export interface PullSyncChangesPayload {
   foodItems?: any[];
   recipes?: any[];
   nutritionLogs?: any[];
+  hydrationLogs?: any[];
   settings?: Record<string, any> | null;
   userProfile?: Record<string, any> | null;
   progressMedia?: any[];
@@ -311,6 +322,7 @@ export function getMutationOrderWeight(type: OfflineMutationType): number {
     case 'TOGGLE_FAVORITE_FOOD':
       return 2;
     case 'CREATE_NUTRITION_LOG':
+    case 'CREATE_HYDRATION_LOG':
       return 3;
     case 'CREATE_WORKOUT_PLAN':
     case 'UPDATE_WORKOUT_PLAN':
@@ -372,6 +384,9 @@ function markLocalEntitySyncedByMutation(
     case 'CREATE_NUTRITION_LOG':
       markNutritionLogSynced(cid, serverId ?? null, db);
       break;
+    case 'CREATE_HYDRATION_LOG':
+      markHydrationLogSynced(cid, serverId ?? null, db);
+      break;
     case 'CREATE_WORKOUT_PLAN':
     case 'UPDATE_WORKOUT_PLAN':
       markWorkoutPlanSynced(cid, serverId ?? null, db);
@@ -385,6 +400,25 @@ function markLocalEntitySyncedByMutation(
     case 'CREATE_ADAPTIVE_CHECKIN':
       markAdaptiveCheckInSynced(cid, serverId ?? null, db);
       break;
+    case 'DELETE_RECORD': {
+      const entityType =
+        typeof mutation.payload?.entityType === 'string'
+          ? mutation.payload.entityType.trim().toUpperCase()
+          : '';
+      if (entityType === 'HYDRATION_LOG') {
+        const targetId =
+          (typeof mutation.payload?.clientSideId === 'string' &&
+            mutation.payload.clientSideId.trim()) ||
+          (typeof mutation.payload?.serverId === 'string' && mutation.payload.serverId.trim()) ||
+          cid;
+        markHydrationLogSynced(
+          targetId,
+          serverId ?? (typeof mutation.payload?.serverId === 'string' ? mutation.payload.serverId : null),
+          db,
+        );
+      }
+      break;
+    }
     default:
       break;
   }
@@ -455,6 +489,19 @@ function hydratePulledChangesToSqlite(
     if (Array.isArray(changes.nutritionLogs)) {
       for (const nLog of changes.nutritionLogs) {
         upsertNutritionLogFromServer(nLog, db);
+      }
+    }
+
+    if (Array.isArray(changes.hydrationLogs)) {
+      for (const hLog of changes.hydrationLogs) {
+        const res = upsertHydrationLogFromServer(hLog, db);
+        if (hLog && typeof hLog === 'object') {
+          if (hLog.deletedAt !== null && hLog.deletedAt !== undefined) {
+            extraDeleted++;
+          } else if (res) {
+            extraUpdated++;
+          }
+        }
       }
     }
 
@@ -914,6 +961,11 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           changes.nutritionLogs || [],
           isInitialPull,
         );
+        const hydrationLogsRes = mergeSnapshotCollection(
+          prev.hydrationLogs || [],
+          changes.hydrationLogs || [],
+          isInitialPull,
+        );
         const progressMediaRes = mergeSnapshotCollection(
           prev.progressMedia || [],
           changes.progressMedia || [],
@@ -968,6 +1020,7 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           foodItemsRes.updated +
           recipesRes.updated +
           nutritionLogsRes.updated +
+          hydrationLogsRes.updated +
           progressMediaRes.updated +
           favoriteFoodsRes.updated +
           adaptiveCheckInsRes.updated;
@@ -980,6 +1033,7 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           foodItemsRes.deleted +
           recipesRes.deleted +
           nutritionLogsRes.deleted +
+          hydrationLogsRes.deleted +
           progressMediaRes.deleted +
           favoriteFoodsRes.deleted +
           adaptiveCheckInsRes.deleted;
@@ -994,6 +1048,7 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           nutritionLogs: nutritionLogsRes.items,
           settings: nextSettings,
           ...(nextProfile !== null && nextProfile !== undefined ? { userProfile: nextProfile } : {}),
+          ...(hydrationLogsRes.items.length > 0 ? { hydrationLogs: hydrationLogsRes.items } : {}),
           ...(progressMediaRes.items.length > 0 ? { progressMedia: progressMediaRes.items } : {}),
           ...(favoriteFoodsRes.items.length > 0 ? { favoriteFoods: favoriteFoodsRes.items } : {}),
           ...(adaptiveCheckInsRes.items.length > 0
@@ -1245,6 +1300,7 @@ export async function mergeStandaloneToCloud(
           fat100g: food.fat100g,
           fiber100g: food.fiber100g,
           sodium100g: food.sodium100g,
+          ...(food.micronutrients ? { micronutrients: food.micronutrients } : {}),
           servingSizeG: food.servingSizeG,
           source: food.source,
           clientUpdatedAt: food.clientUpdatedAt || food.updatedAt,
@@ -1296,10 +1352,43 @@ export async function mergeStandaloneToCloud(
           carbsConsumed: nLog.carbsConsumed,
           fatConsumed: nLog.fatConsumed,
           fiberConsumed: nLog.fiberConsumed,
+          ...(nLog.micronutrientsConsumed
+            ? { micronutrientsConsumed: nLog.micronutrientsConsumed }
+            : {}),
           clientUpdatedAt: nLog.clientUpdatedAt || nLog.updatedAt,
         },
         cid,
       );
+    }
+
+    for (const hLog of listUnsyncedHydrationLogs(db)) {
+      const cid = hLog.clientSideId || hLog.id;
+      if (hLog.deletedAt) {
+        if (hLog.serverId || hLog.syncStatus === 'PENDING') {
+          await enqueueIfPresent(
+            'DELETE_RECORD',
+            {
+              entityType: 'HYDRATION_LOG',
+              ...(hLog.serverId ? { serverId: hLog.serverId } : {}),
+              clientSideId: cid,
+              clientUpdatedAt: hLog.clientUpdatedAt || hLog.updatedAt,
+            },
+            `delete-hydration-${cid}`,
+          );
+        }
+      } else {
+        await enqueueIfPresent(
+          'CREATE_HYDRATION_LOG',
+          {
+            clientSideId: cid,
+            amountMl: hLog.amountMl,
+            loggedAt: hLog.loggedAt,
+            ...(hLog.notes ? { notes: hLog.notes } : {}),
+            clientUpdatedAt: hLog.clientUpdatedAt || hLog.updatedAt,
+          },
+          cid,
+        );
+      }
     }
 
     for (const plan of listUnsyncedWorkoutPlans(db)) {
@@ -1463,13 +1552,16 @@ export async function clearUserOwnedLocalData(dbOverride?: SQLiteExecutor): Prom
       db.runSync(`DELETE FROM local_workout_day_exercises`);
       db.runSync(`DELETE FROM local_workout_days`);
       db.runSync(`DELETE FROM local_workout_plans`);
+      db.runSync(`DELETE FROM local_hydration_logs`);
       db.runSync(`DELETE FROM local_nutrition_logs`);
       db.runSync(`DELETE FROM local_recipe_ingredients`);
       db.runSync(`DELETE FROM local_recipes`);
       db.runSync(`DELETE FROM local_measurements`);
       db.runSync(`DELETE FROM local_profile`);
       db.runSync(`DELETE FROM local_meal_slots WHERE id NOT LIKE 'seed-slot-%'`);
-      db.runSync(`DELETE FROM local_food_items WHERE id NOT LIKE 'seed-food-%'`);
+      db.runSync(
+        `DELETE FROM local_food_items WHERE id NOT LIKE 'seed-food-%' AND id NOT LIKE 'crea-%'`,
+      );
       db.runSync(`DELETE FROM outbox_mutations`);
       db.runSync(`DELETE FROM sync_state`);
       db.runSync(
@@ -1478,6 +1570,7 @@ export async function clearUserOwnedLocalData(dbOverride?: SQLiteExecutor): Prom
              paired_email = NULL,
              user_id = NULL,
              target_mode_settings_json = NULL,
+             daily_water_target_ml = NULL,
              sync_status = 'LOCAL_ONLY',
              client_updated_at = NULL`,
       );

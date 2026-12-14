@@ -9,15 +9,20 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  Linking,
   Platform,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle, Path } from 'react-native-svg';
 import {
+  CREA_CATALOG_ATTRIBUTION,
   DEFAULT_TARGET_MODE_SETTINGS,
+  DailyMicronutrientItemSummary,
+  DailyMicronutrientSummary,
   DayType,
   DayTypeSource,
+  HYDRATION_QUICK_PRESETS_ML,
   TargetModeSettings,
   normalizeTargetModeSettings,
 } from '@harukaizen/shared';
@@ -60,12 +65,20 @@ import {
   upsertNutritionLogFromServer,
 } from '../../src/db/repositories/nutritionLogRepository';
 import {
+  DailyHydrationSummaryResult,
+  LocalHydrationLogRecord,
+  createHydrationLog,
+  softDeleteHydrationLog,
+  upsertHydrationLogFromServer,
+} from '../../src/db/repositories/hydrationRepository';
+import {
   listRecipes,
   logRecipeServings,
   softDeleteRecipe,
   upsertRecipeFromServer,
 } from '../../src/db/repositories/recipeRepository';
 import {
+  UpdateLocalSettingsInput,
   buildSettingsSyncPayload,
   getSettings,
   updateLocalSettings,
@@ -76,7 +89,7 @@ import { scheduleMealReminder } from '../../src/services/notificationService';
 import { searchFoodsDirect, syncOffFoodDeltaToBackend } from '../../src/services/openFoodFactsDirect';
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
 import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
-import { CameraIcon, CopyIcon, FlameIcon, StarIcon } from '../../src/components/ZenIcons';
+import { CameraIcon, CopyIcon, FlameIcon, LeafIcon, StarIcon } from '../../src/components/ZenIcons';
 
 const RECENT_FOODS_KEY = '@harukaizen:recent_scanned_foods';
 const MAX_RECENT_FOODS = 15;
@@ -171,6 +184,26 @@ function BellIcon({ color, size = 18 }: { color: string; size?: number }) {
   );
 }
 
+function WaterDropIcon({ color, size = 18 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 3.2C12 3.2 6.2 10.2 6.2 14.5C6.2 17.7033 8.79675 20.3 12 20.3C15.2033 20.3 17.8 17.7033 17.8 14.5C17.8 10.2 12 3.2 12 3.2Z"
+        stroke={color}
+        strokeWidth={1.85}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M9.6 14.8C9.6 16.2 10.6 17.3 12 17.5"
+        stroke={color}
+        strokeWidth={1.75}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
 function matchMealSlotId(
   mealType: LoggedFoodItem['mealType'],
   slots: MealSlotOption[]
@@ -191,10 +224,12 @@ function matchMealSlotId(
 
 export default function NutritionScreen() {
   const colors = useThemeColors();
+  const experienceMode = useExperienceModeStore((state) => state.experienceMode);
   const isAdvanced = useExperienceModeStore((state) => state.isAdvanced);
   const styles = useMemo(() => createStyles(colors), [colors]);
   const appMode = useAuthStore((state) => state.appMode);
   const isStandalone = appMode === 'STANDALONE';
+  const isCloudPaired = appMode === 'CLOUD_PAIRED';
 
   const [activeSegment, setActiveSegment] = useState<'DIARY' | 'RECIPES'>('DIARY');
 
@@ -225,6 +260,12 @@ export default function NutritionScreen() {
   const [targetModeSettings, setTargetModeSettings] = useState<TargetModeSettings>(
     DEFAULT_TARGET_MODE_SETTINGS,
   );
+  const [dailyWaterTargetMl, setDailyWaterTargetMl] = useState<number | null>(null);
+  const [hydrationSummary, setHydrationSummary] = useState<DailyHydrationSummaryResult | null>(null);
+  const [micronutrientsSummary, setMicronutrientsSummary] =
+    useState<DailyMicronutrientSummary | null>(null);
+  const [microFilterTab, setMicroFilterTab] = useState<'ALL' | 'VITAMIN' | 'MINERAL'>('ALL');
+  const [isHydrationMutating, setIsHydrationMutating] = useState(false);
   const [isRespondingAdaptive, setIsRespondingAdaptive] = useState(false);
   const [loggedItems, setLoggedItems] = useState<LoggedFoodItem[]>([]);
   const [mealSlots, setMealSlots] = useState<MealSlotOption[]>([]);
@@ -268,6 +309,8 @@ export default function NutritionScreen() {
         calorieDeltaKcal: Number(summary.calorieDeltaKcal ?? summary.targets.calorieDeltaKcal ?? 0),
         carbDeltaG: Number(summary.carbDeltaG ?? summary.targets.carbDeltaG ?? 0),
       });
+      setHydrationSummary(summary.hydration);
+      setMicronutrientsSummary(summary.micronutrients);
 
       const allLocalLogs = [
         ...summary.mealSlots.flatMap((slot) => slot.logs),
@@ -300,6 +343,7 @@ export default function NutritionScreen() {
 
       const localSettings = getSettings();
       setTargetModeSettings(normalizeTargetModeSettings(localSettings.targetModeSettings));
+      setDailyWaterTargetMl(localSettings.dailyWaterTargetMl ?? null);
       setAdaptiveState(getLocalAdaptiveTdeeState(14));
     } catch (err) {
       console.warn('[Nutrition] Errore caricamento SQLite summary:', err);
@@ -340,6 +384,19 @@ export default function NutritionScreen() {
       }
 
       const apiSummary = summaryRes.data?.data || summaryRes.data;
+      if (Array.isArray(apiSummary?.hydration?.entries) && isDatabaseInitialized()) {
+        for (const hEntry of apiSummary.hydration.entries) {
+          upsertHydrationLogFromServer(hEntry);
+        }
+        refreshLocalDiaryAndTargets();
+      } else if (apiSummary?.hydration && !isDatabaseInitialized()) {
+        setHydrationSummary(apiSummary.hydration as DailyHydrationSummaryResult);
+      }
+
+      if (apiSummary?.micronutrients && !isDatabaseInitialized()) {
+        setMicronutrientsSummary(apiSummary.micronutrients as DailyMicronutrientSummary);
+      }
+
       if (apiSummary?.targets) {
         setNutritionTargets((prev) => ({
           ...prev,
@@ -533,8 +590,11 @@ export default function NutritionScreen() {
     setIsSearching(true);
     setSearchError(null);
     try {
-      // 0. Catalogo locale SQLite FTS5 istantaneo (include alimenti seed e scansionati)
+      // 0. Catalogo locale SQLite FTS5 istantaneo (include alimenti CREA/INRAN, seed e scansionati)
       const localItems = isDatabaseInitialized() ? searchFoods(trimmed, 20) : [];
+      if (localItems.length > 0 && seq === searchSeqRef.current) {
+        setSearchResults(localItems);
+      }
 
       // 1. Query diretta a Open Food Facts dal dispositivo
       const directItems = await searchFoodsDirect(trimmed).catch(() => []);
@@ -638,10 +698,11 @@ export default function NutritionScreen() {
     }
 
     const matchedSlotId = matchMealSlotId(selectedMealType, mealSlots);
+    let createdLocalLog: ReturnType<typeof createNutritionLog> | null = null;
 
     if (isDatabaseInitialized()) {
       try {
-        createNutritionLog({
+        createdLocalLog = createNutritionLog({
           id: clientSyncId,
           clientSideId: clientSyncId,
           foodItemId: resolvedFoodItemId ?? offlineFoodClientSideId ?? null,
@@ -678,6 +739,9 @@ export default function NutritionScreen() {
 
     if (calculatedFiber !== undefined) {
       serverPayload.fiberConsumed = calculatedFiber;
+    }
+    if (createdLocalLog?.micronutrientsConsumed) {
+      serverPayload.micronutrientsConsumed = createdLocalLog.micronutrientsConsumed;
     }
     if (matchedSlotId) {
       serverPayload.mealSlotId = matchedSlotId;
@@ -1083,6 +1147,9 @@ export default function NutritionScreen() {
         if (log.fiberConsumed !== null && log.fiberConsumed !== undefined) {
           payload.fiberConsumed = log.fiberConsumed;
         }
+        if (log.micronutrientsConsumed) {
+          payload.micronutrientsConsumed = log.micronutrientsConsumed;
+        }
         if (log.mealSlotId) payload.mealSlotId = log.mealSlotId;
         if (log.foodItemId) payload.foodItemId = log.foodItemId;
         if (log.recipeId) payload.recipeId = log.recipeId;
@@ -1215,8 +1282,9 @@ export default function NutritionScreen() {
           ? Number((pick.fiberPer100g * factor).toFixed(1))
           : undefined;
 
+      let createdLocalLog: ReturnType<typeof createNutritionLog> | null = null;
       if (isDatabaseInitialized()) {
-        createNutritionLog({
+        createdLocalLog = createNutritionLog({
           id: clientSyncId,
           clientSideId: clientSyncId,
           foodItemId: pick.foodItemId ?? null,
@@ -1249,6 +1317,9 @@ export default function NutritionScreen() {
           fatConsumed,
         };
         if (fiberConsumed !== undefined) serverPayload.fiberConsumed = fiberConsumed;
+        if (createdLocalLog?.micronutrientsConsumed) {
+          serverPayload.micronutrientsConsumed = createdLocalLog.micronutrientsConsumed;
+        }
         if (matchedSlotId) serverPayload.mealSlotId = matchedSlotId;
         if (pick.foodItemId) {
           serverPayload.foodItemId = pick.foodItemId;
@@ -1422,29 +1493,134 @@ export default function NutritionScreen() {
   );
 
   const handleSaveTargetModeSettings = useCallback(
-    async (nextSettings: TargetModeSettings) => {
+    async (nextSettings: TargetModeSettings, nextDailyWaterTargetMl?: number | null) => {
       if (!isDatabaseInitialized()) return;
-      const updated = updateLocalSettings(
-        { targetModeSettings: nextSettings },
-        { syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING' },
-      );
-      if (!isStandalone) {
+      const patch: UpdateLocalSettingsInput = { targetModeSettings: nextSettings };
+      if (nextDailyWaterTargetMl !== undefined) {
+        patch.dailyWaterTargetMl = nextDailyWaterTargetMl;
+      }
+      const updated = updateLocalSettings(patch, {
+        syncStatus: isCloudPaired ? 'PENDING' : 'LOCAL_ONLY',
+      });
+      if (isCloudPaired) {
         const settingsPayload = buildSettingsSyncPayload(updated);
         if (settingsPayload) {
           await useOfflineSyncStore
             .getState()
-            .enqueueMutation(
-              'UPDATE_SETTINGS',
-              settingsPayload,
-              generateClientSideId(),
-            );
+            .enqueueMutation('UPDATE_SETTINGS', settingsPayload, generateClientSideId());
         }
       }
       refreshLocalDiaryAndTargets();
-      showQuickToast('Impostazioni giorni aggiornate');
+      showQuickToast(
+        nextDailyWaterTargetMl !== undefined
+          ? 'Impostazioni target e idratazione aggiornate'
+          : 'Impostazioni giorni aggiornate',
+      );
     },
-    [isStandalone, refreshLocalDiaryAndTargets, showQuickToast],
+    [isCloudPaired, refreshLocalDiaryAndTargets, showQuickToast],
   );
+
+  const latestHydrationEntry = useMemo<LocalHydrationLogRecord | null>(() => {
+    const entries = hydrationSummary?.logs ?? [];
+    if (entries.length === 0) return null;
+    let latest = entries[entries.length - 1];
+    let latestTs = new Date(latest.createdAt || latest.loggedAt).getTime();
+    for (let i = entries.length - 2; i >= 0; i -= 1) {
+      const candidate = entries[i];
+      const ts = new Date(candidate.createdAt || candidate.loggedAt).getTime();
+      if (Number.isFinite(ts) && (!Number.isFinite(latestTs) || ts > latestTs)) {
+        latest = candidate;
+        latestTs = ts;
+      }
+    }
+    return latest;
+  }, [hydrationSummary?.logs]);
+
+  const handleQuickAddWater = useCallback(
+    async (amountMl: number) => {
+      if (!isDatabaseInitialized() || isHydrationMutating) return;
+      setIsHydrationMutating(true);
+      void hapticFeedback.light();
+      try {
+        const nowIso = new Date().toISOString();
+        const created = createHydrationLog(
+          {
+            amountMl,
+            loggedAt: nowIso,
+            syncStatus: isCloudPaired ? 'PENDING' : 'LOCAL_ONLY',
+          },
+          undefined,
+          { enqueueSync: isCloudPaired },
+        );
+        if (isCloudPaired) {
+          const cid = created.clientSideId || created.id;
+          await useOfflineSyncStore.getState().enqueueMutation(
+            'CREATE_HYDRATION_LOG',
+            {
+              clientSideId: cid,
+              amountMl: created.amountMl,
+              loggedAt: created.loggedAt,
+              ...(created.notes ? { notes: created.notes } : {}),
+              clientUpdatedAt: created.clientUpdatedAt || created.updatedAt,
+            },
+            cid,
+          );
+        }
+        refreshLocalDiaryAndTargets();
+        void hapticFeedback.success();
+        showQuickToast(`+${amountMl} ml di acqua registrati`);
+      } catch (err) {
+        console.warn('[Nutrition] Errore registrazione idratazione:', err);
+        Alert.alert('Errore', "Impossibile registrare l'idratazione.");
+      } finally {
+        setIsHydrationMutating(false);
+      }
+    },
+    [isCloudPaired, isHydrationMutating, refreshLocalDiaryAndTargets, showQuickToast],
+  );
+
+  const handleDeleteHydrationEntry = useCallback(
+    async (entry: LocalHydrationLogRecord) => {
+      if (!isDatabaseInitialized() || isHydrationMutating) return;
+      setIsHydrationMutating(true);
+      void hapticFeedback.light();
+      try {
+        const deleted = softDeleteHydrationLog(entry.id, undefined, {
+          enqueueSync: isCloudPaired,
+        });
+        if (deleted && isCloudPaired) {
+          const cid = deleted.clientSideId || deleted.id;
+          const mutationId = `delete-hydration-${cid}`;
+          await useOfflineSyncStore.getState().enqueueMutation(
+            'DELETE_RECORD',
+            {
+              entityType: 'HYDRATION_LOG',
+              ...(deleted.serverId ? { serverId: deleted.serverId } : {}),
+              clientSideId: cid,
+              clientUpdatedAt: deleted.clientUpdatedAt || deleted.updatedAt,
+            },
+            mutationId,
+          );
+        }
+        refreshLocalDiaryAndTargets();
+        showQuickToast(`Rimossi ${entry.amountMl} ml di acqua`);
+      } catch (err) {
+        console.warn('[Nutrition] Errore rimozione idratazione:', err);
+        Alert.alert('Errore', "Impossibile annullare l'ultima registrazione di idratazione.");
+      } finally {
+        setIsHydrationMutating(false);
+      }
+    },
+    [isCloudPaired, isHydrationMutating, refreshLocalDiaryAndTargets, showQuickToast],
+  );
+
+  const { vitaminItems, mineralItems } = useMemo(() => {
+    const all = micronutrientsSummary?.items ?? [];
+    return {
+      vitaminItems: all.filter((item) => item.group === 'VITAMIN'),
+      mineralItems: all.filter((item) => item.group === 'MINERAL'),
+    };
+  }, [micronutrientsSummary?.items]);
 
   const handleQuickToggleTodayDayType = useCallback(() => {
     void hapticFeedback.light();
@@ -1846,6 +2022,95 @@ export default function NutritionScreen() {
               </View>
             )}
 
+            {/* Idratazione Soft & Zen Card */}
+            <View style={styles.hydrationCard} testID="hydration-card">
+              <View style={styles.hydrationHeaderRow}>
+                <View style={styles.hydrationTitleGroup}>
+                  <View style={styles.hydrationIconCircle}>
+                    <WaterDropIcon color={colors.secondary} size={18} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.hydrationTitleLine}>
+                      <Text style={styles.hydrationTitle}>Idratazione</Text>
+                      <View style={styles.hydrationSourcePill}>
+                        <Text style={styles.hydrationSourcePillText}>
+                          {dailyWaterTargetMl !== null ? 'Personalizzato' : 'Auto · 35 ml/kg'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.hydrationSubtitle}>
+                      {(hydrationSummary?.percentComplete ?? 0) >= 100
+                        ? 'Obiettivo idrico quotidiano raggiunto'
+                        : `Ancora ${Math.max(0, hydrationSummary?.remainingMl ?? (dailyWaterTargetMl ?? 2500))} ml al target`}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.hydrationAmountRight}>
+                  <Text style={styles.hydrationTotalValue}>
+                    {hydrationSummary?.totalMl ?? 0}
+                    <Text style={styles.hydrationTargetSuffix}>
+                      {' '}
+                      / {hydrationSummary?.targetMl ?? (dailyWaterTargetMl ?? 2500)} ml
+                    </Text>
+                  </Text>
+                  <Text style={styles.hydrationPercentText}>
+                    {Math.min(999, Math.round(hydrationSummary?.percentComplete ?? 0))}%
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.hydrationProgressTrack}>
+                <View
+                  style={[
+                    styles.hydrationProgressFill,
+                    {
+                      width: `${Math.min(100, Math.max(0, hydrationSummary?.percentComplete ?? 0))}%`,
+                      backgroundColor:
+                        (hydrationSummary?.percentComplete ?? 0) >= 100
+                          ? colors.primary
+                          : colors.secondary,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.hydrationActionsRow}>
+                {HYDRATION_QUICK_PRESETS_ML.map((presetMl) => (
+                  <TouchableOpacity
+                    key={presetMl}
+                    style={[
+                      styles.hydrationQuickBtn,
+                      isHydrationMutating && styles.hydrationBtnDisabled,
+                    ]}
+                    onPress={() => void handleQuickAddWater(presetMl)}
+                    disabled={isHydrationMutating}
+                    activeOpacity={0.8}
+                    accessibilityLabel={`Aggiungi ${presetMl} ml di acqua`}
+                  >
+                    <Text style={styles.hydrationQuickBtnText}>+{presetMl} ml</Text>
+                  </TouchableOpacity>
+                ))}
+
+                {latestHydrationEntry ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.hydrationUndoBtn,
+                      isHydrationMutating && styles.hydrationBtnDisabled,
+                    ]}
+                    onPress={() => void handleDeleteHydrationEntry(latestHydrationEntry)}
+                    disabled={isHydrationMutating}
+                    activeOpacity={0.8}
+                    accessibilityLabel={`Annulla ultima registrazione di ${latestHydrationEntry.amountMl} ml`}
+                  >
+                    <Text style={styles.hydrationUndoBtnText}>
+                      Annulla {latestHydrationEntry.amountMl} ml
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </View>
+
             {/* TDEE Adattivo V2 Card */}
             {adaptiveState && (
               <View style={styles.adaptiveCard}>
@@ -2199,6 +2464,191 @@ export default function NutritionScreen() {
                 );
               })
             )}
+
+            {/* Micronutrienti (18 Chiave) — Strict Progressive Disclosure (ONLY ADVANCED) */}
+            {experienceMode === 'ADVANCED' && isAdvanced && micronutrientsSummary ? (
+              <View style={styles.microCard} testID="micronutrients-advanced-card">
+                <View style={styles.microHeaderRow}>
+                  <View style={styles.microTitleGroup}>
+                    <View style={styles.microIconCircle}>
+                      <LeafIcon color={colors.primary} size={18} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.microTitle}>Micronutrienti (18 Chiave)</Text>
+                      <Text style={styles.microSubtitle}>
+                        Vitamine ({vitaminItems.length}) · Minerali ({mineralItems.length})
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.microCompletenessPill,
+                      micronutrientsSummary.isPartial
+                        ? styles.microCompletenessPartial
+                        : styles.microCompletenessFull,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.microCompletenessPillText,
+                        {
+                          color: micronutrientsSummary.isPartial
+                            ? colors.secondary
+                            : colors.primary,
+                        },
+                      ]}
+                    >
+                      {micronutrientsSummary.completenessPct}% dati
+                    </Text>
+                  </View>
+                </View>
+
+                {micronutrientsSummary.totalLogsCount > 0 && micronutrientsSummary.isPartial ? (
+                  <View style={styles.microPartialBanner}>
+                    <Text style={styles.microPartialBannerText}>
+                      Copertura parziale: {micronutrientsSummary.trackedLogsCount}/
+                      {micronutrientsSummary.totalLogsCount} alimenti odierni contengono valori
+                      vitaminici/minerali completi.
+                    </Text>
+                  </View>
+                ) : micronutrientsSummary.totalLogsCount === 0 ? (
+                  <Text style={styles.microEmptyHint}>
+                    Registra alimenti CREA Italia o certificati per monitorare vitamine e minerali.
+                  </Text>
+                ) : null}
+
+                <View style={styles.microTabsRow}>
+                  {(
+                    [
+                      { key: 'ALL', label: `Tutti (${micronutrientsSummary.items.length})` },
+                      { key: 'VITAMIN', label: `Vitamine (${vitaminItems.length})` },
+                      { key: 'MINERAL', label: `Minerali (${mineralItems.length})` },
+                    ] as const
+                  ).map((tab) => {
+                    const active = microFilterTab === tab.key;
+                    return (
+                      <TouchableOpacity
+                        key={tab.key}
+                        style={[styles.microTabBtn, active && styles.microTabBtnActive]}
+                        onPress={() => {
+                          void hapticFeedback.light();
+                          setMicroFilterTab(tab.key);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[styles.microTabText, active && styles.microTabTextActive]}
+                        >
+                          {tab.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {[
+                  ...(microFilterTab === 'ALL' || microFilterTab === 'VITAMIN'
+                    ? [{ title: `Vitamine (${vitaminItems.length})`, items: vitaminItems }]
+                    : []),
+                  ...(microFilterTab === 'ALL' || microFilterTab === 'MINERAL'
+                    ? [{ title: `Minerali (${mineralItems.length})`, items: mineralItems }]
+                    : []),
+                ].map((section) => (
+                  <View key={section.title} style={styles.microSectionBlock}>
+                    <Text style={styles.microSectionTitle}>{section.title}</Text>
+                    <View style={styles.microRowsList}>
+                      {section.items.map((item: DailyMicronutrientItemSummary) => {
+                        const isSodiumExcess =
+                          item.isUpperLimit &&
+                          (item.status === 'LIMIT_EXCEEDED' || item.percentOfRdi > 100);
+                        const isSodiumApproaching =
+                          item.isUpperLimit && !isSodiumExcess && item.percentOfRdi >= 80;
+                        const barFillColor = isSodiumExcess
+                          ? colors.danger
+                          : isSodiumApproaching
+                            ? colors.warning
+                            : item.status === 'OPTIMAL' || item.status === 'ON_TRACK'
+                              ? colors.primary
+                              : colors.tertiary;
+                        const formattedTotal =
+                          item.total >= 100
+                            ? Math.round(item.total)
+                            : Number(item.total.toFixed(1));
+
+                        return (
+                          <View
+                            key={item.key}
+                            style={[
+                              styles.microRowCard,
+                              isSodiumExcess && styles.microRowWarningCard,
+                            ]}
+                          >
+                            <View style={styles.microRowTop}>
+                              <View style={styles.microRowLabelWrap}>
+                                <Text
+                                  style={[
+                                    styles.microRowLabel,
+                                    isSodiumExcess && { color: colors.danger },
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {item.labelIt}
+                                </Text>
+                                {isSodiumExcess ? (
+                                  <View style={styles.microWarningBadge}>
+                                    <Text style={styles.microWarningBadgeText}>
+                                      Sodio oltre limite
+                                    </Text>
+                                  </View>
+                                ) : item.isUpperLimit ? (
+                                  <Text style={styles.microUpperLimitTag}>max</Text>
+                                ) : null}
+                              </View>
+                              <Text
+                                style={[
+                                  styles.microRowValue,
+                                  isSodiumExcess && { color: colors.danger },
+                                ]}
+                              >
+                                {formattedTotal} / {item.target} {item.unit}{' '}
+                                <Text style={styles.microRowPercent}>
+                                  ({Math.min(999, Math.round(item.percentOfRdi))}%)
+                                </Text>
+                              </Text>
+                            </View>
+                            <View style={styles.microBarTrack}>
+                              <View
+                                style={[
+                                  styles.microBarFill,
+                                  {
+                                    width: `${Math.min(100, Math.max(0, item.percentOfRdi))}%`,
+                                    backgroundColor: barFillColor,
+                                  },
+                                ]}
+                              />
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+
+                <View style={styles.microFooter}>
+                  <Text style={styles.microAttributionText}>
+                    {CREA_CATALOG_ATTRIBUTION.datasetTitle} ·{' '}
+                    {CREA_CATALOG_ATTRIBUTION.organization} ({CREA_CATALOG_ATTRIBUTION.licenseSummary})
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => void Linking.openURL(CREA_CATALOG_ATTRIBUTION.url)}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.microAttributionLink}>Fonte CREA-AlimentiNUT</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
           </>
         ) : (
           /* Vista Ricette */
@@ -2555,9 +3005,23 @@ export default function NutritionScreen() {
                         </Text>
                       ) : null}
                       <View style={styles.sourceBadgeRow}>
-                        <View style={styles.sourceBadgePill}>
-                          <Text style={styles.sourceBadgeText}>
-                            {item.source || 'Catalogo'}
+                        <View
+                          style={[
+                            styles.sourceBadgePill,
+                            item.source === 'CREA_INRAN' && styles.creaBadgePill,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.sourceBadgeText,
+                              item.source === 'CREA_INRAN' && styles.creaBadgeText,
+                            ]}
+                          >
+                            {item.source === 'CREA_INRAN'
+                              ? 'CREA Italia'
+                              : item.source === 'CERTIFIED_SEED'
+                                ? 'Certificato'
+                                : item.source || 'Catalogo'}
                           </Text>
                         </View>
                         {item.barcode ? (
@@ -2784,6 +3248,7 @@ export default function NutritionScreen() {
         visible={isDayTypeModalOpen}
         onClose={() => setIsDayTypeModalOpen(false)}
         settings={targetModeSettings}
+        dailyWaterTargetMl={dailyWaterTargetMl}
         todayIsoWeekday={todayIsoWeekday}
         hasWorkoutLogToday={
           nutritionTargets.dayTypeSource === 'WORKOUT_LOG' &&
@@ -4041,6 +4506,344 @@ const createStyles = (colors: ThemeColors) =>
     },
     copyMealAction: {
       fontSize: 13,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    creaBadgePill: {
+      backgroundColor: colors.secondaryContainer,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    creaBadgeText: {
+      color: colors.secondary,
+    },
+    hydrationCard: {
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      padding: 16,
+      marginBottom: 18,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      gap: 12,
+    },
+    hydrationHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: 12,
+    },
+    hydrationTitleGroup: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    hydrationIconCircle: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.secondaryContainer,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    hydrationTitleLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexWrap: 'wrap',
+    },
+    hydrationTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    hydrationSourcePill: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 999,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+    },
+    hydrationSourcePillText: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    hydrationSubtitle: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 2,
+    },
+    hydrationAmountRight: {
+      alignItems: 'flex-end',
+    },
+    hydrationTotalValue: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.text,
+      fontVariant: ['tabular-nums'],
+    },
+    hydrationTargetSuffix: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    hydrationPercentText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.secondary,
+      marginTop: 1,
+      fontVariant: ['tabular-nums'],
+    },
+    hydrationProgressTrack: {
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: colors.surface,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    hydrationProgressFill: {
+      height: '100%',
+      borderRadius: 999,
+    },
+    hydrationActionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      alignItems: 'center',
+    },
+    hydrationQuickBtn: {
+      backgroundColor: colors.secondaryContainer,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 999,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    hydrationQuickBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.secondary,
+      fontVariant: ['tabular-nums'],
+    },
+    hydrationUndoBtn: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 999,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      marginLeft: 'auto',
+    },
+    hydrationUndoBtnText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+      fontVariant: ['tabular-nums'],
+    },
+    hydrationBtnDisabled: {
+      opacity: 0.55,
+    },
+    microCard: {
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      padding: 16,
+      marginTop: 14,
+      marginBottom: 18,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      gap: 12,
+    },
+    microHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    microTitleGroup: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    microIconCircle: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    microTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    microSubtitle: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 1,
+    },
+    microCompletenessPill: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    microCompletenessPartial: {
+      backgroundColor: colors.secondaryContainer,
+      borderColor: colors.cardBorder,
+    },
+    microCompletenessFull: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+    },
+    microCompletenessPillText: {
+      fontSize: 10,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    microPartialBanner: {
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+    },
+    microPartialBannerText: {
+      fontSize: 11,
+      lineHeight: 16,
+      color: colors.textMuted,
+    },
+    microEmptyHint: {
+      fontSize: 12,
+      color: colors.textMuted,
+      lineHeight: 17,
+    },
+    microTabsRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    microTabBtn: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 10,
+      paddingVertical: 7,
+      alignItems: 'center',
+    },
+    microTabBtnActive: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+    },
+    microTabText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    microTabTextActive: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    microSectionBlock: {
+      gap: 6,
+    },
+    microSectionTitle: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textMuted,
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+    },
+    microRowsList: {
+      gap: 8,
+    },
+    microRowCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 6,
+    },
+    microRowWarningCard: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.danger,
+    },
+    microRowTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    microRowLabelWrap: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    microRowLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.text,
+      flexShrink: 1,
+    },
+    microWarningBadge: {
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.danger,
+      borderRadius: 999,
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+    },
+    microWarningBadgeText: {
+      fontSize: 9,
+      fontWeight: '700',
+      color: colors.danger,
+    },
+    microUpperLimitTag: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textDim,
+    },
+    microRowValue: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.text,
+      fontVariant: ['tabular-nums'],
+    },
+    microRowPercent: {
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    microBarTrack: {
+      height: 5,
+      borderRadius: 999,
+      backgroundColor: colors.card,
+      overflow: 'hidden',
+    },
+    microBarFill: {
+      height: '100%',
+      borderRadius: 999,
+    },
+    microFooter: {
+      borderTopWidth: 1,
+      borderTopColor: colors.cardBorder,
+      paddingTop: 10,
+      gap: 4,
+    },
+    microAttributionText: {
+      fontSize: 10,
+      lineHeight: 14,
+      color: colors.textDim,
+    },
+    microAttributionLink: {
+      fontSize: 11,
       fontWeight: '700',
       color: colors.primary,
     },

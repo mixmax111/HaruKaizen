@@ -22,6 +22,9 @@ describe('UsersService', () => {
       nutritionLog: {
         findMany: vi.fn().mockResolvedValue([]),
       },
+      hydrationLog: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
       mealSlot: {
         findMany: vi.fn().mockResolvedValue([]),
       },
@@ -71,6 +74,7 @@ describe('UsersService', () => {
           select: expect.objectContaining({
             experienceMode: true,
             targetModeSettings: true,
+            dailyWaterTargetMl: true,
           }),
         },
       },
@@ -79,7 +83,7 @@ describe('UsersService', () => {
     expect(result.userSettings?.experienceMode).toBe(ExperienceMode.SIMPLE);
   });
 
-  it('exportData explicitly selects experienceMode and includes favoriteFoods & adaptiveCheckIns', async () => {
+  it('exportData explicitly selects experienceMode and includes favoriteFoods, adaptiveCheckIns, and hydrationLogs', async () => {
     // First call from verifyPasswordOrThrow (no passwordHash => OAuth/local skip)
     mockPrisma.user.findUnique
       .mockResolvedValueOnce({ passwordHash: null, authProvider: 'google' })
@@ -94,7 +98,11 @@ describe('UsersService', () => {
       experienceMode: ExperienceMode.ADVANCED,
       isDarkMode: false,
       targetModeSettings: { dayTypeCyclingEnabled: true },
+      dailyWaterTargetMl: 3000,
     });
+    mockPrisma.hydrationLog.findMany.mockResolvedValueOnce([
+      { id: 'hyd-1', amountMl: 500 },
+    ]);
     mockPrisma.userFavoriteFood.findMany.mockResolvedValueOnce([
       { id: 'fav-1', foodItemId: 'food-1' },
     ]);
@@ -109,9 +117,12 @@ describe('UsersService', () => {
       select: expect.objectContaining({
         experienceMode: true,
         targetModeSettings: true,
+        dailyWaterTargetMl: true,
       }),
     });
     expect(exported.settings?.experienceMode).toBe(ExperienceMode.ADVANCED);
+    expect(exported.settings?.dailyWaterTargetMl).toBe(3000);
+    expect(exported.hydrationLogs).toHaveLength(1);
     expect(exported.favoriteFoods).toHaveLength(1);
     expect(exported.adaptiveCheckIns).toHaveLength(1);
   });

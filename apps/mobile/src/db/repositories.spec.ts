@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MutationType } from '@harukaizen/shared';
+import { MICRONUTRIENT_KEYS, MutationType } from '@harukaizen/shared';
 import { getTestFileSystemMap, resetTestStorage } from '../../test/setup';
 import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
 import { initializeDatabase, resetDatabaseForTests, type SQLiteExecutor } from './client';
@@ -10,7 +10,13 @@ import {
   listMeasurements,
   listUnsyncedMeasurements,
 } from './repositories/measurementRepository';
-import { upsertFoodItem } from './repositories/foodRepository';
+import { getFoodById, upsertFoodItem } from './repositories/foodRepository';
+import {
+  createHydrationLog,
+  getDailyHydrationSummary,
+  listHydrationLogsByDate,
+  softDeleteHydrationLog,
+} from './repositories/hydrationRepository';
 import {
   isFavoriteFood,
   listFavoriteFoods,
@@ -607,5 +613,222 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
 
     expect(workoutSummary.targets.calories).toBeGreaterThan(restSummary.targets.calories);
     expect(workoutSummary.targets.carbsG).toBeGreaterThan(restSummary.targets.carbsG);
+  });
+
+  it('supports hydrationRepository CRUD, target calculation (auto + workout vs custom), soft delete & daily summary', () => {
+    setAppMode('CLOUD_PAIRED', { pairedUserId: 'usr-hyd', pairedEmail: 'hyd@harukaizen.it' }, db);
+    upsertLocalProfile(
+      {
+        heightCm: 180,
+        sex: 'M',
+        birthDate: '1993-04-12',
+      },
+      db,
+    );
+
+    const day = '2026-12-14';
+    addMeasurement(
+      {
+        recordedAt: `${day}T07:00:00.000Z`,
+        weightKg: 80,
+      },
+      db,
+    );
+
+    // Auto target without workout: 80 * 35 = 2800 ml
+    const initial = getDailyHydrationSummary(day, db);
+    expect(initial.totalMl).toBe(0);
+    expect(initial.targetMl).toBe(2800);
+
+    // Adding a 60 min workout boosts hydration target (+500 ml)
+    createWorkoutLog(
+      {
+        dayNameSnapshot: 'Leg Day',
+        date: `${day}T10:00:00.000Z`,
+        durationMinutes: 60,
+        exercises: [],
+      },
+      db,
+    );
+    const withWorkout = getDailyHydrationSummary(day, db);
+    expect(withWorkout.targetMl).toBe(3300);
+
+    // Custom dailyWaterTargetMl override (1000..6000) takes precedence
+    updateLocalSettings({ dailyWaterTargetMl: 3600 }, { syncStatus: 'LOCAL_ONLY' }, db);
+    expect(getSettings(db).dailyWaterTargetMl).toBe(3600);
+
+    // Clearing to null restores auto calculation
+    updateLocalSettings({ dailyWaterTargetMl: null }, { syncStatus: 'LOCAL_ONLY' }, db);
+    expect(getSettings(db).dailyWaterTargetMl).toBeNull();
+    updateLocalSettings({ dailyWaterTargetMl: 3500 }, { syncStatus: 'LOCAL_ONLY' }, db);
+
+    // Create + list + soft delete hydration entries
+    const h1 = createHydrationLog(
+      {
+        amountMl: 500,
+        loggedAt: `${day}T09:00:00.000Z`,
+        notes: 'Acqua mattino',
+      },
+      db,
+      { enqueueSync: true },
+    );
+    const h2 = createHydrationLog(
+      {
+        amountMl: 750,
+        loggedAt: `${day}T13:30:00.000Z`,
+      },
+      db,
+      { enqueueSync: true },
+    );
+
+    expect(listHydrationLogsByDate(day, db)).toHaveLength(2);
+    const midSummary = getDailyHydrationSummary(day, db);
+    expect(midSummary.totalMl).toBe(1250);
+    expect(midSummary.targetMl).toBe(3500);
+    expect(midSummary.remainingMl).toBe(2250);
+
+    const outboxAfterCreate = listPendingOutboxMutations(50, db);
+    expect(outboxAfterCreate.some((m) => m.mutationType === MutationType.CREATE_HYDRATION_LOG)).toBe(true);
+
+    const deleted = softDeleteHydrationLog(h2.id, db, { enqueueSync: true });
+    expect(deleted?.deletedAt).toBeTruthy();
+    expect(listHydrationLogsByDate(day, db)).toHaveLength(1);
+    expect(getDailyHydrationSummary(day, db).totalMl).toBe(500);
+
+    const outboxAfterDelete = listPendingOutboxMutations(50, db);
+    expect(
+      outboxAfterDelete.some(
+        (m) =>
+          m.mutationType === MutationType.DELETE_RECORD &&
+          m.payload?.entityType === 'HYDRATION_LOG' &&
+          m.payload?.clientSideId === (h2.clientSideId || h2.id),
+      ),
+    ).toBe(true);
+    expect(h1.notes).toBe('Acqua mattino');
+  });
+
+  it('scales food micronutrients into nutrition logs, aggregates all 18 in getDailyNutritionSummary, and copies micronutrients across meals/days', () => {
+    upsertLocalProfile(
+      {
+        heightCm: 175,
+        sex: 'M',
+        birthDate: '1992-05-10',
+      },
+      db,
+    );
+    addMeasurement(
+      {
+        recordedAt: '2026-12-10T07:00:00.000Z',
+        weightKg: 70,
+      },
+      db,
+    );
+
+    const salmoneFood = upsertFoodItem(
+      {
+        id: 'food-micro-test-1',
+        source: 'CUSTOM',
+        name: 'Salmone Ricco Micro Test',
+        calories100g: 208,
+        protein100g: 20,
+        carbs100g: 0,
+        fat100g: 13,
+        micronutrients: {
+          vitaminCMg: 12,
+          vitaminDMcg: 11,
+          sodiumMg: 1200,
+          potassiumMg: 420,
+          ironMg: 1.5,
+        },
+      },
+      db,
+    );
+    expect(getFoodById(salmoneFood.id, db)?.micronutrients?.vitaminDMcg).toBe(11);
+
+    const slots = listMealSlots(db);
+    const lunchSlot = slots.find((s) => s.name === 'Pranzo');
+    const dinnerSlot = slots.find((s) => s.name === 'Cena');
+    const sourceDay = '2026-12-10';
+    const targetDay = '2026-12-11';
+
+    // 200g -> scales per-100g micronutrients by 2x
+    const logScaled = createNutritionLog(
+      {
+        foodItemId: salmoneFood.id,
+        mealSlotId: lunchSlot?.id ?? null,
+        loggedAt: `${sourceDay}T12:30:00.000Z`,
+        mealType: 'LUNCH',
+        entryType: 'FOOD_ITEM',
+        customFoodName: salmoneFood.name,
+        quantityG: 200,
+        caloriesConsumed: 416,
+        proteinConsumed: 40,
+        carbsConsumed: 0,
+        fatConsumed: 26,
+      },
+      db,
+    );
+    expect(logScaled.micronutrientsConsumed?.vitaminCMg).toBeCloseTo(24, 2);
+    expect(logScaled.micronutrientsConsumed?.vitaminDMcg).toBeCloseTo(22, 2);
+    expect(logScaled.micronutrientsConsumed?.sodiumMg).toBeCloseTo(2400, 2);
+    expect(logScaled.micronutrientsConsumed?.potassiumMg).toBeCloseTo(840, 2);
+    expect(logScaled.micronutrientsConsumed?.ironMg).toBeCloseTo(3, 2);
+
+    // Quick add log without micronutrients -> marks summary as partial
+    createNutritionLog(
+      {
+        loggedAt: `${sourceDay}T17:00:00.000Z`,
+        mealType: 'SNACK',
+        entryType: 'QUICK_ADD',
+        customFoodName: 'Snack Rapido',
+        quantityG: 50,
+        caloriesConsumed: 150,
+        proteinConsumed: 5,
+        carbsConsumed: 20,
+        fatConsumed: 5,
+      },
+      db,
+    );
+
+    createHydrationLog({ amountMl: 600, loggedAt: `${sourceDay}T14:00:00.000Z` }, db);
+
+    const summary = getDailyNutritionSummary(sourceDay, db);
+    expect(summary.hydration.totalMl).toBe(600);
+    expect(summary.micronutrients.items).toHaveLength(MICRONUTRIENT_KEYS.length);
+    expect(summary.micronutrients.items).toHaveLength(18);
+    expect(summary.micronutrients.trackedLogsCount).toBe(1);
+    expect(summary.micronutrients.totalLogsCount).toBe(2);
+    expect(summary.micronutrients.isPartial).toBe(true);
+    expect(summary.micronutrients.completenessPct).toBe(50);
+
+    const sodiumItem = summary.micronutrients.items.find((i) => i.key === 'sodiumMg');
+    expect(sodiumItem?.total).toBeCloseTo(2400, 2);
+    expect(sodiumItem?.isUpperLimit).toBe(true);
+    expect(sodiumItem?.status).toBe('LIMIT_EXCEEDED');
+
+    // Copy meal preserves micronutrientsConsumed
+    const copiedMeal = copyMealSlotLogs(
+      {
+        sourceDate: sourceDay,
+        targetDate: targetDay,
+        sourceMealType: 'LUNCH',
+        targetMealSlotId: dinnerSlot?.id ?? null,
+        targetMealType: 'DINNER',
+      },
+      db,
+    );
+    expect(copiedMeal).toHaveLength(1);
+    expect(copiedMeal[0].micronutrientsConsumed?.vitaminDMcg).toBeCloseTo(22, 2);
+    expect(copiedMeal[0].micronutrientsConsumed?.sodiumMg).toBeCloseTo(2400, 2);
+
+    // Copy whole day also preserves micronutrientsConsumed on tracked items
+    const copyDayTarget = '2026-12-12';
+    const copiedDay = copyDayLogs(sourceDay, copyDayTarget, db);
+    expect(copiedDay).toHaveLength(2);
+    const copiedSummary = getDailyNutritionSummary(copyDayTarget, db);
+    expect(copiedSummary.micronutrients.items.find((i) => i.key === 'vitaminCMg')?.total).toBeCloseTo(
+      24,
+      2,
+    );
   });
 });

@@ -102,6 +102,12 @@ describe('SyncService', () => {
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn(),
       },
+      hydrationLog: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
+        upsert: vi.fn(),
+        update: vi.fn(),
+      },
     };
 
     service = new SyncService(mockPrisma as unknown as PrismaService);
@@ -1538,6 +1544,367 @@ describe('SyncService', () => {
       expect(blockedRes.results[0].status).toBe('FAILED');
     });
   });
+
+  describe('Sprint 5 Sync (CREATE_HYDRATION_LOG, HYDRATION_LOG delete, dailyWaterTargetMl, micronutrients, pullChanges.hydrationLogs)', () => {
+    it('upserts CREATE_HYDRATION_LOG idempotently on userId_clientSideId, resets deletedAt, and enforces LWW', async () => {
+      mockPrisma.hydrationLog.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.hydrationLog.upsert.mockResolvedValueOnce({
+        id: 'hyd-srv-1',
+        clientSideId: 'cs-hyd-1',
+        amountMl: 500,
+      });
+
+      const createRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-hyd-1',
+          type: MutationType.CREATE_HYDRATION_LOG,
+          timestamp: '2026-12-14T09:00:00.000Z',
+          payload: {
+            amountMl: 500,
+            loggedAt: '2026-12-14T08:55:00.000Z',
+            notes: '  Mattina  ',
+          },
+        },
+      ]);
+
+      expect(createRes.results[0]).toEqual({
+        id: 'cs-hyd-1',
+        status: 'SYNCED',
+        serverId: 'hyd-srv-1',
+      });
+      expect(mockPrisma.hydrationLog.upsert).toHaveBeenCalledWith({
+        where: { userId_clientSideId: { userId: 'user-1', clientSideId: 'cs-hyd-1' } },
+        create: {
+          userId: 'user-1',
+          clientSideId: 'cs-hyd-1',
+          amountMl: 500,
+          loggedAt: new Date('2026-12-14T08:55:00.000Z'),
+          notes: 'Mattina',
+          clientUpdatedAt: new Date('2026-12-14T09:00:00.000Z'),
+        },
+        update: {
+          amountMl: 500,
+          loggedAt: new Date('2026-12-14T08:55:00.000Z'),
+          notes: 'Mattina',
+          deletedAt: null,
+          clientUpdatedAt: new Date('2026-12-14T09:00:00.000Z'),
+        },
+      });
+
+      // Stale timestamp rejected via LWW
+      const winner = {
+        id: 'hyd-srv-1',
+        userId: 'user-1',
+        clientSideId: 'cs-hyd-1',
+        amountMl: 500,
+        clientUpdatedAt: new Date('2026-12-14T10:00:00.000Z'),
+      };
+      mockPrisma.hydrationLog.findUnique.mockResolvedValueOnce(winner);
+
+      const staleRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-hyd-1',
+          type: MutationType.CREATE_HYDRATION_LOG,
+          timestamp: '2026-12-14T09:30:00.000Z',
+          payload: {
+            amountMl: 250,
+            loggedAt: '2026-12-14T08:55:00.000Z',
+          },
+        },
+      ]);
+
+      expect(staleRes.results[0]).toEqual({
+        id: 'cs-hyd-1',
+        status: 'REJECTED_STALE',
+        winner,
+      });
+      expect(mockPrisma.hydrationLog.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects invalid CREATE_HYDRATION_LOG payloads cleanly as FAILED', async () => {
+      const invalidPayloads: Record<string, any>[] = [
+        { amountMl: 5, loggedAt: '2026-12-14T10:00:00.000Z' },
+        { amountMl: 3001, loggedAt: '2026-12-14T10:00:00.000Z' },
+        { loggedAt: '2026-12-14T10:00:00.000Z' },
+        { amountMl: 300, loggedAt: 'not-an-iso-date' },
+        { amountMl: 300 },
+        { amountMl: 300, loggedAt: '2026-12-14T10:00:00.000Z', notes: 'x'.repeat(201) },
+        { amountMl: 300, loggedAt: '2026-12-14T10:00:00.000Z', notes: 123 },
+      ];
+
+      for (let i = 0; i < invalidPayloads.length; i++) {
+        const res = await service.processBatchSync('user-1', [
+          {
+            id: `cs-hyd-bad-${i}`,
+            type: MutationType.CREATE_HYDRATION_LOG,
+            timestamp: '2026-12-14T10:00:00.000Z',
+            payload: invalidPayloads[i],
+          },
+        ]);
+        expect(res.results[0].status).toBe('FAILED');
+      }
+      expect(mockPrisma.hydrationLog.upsert).not.toHaveBeenCalled();
+    });
+
+    it('supports HYDRATION_LOG inside DELETE_RECORD with ownership check and soft-delete', async () => {
+      mockPrisma.hydrationLog.findUnique.mockResolvedValueOnce({
+        id: 'hyd-own-1',
+        userId: 'user-1',
+        deletedAt: null,
+      });
+      mockPrisma.hydrationLog.update.mockResolvedValueOnce({ id: 'hyd-own-1' });
+
+      mockPrisma.hydrationLog.findUnique.mockResolvedValueOnce({
+        id: 'hyd-foreign-1',
+        userId: 'user-2',
+        deletedAt: null,
+      });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'del-hyd-own',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-14T11:00:00.000Z',
+          payload: { entityType: 'HYDRATION_LOG', entityId: 'hyd-own-1' },
+        },
+        {
+          id: 'del-hyd-foreign',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-14T11:01:00.000Z',
+          payload: { entityType: 'HYDRATION_LOG', entityId: 'hyd-foreign-1' },
+        },
+      ]);
+
+      expect(res.results[0]).toEqual({
+        id: 'del-hyd-own',
+        status: 'SYNCED',
+        serverId: 'hyd-own-1',
+      });
+      expect(mockPrisma.hydrationLog.update).toHaveBeenCalledWith({
+        where: { id: 'hyd-own-1' },
+        data: { deletedAt: expect.any(Date) },
+      });
+      expect(res.results[1].status).toBe('FAILED');
+    });
+
+    it('validates & persists dailyWaterTargetMl in UPDATE_SETTINGS and includes it in pullChanges.settings', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        clientUpdatedAt: new Date('2026-12-14T08:00:00.000Z'),
+      });
+      mockPrisma.userSettings.upsert.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        dailyWaterTargetMl: 3200,
+      });
+
+      const setRes = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-water-set',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-14T09:00:00.000Z',
+          payload: { dailyWaterTargetMl: 3200 },
+        },
+      ]);
+      expect(setRes.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.userSettings.upsert.mock.calls[0][0].update.dailyWaterTargetMl).toBe(3200);
+
+      // Reset to null
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        clientUpdatedAt: new Date('2026-12-14T09:00:00.000Z'),
+      });
+      mockPrisma.userSettings.upsert.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        dailyWaterTargetMl: null,
+      });
+
+      const resetRes = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-water-reset',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-14T10:00:00.000Z',
+          payload: { dailyWaterTargetMl: null },
+        },
+      ]);
+      expect(resetRes.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.userSettings.upsert.mock.calls[1][0].update.dailyWaterTargetMl).toBeNull();
+
+      // Reject out-of-range and non-integer values
+      for (const badVal of [999, 6001, 2500.5, '', false, []]) {
+        mockPrisma.userSettings.findUnique.mockResolvedValueOnce(null);
+        const badRes = await service.processBatchSync('user-1', [
+          {
+            id: `mut-water-bad-${String(badVal)}`,
+            type: MutationType.UPDATE_SETTINGS,
+            timestamp: '2026-12-14T11:00:00.000Z',
+            payload: { dailyWaterTargetMl: badVal },
+          },
+        ]);
+        expect(badRes.results[0].status).toBe('FAILED');
+      }
+
+      // pullChanges.settings includes dailyWaterTargetMl
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        dailyWaterTargetMl: 3200,
+      });
+      const pullRes = await service.pullChanges('user-1');
+      expect(pullRes.changes.settings?.dailyWaterTargetMl).toBe(3200);
+    });
+
+    it('normalizes micronutrients on CREATE_FOOD_ITEM and auto-scales or normalizes micronutrientsConsumed on CREATE_NUTRITION_LOG', async () => {
+      mockPrisma.foodItem.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.foodItem.create.mockResolvedValueOnce({ id: 'food-srv-micro' });
+
+      const foodRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-food-micro',
+          type: MutationType.CREATE_FOOD_ITEM,
+          timestamp: '2026-12-14T08:00:00.000Z',
+          payload: {
+            name: 'Kiwi Oro',
+            calories100g: 61,
+            protein100g: 1.1,
+            carbs100g: 14.7,
+            fat100g: 0.5,
+            micronutrients: {
+              vitaminCMg: 161.336,
+              potassiumMg: 315,
+              bogusNutrient: 500,
+              ironMg: -2,
+            },
+          },
+        },
+      ]);
+
+      expect(foodRes.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.foodItem.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          micronutrients: {
+            vitaminCMg: 161.34,
+            potassiumMg: 315,
+          },
+        }),
+      });
+
+      // Auto-scale from FoodItem.micronutrients when entryType === 'FOOD_ITEM' and micronutrientsConsumed === undefined
+      mockPrisma.nutritionLog.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.foodItem.findFirst.mockResolvedValueOnce({
+        id: 'food-srv-micro',
+        userId: 'user-1',
+        deletedAt: null,
+        micronutrients: {
+          vitaminCMg: 100,
+          potassiumMg: 300,
+        },
+      });
+      mockPrisma.nutritionLog.create.mockResolvedValueOnce({ id: 'nlog-auto-micro' });
+
+      const logAutoRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-log-auto-micro',
+          type: MutationType.CREATE_NUTRITION_LOG,
+          timestamp: '2026-12-14T09:00:00.000Z',
+          payload: {
+            foodItemId: 'food-srv-micro',
+            entryType: 'FOOD_ITEM',
+            quantityG: 150,
+            caloriesConsumed: 92,
+          },
+        },
+      ]);
+
+      expect(logAutoRes.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.nutritionLog.create).toHaveBeenLastCalledWith({
+        data: expect.objectContaining({
+          micronutrientsConsumed: {
+            vitaminCMg: 150,
+            potassiumMg: 450,
+          },
+        }),
+      });
+
+      // Explicit micronutrientsConsumed is normalized instead of auto-scaled
+      mockPrisma.nutritionLog.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.foodItem.findFirst.mockResolvedValueOnce({
+        id: 'food-srv-micro',
+        userId: 'user-1',
+        deletedAt: null,
+        micronutrients: { vitaminCMg: 100 },
+      });
+      mockPrisma.nutritionLog.create.mockResolvedValueOnce({ id: 'nlog-explicit-micro' });
+
+      const logExplicitRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-log-explicit-micro',
+          type: MutationType.CREATE_NUTRITION_LOG,
+          timestamp: '2026-12-14T10:00:00.000Z',
+          payload: {
+            foodItemId: 'food-srv-micro',
+            entryType: 'FOOD_ITEM',
+            quantityG: 150,
+            caloriesConsumed: 92,
+            micronutrientsConsumed: {
+              ironMg: 4.555,
+              invalidField: 123,
+            },
+          },
+        },
+      ]);
+
+      expect(logExplicitRes.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.nutritionLog.create).toHaveBeenLastCalledWith({
+        data: expect.objectContaining({
+          micronutrientsConsumed: {
+            ironMg: 4.56,
+          },
+        }),
+      });
+    });
+
+    it('returns hydrationLogs in pullChanges for initial snapshot and incremental delta (including tombstones) and handles optional hydrationLog mock', async () => {
+      mockPrisma.hydrationLog.findMany.mockResolvedValueOnce([
+        { id: 'hyd-1', amountMl: 500, deletedAt: null },
+      ]);
+
+      const initialPull = await service.pullChanges('user-1');
+      expect(initialPull.changes.hydrationLogs).toHaveLength(1);
+      expect(mockPrisma.hydrationLog.findMany).toHaveBeenCalledWith({
+        where: { userId: 'user-1', deletedAt: null },
+        orderBy: { updatedAt: 'asc' },
+      });
+
+      const since = '2026-12-14T08:00:00.000Z';
+      const sinceDate = new Date(since);
+      const deletedHydration = {
+        id: 'hyd-2',
+        amountMl: 250,
+        deletedAt: new Date('2026-12-14T08:30:00.000Z'),
+      };
+      mockPrisma.hydrationLog.findMany.mockResolvedValueOnce([deletedHydration]);
+
+      const deltaPull = await service.pullChanges('user-1', since);
+      expect(deltaPull.changes.hydrationLogs).toEqual([deletedHydration]);
+      expect(mockPrisma.hydrationLog.findMany).toHaveBeenLastCalledWith({
+        where: { userId: 'user-1', updatedAt: { gt: sinceDate } },
+        orderBy: { updatedAt: 'asc' },
+      });
+
+      // Graceful fallback when minimal mock omits prisma.hydrationLog
+      const minimalMock = { ...mockPrisma };
+      delete minimalMock.hydrationLog;
+      const minimalService = new SyncService(minimalMock as unknown as PrismaService);
+      const fallbackPull = await minimalService.pullChanges('user-1');
+      expect(fallbackPull.changes.hydrationLogs).toEqual([]);
+    });
+  });
 });
+
 
 

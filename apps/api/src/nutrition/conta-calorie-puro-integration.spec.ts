@@ -7,6 +7,7 @@ import { FoodService } from './food/food.service.js';
 import { FoodAggregatorService } from './food/food-aggregator.service.js';
 import { NutritionLogsService } from './logs/nutrition-logs.service.js';
 import { AdaptiveTdeeService } from './tdee/adaptive-tdee.service.js';
+import { HydrationService } from './hydration/hydration.service.js';
 import { UsersService } from '../users/users.service.js';
 import { SyncService } from '../sync/sync.service.js';
 import { MutationType } from '../sync/dto/batch-sync.dto.js';
@@ -761,4 +762,220 @@ describe('Conta Calorie PURO — Integration Test Suite', () => {
       ).toBe(0);
     });
   });
+
+  describe('7. Sprint 5 Hydration, Micronutrients & CREA_INRAN Sync (PG17)', () => {
+    it('interroga alimento CREA con micronutrienti, registra FOOD_ITEM + HydrationLog, verifica getSummary e SyncService.pullChanges', async () => {
+      const logsService = new NutritionLogsService(prisma as any);
+      const hydrationService = new HydrationService(prisma as any);
+      const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const todayStr = new Date().toISOString().slice(0, 10);
+
+      const offFood = await prisma.foodItem.create({
+        data: {
+          userId: null,
+          name: `Salmone Sprint5 ${suffix} OFF`,
+          calories100g: 190,
+          protein100g: 20,
+          carbs100g: 0,
+          fat100g: 12,
+          source: 'OPEN_FOOD_FACTS',
+          externalId: `OFF-S5-${suffix}`,
+          isVerified: false,
+        },
+      });
+
+      const creaFood = await prisma.foodItem.create({
+        data: {
+          userId: null,
+          name: `Salmone Sprint5 ${suffix} CREA`,
+          calories100g: 185,
+          protein100g: 18.4,
+          carbs100g: 0,
+          fat100g: 12,
+          fiber100g: 0,
+          sodium100g: 52,
+          servingSizeG: 150,
+          source: 'CREA_INRAN',
+          externalId: `CREA-S5-${suffix}`,
+          isVerified: true,
+          micronutrients: {
+            vitaminDMcg: 11,
+            vitaminB12Mcg: 3.2,
+            potassiumMg: 390,
+            ironMg: 0.5,
+          },
+        },
+      });
+
+      try {
+        // 1. Ricerca aggregata prioritizza CREA_INRAN e mappa i micronutrienti
+        const searchResults = await aggregatorService.search(
+          `Salmone Sprint5 ${suffix}`,
+          testUserId,
+        );
+        expect(searchResults).toHaveLength(2);
+        expect(searchResults[0].id).toBe(creaFood.id);
+        expect(searchResults[0].source).toBe('CREA_INRAN');
+        expect(searchResults[0].micronutrients).toEqual({
+          vitaminDMcg: 11,
+          vitaminB12Mcg: 3.2,
+          potassiumMg: 390,
+          ironMg: 0.5,
+        });
+
+        // 2. Peso e allenamento del giorno (target idratazione dinamico 80*35 + 500 = 3300 ml)
+        await prisma.measurement.create({
+          data: {
+            userId: testUserId,
+            weightKg: 80,
+            recordedAt: new Date(`${todayStr}T00:00:00.000Z`),
+          },
+        });
+        await prisma.workoutLog.create({
+          data: {
+            userId: testUserId,
+            date: new Date(`${todayStr}T09:00:00.000Z`),
+            durationMinutes: 60,
+            caloriesBurned: 400,
+          },
+        });
+
+        const dynamicHydration = await hydrationService.getDailyHydration(
+          testUserId,
+          todayStr,
+        );
+        expect(dynamicHydration.targetMl).toBe(3300);
+
+        // 3. Log FOOD_ITEM CREA (200g -> micronutrienti scalati x2)
+        const loggedFood = await logsService.create(testUserId, {
+          foodItemId: creaFood.id,
+          loggedAt: `${todayStr}T12:30:00.000Z`,
+          mealType: 'LUNCH',
+          quantityG: 200,
+          clientSideId: `nlog_crea_${suffix}`,
+        });
+        expect(loggedFood.status).toBe('APPLIED');
+        expect(loggedFood.data!.micronutrientsConsumed).toEqual({
+          vitaminDMcg: 22,
+          vitaminB12Mcg: 6.4,
+          potassiumMg: 780,
+          ironMg: 1,
+        });
+
+        // 4. HydrationLog via HydrationService + Sync batch (UPDATE_SETTINGS dailyWaterTargetMl + CREATE_HYDRATION_LOG)
+        const hydRest = await hydrationService.logHydration(testUserId, {
+          amountMl: 500,
+          loggedAt: `${todayStr}T08:00:00.000Z`,
+          notes: 'Mattina',
+          clientSideId: `hyd_rest_${suffix}`,
+        });
+        expect(hydRest.status).toBe('APPLIED');
+
+        const hydSyncId = `hyd_sync_${suffix}`;
+        const hydDelId = `hyd_del_${suffix}`;
+        const syncPush = await syncService.processBatchSync(testUserId, [
+          {
+            id: `upd_water_${suffix}`,
+            type: MutationType.UPDATE_SETTINGS,
+            timestamp: new Date().toISOString(),
+            payload: { dailyWaterTargetMl: 3400 },
+          },
+          {
+            id: hydSyncId,
+            type: MutationType.CREATE_HYDRATION_LOG,
+            timestamp: new Date().toISOString(),
+            payload: {
+              amountMl: 750,
+              loggedAt: `${todayStr}T16:00:00.000Z`,
+              notes: 'Post workout',
+            },
+          },
+          {
+            id: hydDelId,
+            type: MutationType.CREATE_HYDRATION_LOG,
+            timestamp: new Date().toISOString(),
+            payload: {
+              amountMl: 250,
+              loggedAt: `${todayStr}T18:00:00.000Z`,
+            },
+          },
+        ]);
+        expect(syncPush.results.every((r) => r.status === 'SYNCED')).toBe(true);
+
+        // Soft-delete tramite DELETE_RECORD e verifica tombstone incrementale
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const sinceBeforeDelete = new Date().toISOString();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        const deleteRes = await syncService.processBatchSync(testUserId, [
+          {
+            id: `del_hyd_${suffix}`,
+            type: MutationType.DELETE_RECORD,
+            timestamp: new Date().toISOString(),
+            payload: { entityType: 'HYDRATION_LOG', clientSideId: hydDelId },
+          },
+        ]);
+        expect(deleteRes.results[0].status).toBe('SYNCED');
+
+        // 5. Verifica NutritionLogsService.getSummary (hydration & micronutrients)
+        const summary = await logsService.getSummary(testUserId, todayStr);
+        expect(summary.hydration.totalMl).toBe(1250);
+        expect(summary.hydration.targetMl).toBe(3400);
+        expect(summary.hydration.customTargetMl).toBe(3400);
+        expect(summary.hydration.remainingMl).toBe(2150);
+        expect(summary.hydration.entriesCount).toBe(2);
+        expect(summary.hydration.entries).toHaveLength(2);
+
+        expect(summary.micronutrients.trackedLogsCount).toBe(1);
+        expect(summary.micronutrients.totalLogsCount).toBe(1);
+        expect(summary.micronutrients.isPartial).toBe(false);
+        expect(
+          summary.micronutrients.items.find((i) => i.key === 'vitaminDMcg')?.total,
+        ).toBe(22);
+        expect(
+          summary.micronutrients.items.find((i) => i.key === 'potassiumMg')?.total,
+        ).toBe(780);
+        expect(
+          summary.micronutrients.items.find((i) => i.key === 'vitaminB12Mcg')?.total,
+        ).toBe(6.4);
+        expect(
+          summary.micronutrients.items.find((i) => i.key === 'ironMg')?.total,
+        ).toBe(1);
+
+        // 6. Verifica SyncService.pullChanges (snapshot + delta tombstone + settings.dailyWaterTargetMl)
+        const pull = await syncService.pullChanges(testUserId);
+        expect(pull.changes.hydrationLogs).toHaveLength(2);
+        expect(pull.changes.settings?.dailyWaterTargetMl).toBe(3400);
+        expect(pull.changes.nutritionLogs).toHaveLength(1);
+        expect(pull.changes.nutritionLogs[0].micronutrientsConsumed).toEqual({
+          vitaminDMcg: 22,
+          vitaminB12Mcg: 6.4,
+          potassiumMg: 780,
+          ironMg: 1,
+        });
+
+        const deltaPull = await syncService.pullChanges(testUserId, sinceBeforeDelete);
+        expect(
+          deltaPull.changes.hydrationLogs.some(
+            (h: any) => h.clientSideId === hydDelId && h.deletedAt !== null,
+          ),
+        ).toBe(true);
+
+        // 7. GDPR export & deleteAccount zero orphans
+        const exported = await usersService.exportData(testUserId, testPassword);
+        expect(exported.hydrationLogs).toHaveLength(2);
+        expect(exported.settings?.dailyWaterTargetMl).toBe(3400);
+
+        await usersService.deleteAccount(testUserId, testPassword);
+        expect(
+          await prisma.hydrationLog.count({ where: { userId: testUserId } }),
+        ).toBe(0);
+      } finally {
+        await prisma.foodItem.deleteMany({
+          where: { id: { in: [offFood.id, creaFood.id] } },
+        });
+      }
+    });
+  });
 });
+

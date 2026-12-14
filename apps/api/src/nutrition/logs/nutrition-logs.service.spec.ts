@@ -41,6 +41,9 @@ describe('NutritionLogsService', () => {
       workoutLog: {
         findMany: vi.fn().mockResolvedValue([]),
       },
+      hydrationLog: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
       userFavoriteFood: {
         findMany: vi.fn().mockResolvedValue([]),
         findUnique: vi.fn(),
@@ -587,4 +590,252 @@ describe('NutritionLogsService', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('Sprint 5 Micronutrients & Hydration Summary', () => {
+    it('auto-scales micronutrientsConsumed from FoodItem.micronutrients on FOOD_ITEM create and respects explicit overrides', async () => {
+      mockPrisma.foodItem.findUnique.mockResolvedValueOnce({
+        id: 'food-crea-1',
+        userId: null,
+        deletedAt: null,
+        name: 'Salmone fresco',
+        calories100g: 185,
+        protein100g: 18.4,
+        carbs100g: 0,
+        fat100g: 12,
+        fiber100g: 0,
+        micronutrients: {
+          vitaminDMcg: 11.0,
+          vitaminB12Mcg: 3.2,
+          potassiumMg: 390,
+          ironMg: 0.5,
+          bogusKey: 999,
+        },
+      });
+      mockPrisma.nutritionLog.create.mockImplementationOnce(async ({ data }: any) => ({
+        id: 'log-micro-1',
+        ...data,
+      }));
+
+      const autoScaled = await service.create('user-1', {
+        foodItemId: 'food-crea-1',
+        loggedAt: '2026-12-14T12:30:00.000Z',
+        mealType: 'LUNCH',
+        quantityG: 150,
+      });
+
+      expect(autoScaled.data!.micronutrientsConsumed).toEqual({
+        vitaminDMcg: 16.5,
+        vitaminB12Mcg: 4.8,
+        potassiumMg: 585,
+        ironMg: 0.75,
+      });
+      expect(mockPrisma.nutritionLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            micronutrientsConsumed: {
+              vitaminDMcg: 16.5,
+              vitaminB12Mcg: 4.8,
+              potassiumMg: 585,
+              ironMg: 0.75,
+            },
+          }),
+        }),
+      );
+
+      // Explicit override normalizes keys & skips auto-scaling
+      mockPrisma.foodItem.findUnique.mockResolvedValueOnce({
+        id: 'food-crea-1',
+        userId: null,
+        deletedAt: null,
+        name: 'Salmone fresco',
+        calories100g: 185,
+        protein100g: 18.4,
+        carbs100g: 0,
+        fat100g: 12,
+        fiber100g: 0,
+        micronutrients: { vitaminDMcg: 11.0 },
+      });
+      mockPrisma.nutritionLog.create.mockImplementationOnce(async ({ data }: any) => ({
+        id: 'log-micro-2',
+        ...data,
+      }));
+
+      const explicitRes = await service.create('user-1', {
+        foodItemId: 'food-crea-1',
+        loggedAt: '2026-12-14T19:00:00.000Z',
+        mealType: 'DINNER',
+        quantityG: 100,
+        micronutrientsConsumed: {
+          vitaminCMg: 25.5,
+          ironMg: -4,
+          unknownMicro: 12,
+        } as Record<string, number>,
+      });
+
+      expect(explicitRes.data!.micronutrientsConsumed).toEqual({
+        vitaminCMg: 25.5,
+      });
+    });
+
+    it('preserves micronutrientsConsumed across copyMeal and copyDay', async () => {
+      mockPrisma.mealSlot.findUnique
+        .mockResolvedValueOnce({ id: 'slot-src', userId: 'user-1', deletedAt: null })
+        .mockResolvedValueOnce({ id: 'slot-dst', userId: 'user-1', deletedAt: null });
+      mockPrisma.nutritionLog.findMany.mockResolvedValueOnce([
+        {
+          id: 'src-micro-1',
+          userId: 'user-1',
+          foodItemId: 'food-1',
+          mealSlotId: 'slot-src',
+          recipeId: null,
+          loggedAt: new Date('2026-12-10T08:15:00.000Z'),
+          mealType: 'BREAKFAST',
+          entryType: 'FOOD_ITEM',
+          customFoodName: 'Kiwi',
+          recipeNameSnapshot: null,
+          quantityG: 150,
+          caloriesConsumed: 72,
+          proteinConsumed: 1.5,
+          carbsConsumed: 15,
+          fatConsumed: 0.6,
+          fiberConsumed: 3.3,
+          micronutrientsConsumed: { vitaminCMg: 127.5, potassiumMg: 420 },
+        },
+      ]);
+      mockPrisma.nutritionLog.create.mockImplementationOnce(async ({ data }: any) => ({
+        id: 'copied-micro-1',
+        ...data,
+      }));
+
+      const copiedMeal = await service.copyMeal('user-1', {
+        sourceDate: '2026-12-10',
+        targetDate: '2026-12-14',
+        sourceMealSlotId: 'slot-src',
+        targetMealSlotId: 'slot-dst',
+      });
+
+      expect(copiedMeal.copiedCount).toBe(1);
+      expect(copiedMeal.logs[0].micronutrientsConsumed).toEqual({
+        vitaminCMg: 127.5,
+        potassiumMg: 420,
+      });
+
+      // copyDay preserves micronutrientsConsumed as well
+      mockPrisma.nutritionLog.findMany.mockResolvedValueOnce([
+        {
+          id: 'src-day-1',
+          userId: 'user-1',
+          foodItemId: 'food-1',
+          mealSlotId: 'slot-src',
+          recipeId: null,
+          loggedAt: new Date('2026-12-10T12:00:00.000Z'),
+          mealType: 'LUNCH',
+          entryType: 'FOOD_ITEM',
+          customFoodName: 'Lenticchie',
+          recipeNameSnapshot: null,
+          quantityG: 150,
+          caloriesConsumed: 162,
+          proteinConsumed: 12.9,
+          carbsConsumed: 24.8,
+          fatConsumed: 0.6,
+          fiberConsumed: 11.3,
+          micronutrientsConsumed: { ironMg: 4.95, folateMcg: 271.5 },
+        },
+      ]);
+      mockPrisma.nutritionLog.create.mockImplementationOnce(async ({ data }: any) => ({
+        id: 'copied-day-1',
+        ...data,
+      }));
+
+      const copiedDay = await service.copyDay('user-1', {
+        sourceDate: '2026-12-10',
+        targetDate: '2026-12-14',
+      });
+
+      expect(copiedDay.copiedCount).toBe(1);
+      expect(copiedDay.logs[0].micronutrientsConsumed).toEqual({
+        ironMg: 4.95,
+        folateMcg: 271.5,
+      });
+    });
+
+    it('returns hydration and micronutrients summaries in getSummary', async () => {
+      mockPrisma.nutritionLog.findMany.mockResolvedValueOnce([
+        {
+          id: 'log-1',
+          mealSlotId: null,
+          caloriesConsumed: 400,
+          proteinConsumed: 30,
+          carbsConsumed: 20,
+          fatConsumed: 15,
+          fiberConsumed: 5,
+          micronutrientsConsumed: {
+            vitaminCMg: 90,
+            ironMg: 9,
+            sodiumMg: 1200,
+          },
+        },
+        {
+          id: 'log-2',
+          mealSlotId: null,
+          caloriesConsumed: 250,
+          proteinConsumed: 10,
+          carbsConsumed: 30,
+          fatConsumed: 8,
+          fiberConsumed: 2,
+          micronutrientsConsumed: null,
+        },
+      ]);
+      mockPrisma.workoutLog.findMany.mockResolvedValueOnce([
+        { caloriesBurned: 300, manualCaloriesBurned: null, durationMinutes: 60 },
+      ]);
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        heightCm: 168,
+        sex: 'F',
+        birthDate: new Date('1994-05-10'),
+        lifestyleMultiplier: 1.4,
+        measurements: [{ weightKg: 60 }],
+        userSettings: {
+          targetMode: 'AUTO',
+          goalType: 'MAINTENANCE',
+          calorieBalanceMode: 'SIMPLE',
+          dailyWaterTargetMl: null,
+        },
+      });
+      mockPrisma.hydrationLog.findMany.mockResolvedValueOnce([
+        { id: 'h-1', amountMl: 500, loggedAt: new Date('2026-12-14T08:00:00.000Z') },
+        { id: 'h-2', amountMl: 750, loggedAt: new Date('2026-12-14T15:00:00.000Z') },
+      ]);
+      mockPrisma.mealSlot.findMany.mockResolvedValueOnce([]);
+
+      const summary = await service.getSummary('user-1', '2026-12-14');
+
+      // Hydration target: 60kg * 35 + (60/60)*500 = 2100 + 500 = 2600ml
+      expect(summary.hydration).toEqual({
+        date: '2026-12-14',
+        totalMl: 1250,
+        targetMl: 2600,
+        remainingMl: 1350,
+        percentComplete: 48,
+        entriesCount: 2,
+        isGoalReached: false,
+        customTargetMl: null,
+        entries: expect.any(Array),
+      });
+      expect(summary.hydration.entries).toHaveLength(2);
+
+      // Micronutrients: 1 of 2 logs tracked, female RDI (vit C: 85mg, iron: 18mg)
+      expect(summary.micronutrients.totalLogsCount).toBe(2);
+      expect(summary.micronutrients.trackedLogsCount).toBe(1);
+      expect(summary.micronutrients.isPartial).toBe(true);
+      expect(summary.micronutrients.completenessPct).toBe(50);
+
+      const vitC = summary.micronutrients.items.find((i) => i.key === 'vitaminCMg');
+      const iron = summary.micronutrients.items.find((i) => i.key === 'ironMg');
+      expect(vitC).toMatchObject({ total: 90, target: 85, status: 'OPTIMAL' });
+      expect(iron).toMatchObject({ total: 9, target: 18, percentOfRdi: 50, status: 'LOW' });
+    });
+  });
 });
+

@@ -5,19 +5,24 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MutationType, OfflineMutationDto } from './dto/batch-sync.dto.js';
 import {
   CoachTone,
   DocumentCategory,
+  HYDRATION_LIMITS,
   Sex,
   calculateAdaptiveTdee,
   calculateAge,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
   isExperienceMode,
+  normalizeMicronutrients,
   normalizeTargetModeSettings,
   resolveUserWeightKg,
+  scaleMicronutrientsForGrams,
+  type MicronutrientMap,
 } from '@harukaizen/shared';
 import {
   calculateWorkoutExpenditure,
@@ -27,6 +32,7 @@ import {
 export type DeleteRecordEntityType =
   | 'MEASUREMENT'
   | 'NUTRITION_LOG'
+  | 'HYDRATION_LOG'
   | 'WORKOUT_LOG'
   | 'WORKOUT_PLAN'
   | 'RECIPE'
@@ -79,6 +85,7 @@ export interface PullSyncChanges {
   foodItems: any[];
   recipes: any[];
   nutritionLogs: any[];
+  hydrationLogs: any[];
   favoriteFoods: any[];
   adaptiveCheckIns: any[];
   settings: any | null;
@@ -135,6 +142,7 @@ export class SyncService {
       foodItems,
       recipes,
       nutritionLogs,
+      hydrationLogs,
       favoriteFoods,
       adaptiveCheckIns,
       rawSettings,
@@ -230,6 +238,15 @@ export class SyncService {
         },
         orderBy: deltaFilter ? { updatedAt: 'asc' } : { loggedAt: 'desc' },
       }),
+      this.prisma.hydrationLog
+        ? this.prisma.hydrationLog.findMany({
+            where: {
+              userId,
+              ...(sinceDate ? { updatedAt: { gt: sinceDate } } : { deletedAt: null }),
+            },
+            orderBy: { updatedAt: 'asc' },
+          })
+        : Promise.resolve([]),
       this.prisma.userFavoriteFood
         ? this.prisma.userFavoriteFood.findMany({
             where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
@@ -313,6 +330,7 @@ export class SyncService {
         foodItems,
         recipes,
         nutritionLogs,
+        hydrationLogs,
         favoriteFoods,
         adaptiveCheckIns,
         settings,
@@ -339,6 +357,9 @@ export class SyncService {
       ...safeSettings,
       ...(targetModeSettings !== undefined && {
         targetModeSettings: normalizeTargetModeSettings(targetModeSettings),
+      }),
+      ...(rawSettings.dailyWaterTargetMl !== undefined && {
+        dailyWaterTargetMl: rawSettings.dailyWaterTargetMl ?? null,
       }),
       hasApiKey: Boolean(llmApiKey),
     };
@@ -548,6 +569,26 @@ export class SyncService {
       });
     }
 
+    if (p.dailyWaterTargetMl !== undefined) {
+      const waterTarget = expectFiniteRange(
+        'dailyWaterTargetMl',
+        p.dailyWaterTargetMl,
+        HYDRATION_LIMITS.MIN_TARGET_ML,
+        HYDRATION_LIMITS.MAX_TARGET_ML,
+        true,
+      );
+      if (
+        waterTarget !== null &&
+        waterTarget !== undefined &&
+        !Number.isInteger(waterTarget)
+      ) {
+        throw new BadRequestException(
+          `dailyWaterTargetMl deve essere un numero intero (${HYDRATION_LIMITS.MIN_TARGET_ML}–${HYDRATION_LIMITS.MAX_TARGET_ML}).`,
+        );
+      }
+      data.dailyWaterTargetMl = waterTarget;
+    }
+
     if (Object.keys(data).length === 0) {
       throw new BadRequestException('Nessun campo impostazioni valido fornito.');
     }
@@ -570,6 +611,7 @@ export class SyncService {
       case MutationType.UPDATE_WORKOUT_PLAN:
         return 3;
       case MutationType.CREATE_NUTRITION_LOG:
+      case MutationType.CREATE_HYDRATION_LOG:
       case MutationType.CREATE_WORKOUT_LOG:
       case MutationType.CREATE_DOCUMENT_TEXT:
         return 4;
@@ -704,6 +746,13 @@ export class SyncService {
           resolvedBasedOnId = globalRef?.id || null;
         }
 
+        const normalizedMicros =
+          p.micronutrients !== undefined
+            ? normalizeMicronutrients(p.micronutrients)
+            : null;
+        const hasNonEmptyMicros =
+          normalizedMicros !== null && Object.keys(normalizedMicros).length > 0;
+
         const created = await this.prisma.foodItem.create({
           data: {
             userId,
@@ -717,6 +766,9 @@ export class SyncService {
             fiber100g: p.fiber100g !== undefined && p.fiber100g !== null ? Number(p.fiber100g) : null,
             sodium100g: p.sodium100g !== undefined && p.sodium100g !== null ? Number(p.sodium100g) : null,
             servingSizeG: p.servingSizeG !== undefined && p.servingSizeG !== null ? Number(p.servingSizeG) : null,
+            ...(hasNonEmptyMicros && {
+              micronutrients: normalizedMicros as Prisma.InputJsonValue,
+            }),
             isVerified: false,
             isUserEdited: true,
             basedOnId: resolvedBasedOnId,
@@ -873,6 +925,7 @@ export class SyncService {
 
         // Risoluzione flessibile FoodItem (via id, clientSideId o (source, externalId))
         let resolvedFoodItemId: string | undefined;
+        let resolvedFoodItem: { id: string; micronutrients?: unknown } | null = null;
         if (p.foodItemId) {
           const food = await this.prisma.foodItem.findFirst({
             where: {
@@ -885,6 +938,7 @@ export class SyncService {
             throw new ForbiddenException(`Alimento non trovato o non autorizzato (${p.foodItemId}).`);
           }
           resolvedFoodItemId = food.id;
+          resolvedFoodItem = food;
         } else if (p.foodItemClientSideId) {
           const food = await this.prisma.foodItem.findUnique({
             where: {
@@ -898,6 +952,7 @@ export class SyncService {
             throw new BadRequestException(`Alimento offline non trovato (${p.foodItemClientSideId}).`);
           }
           resolvedFoodItemId = food.id;
+          resolvedFoodItem = food;
         } else if ((p.source || p.externalSource) && (p.externalId || p.barcode)) {
           const source = p.source || p.externalSource || 'OPEN_FOOD_FACTS';
           const externalId = String(p.externalId || p.barcode).trim();
@@ -910,6 +965,7 @@ export class SyncService {
             },
           });
           resolvedFoodItemId = globalFood?.id;
+          resolvedFoodItem = globalFood ?? null;
         }
 
         // Risoluzione flessibile MealSlot
@@ -976,24 +1032,44 @@ export class SyncService {
           return Number.isFinite(num) ? num : null;
         };
 
+        const entryType =
+          p.entryType || (resolvedRecipeId ? 'RECIPE' : resolvedFoodItemId ? 'FOOD_ITEM' : 'QUICK_ADD');
+        const quantityG = Number(p.quantityG || 100);
+
+        let micronutrientsConsumed: MicronutrientMap | null = null;
+        if (p.micronutrientsConsumed !== undefined) {
+          const normalizedExplicit = normalizeMicronutrients(p.micronutrientsConsumed);
+          if (Object.keys(normalizedExplicit).length > 0) {
+            micronutrientsConsumed = normalizedExplicit;
+          }
+        } else if (entryType === 'FOOD_ITEM' && resolvedFoodItem) {
+          micronutrientsConsumed = scaleMicronutrientsForGrams(
+            normalizeMicronutrients(resolvedFoodItem.micronutrients),
+            quantityG,
+          );
+        }
+
         const created = await this.prisma.nutritionLog.create({
           data: {
             clientSideId,
             userId,
             loggedAt,
-            entryType: p.entryType || (resolvedRecipeId ? 'RECIPE' : resolvedFoodItemId ? 'FOOD_ITEM' : 'QUICK_ADD'),
+            entryType,
             foodItemId: resolvedFoodItemId,
             mealSlotId: resolvedMealSlotId,
             recipeId: resolvedRecipeId,
             mealType: p.mealType || 'SNACK',
             customFoodName: p.foodName || p.customFoodName || 'Pasto Offline',
             recipeNameSnapshot: p.recipeNameSnapshot,
-            quantityG: Number(p.quantityG || 100),
+            quantityG,
             caloriesConsumed: Number(p.caloriesConsumed || p.calories || 0),
             proteinConsumed: toOptionalFiniteNumber(p.proteinConsumed),
             carbsConsumed: toOptionalFiniteNumber(p.carbsConsumed),
             fatConsumed: toOptionalFiniteNumber(p.fatConsumed),
             fiberConsumed: toOptionalFiniteNumber(p.fiberConsumed),
+            ...(micronutrientsConsumed !== null && {
+              micronutrientsConsumed: micronutrientsConsumed as Prisma.InputJsonValue,
+            }),
             clientUpdatedAt: safeClientUpdatedAt,
           },
         });
@@ -2000,6 +2076,101 @@ export class SyncService {
         return { id: clientSideId, status: 'SYNCED', serverId: created.id };
       }
 
+      case MutationType.CREATE_HYDRATION_LOG: {
+        const p = mutation.payload;
+        if (!p || typeof p !== 'object' || Array.isArray(p)) {
+          throw new BadRequestException('Payload CREATE_HYDRATION_LOG non valido.');
+        }
+
+        const rawAmount = this.expectFiniteRange(
+          'amountMl',
+          p.amountMl,
+          HYDRATION_LIMITS.MIN_ENTRY_ML,
+          HYDRATION_LIMITS.MAX_ENTRY_ML,
+          false,
+        );
+        if (rawAmount === undefined || rawAmount === null) {
+          throw new BadRequestException(
+            `amountMl obbligatorio (${HYDRATION_LIMITS.MIN_ENTRY_ML}–${HYDRATION_LIMITS.MAX_ENTRY_ML} ml).`,
+          );
+        }
+        const amountMl = Math.round(rawAmount);
+
+        if (typeof p.loggedAt !== 'string' || !p.loggedAt.trim()) {
+          throw new BadRequestException('loggedAt obbligatorio (ISO-8601).');
+        }
+        const trimmedLoggedAt = p.loggedAt.trim();
+        const loggedAt = new Date(trimmedLoggedAt);
+        if (
+          !/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i.test(
+            trimmedLoggedAt,
+          ) ||
+          Number.isNaN(loggedAt.getTime())
+        ) {
+          throw new BadRequestException('Data loggedAt non valida (atteso ISO-8601).');
+        }
+
+        let cleanNotes: string | null | undefined;
+        if (p.notes !== undefined) {
+          if (p.notes === null) {
+            cleanNotes = null;
+          } else if (typeof p.notes !== 'string') {
+            throw new BadRequestException('notes deve essere una stringa.');
+          } else {
+            if (p.notes.length > 200) {
+              throw new BadRequestException('notes non può superare 200 caratteri.');
+            }
+            cleanNotes = p.notes.trim() || null;
+          }
+        }
+
+        const existing = await this.prisma.hydrationLog.findUnique({
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId,
+            },
+          },
+        });
+
+        if (
+          existing?.clientUpdatedAt &&
+          safeClientUpdatedAt < existing.clientUpdatedAt
+        ) {
+          return {
+            id: clientSideId,
+            status: 'REJECTED_STALE',
+            winner: existing,
+          };
+        }
+
+        const saved = await this.prisma.hydrationLog.upsert({
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId,
+            },
+          },
+          create: {
+            userId,
+            clientSideId,
+            amountMl,
+            loggedAt,
+            notes: cleanNotes ?? null,
+            clientUpdatedAt: safeClientUpdatedAt,
+          },
+          update: {
+            amountMl,
+            loggedAt,
+            ...(cleanNotes !== undefined && { notes: cleanNotes }),
+            deletedAt: null,
+            clientUpdatedAt: safeClientUpdatedAt,
+          },
+        });
+
+        return { id: clientSideId, status: 'SYNCED', serverId: saved.id };
+      }
+
       case MutationType.DELETE_RECORD: {
         return this.handleDeleteRecord(userId, clientSideId, mutation.payload);
       }
@@ -2329,6 +2500,7 @@ export class SyncService {
     const delegateMap: Record<DeleteRecordEntityType, any> = {
       MEASUREMENT: this.prisma.measurement,
       NUTRITION_LOG: this.prisma.nutritionLog,
+      HYDRATION_LOG: this.prisma.hydrationLog,
       WORKOUT_LOG: this.prisma.workoutLog,
       WORKOUT_PLAN: this.prisma.workoutPlan,
       RECIPE: this.prisma.recipe,

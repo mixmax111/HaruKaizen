@@ -230,6 +230,144 @@ describe('FoodAggregatorService (3-Tier Pipeline)', () => {
       expect(mockOffService.searchByName).toHaveBeenCalledWith('pollo');
       expect(mockUsdaFallbackService.searchByName).toHaveBeenCalledWith('pollo');
     });
+
+    it('should rank user CoW > CREA_INRAN > verified > unverified and map normalized micronutrients', async () => {
+      mockPrisma.foodItem.findMany.mockResolvedValueOnce([
+        {
+          id: 'unverified-off',
+          userId: null,
+          name: 'Salmone Affumicato OFF',
+          calories100g: 190,
+          protein100g: 20,
+          carbs100g: 1,
+          fat100g: 12,
+          source: 'OPEN_FOOD_FACTS',
+          isVerified: false,
+          micronutrients: null,
+        },
+        {
+          id: 'verified-usda',
+          userId: null,
+          name: 'Salmon Atlantic USDA',
+          calories100g: 208,
+          protein100g: 20,
+          carbs100g: 0,
+          fat100g: 13,
+          source: 'USDA',
+          isVerified: true,
+          micronutrients: { vitaminDMcg: 13.1 },
+        },
+        {
+          id: 'crea-salmon',
+          userId: null,
+          name: 'Salmone fresco (trancio, crudo)',
+          calories100g: 185,
+          protein100g: 18.4,
+          carbs100g: 0,
+          fat100g: 12,
+          servingSizeG: 150,
+          source: 'CREA_INRAN',
+          externalId: 'CREA-0029',
+          isVerified: true,
+          micronutrients: {
+            vitaminDMcg: 11.0,
+            vitaminB12Mcg: 3.236,
+            potassiumMg: 390,
+            unknownInvalid: 50,
+            ironMg: -1,
+          },
+        },
+        {
+          id: 'cow-user-salmon',
+          userId: 'user-1',
+          name: 'Salmone mio (CoW)',
+          calories100g: 195,
+          protein100g: 19,
+          carbs100g: 0,
+          fat100g: 12.5,
+          source: 'LOCAL',
+          isVerified: false,
+          isUserEdited: true,
+          basedOnId: 'crea-salmon',
+          micronutrients: { vitaminDMcg: 12.0 },
+        },
+        {
+          id: 'unverified-other',
+          userId: null,
+          name: 'Salmone generico',
+          calories100g: 180,
+          protein100g: 18,
+          carbs100g: 0,
+          fat100g: 11,
+          source: 'OPEN_FOOD_FACTS',
+          isVerified: false,
+          micronutrients: {},
+        },
+      ]);
+
+      const results = await service.search('salmone', 'user-1');
+
+      expect(results.map((r) => r.id)).toEqual([
+        'cow-user-salmon',
+        'crea-salmon',
+        'verified-usda',
+        'unverified-off',
+        'unverified-other',
+      ]);
+
+      const creaResult = results[1];
+      expect(creaResult.source).toBe('CREA_INRAN');
+      expect(creaResult.externalId).toBe('CREA-0029');
+      expect(creaResult.servingSizeG).toBe(150);
+      expect(creaResult.micronutrients).toEqual({
+        vitaminDMcg: 11,
+        vitaminB12Mcg: 3.24,
+        potassiumMg: 390,
+      });
+
+      expect(results[0].micronutrients).toEqual({ vitaminDMcg: 12 });
+      expect(results[3].micronutrients).toBeNull();
+      expect(results[4].micronutrients).toBeNull();
+    });
+
+    it('should rank CREA_INRAN first when unauthenticated search has verified and unverified alternatives', async () => {
+      mockPrisma.foodItem.findMany.mockResolvedValueOnce([
+        {
+          id: 'verified-usda',
+          userId: null,
+          name: 'Avena USDA',
+          calories100g: 389,
+          protein100g: 16.9,
+          carbs100g: 66.3,
+          fat100g: 6.9,
+          source: 'USDA',
+          isVerified: true,
+        },
+        {
+          id: 'crea-avena',
+          userId: null,
+          name: 'Fiocchi di avena (Avena decorticata)',
+          calories100g: 379,
+          protein100g: 13.2,
+          carbs100g: 64.5,
+          fat100g: 6.5,
+          source: 'CREA_INRAN',
+          externalId: 'CREA-0012',
+          isVerified: true,
+          micronutrients: { magnesiumMg: 148, ironMg: 4.2 },
+        },
+      ]);
+      mockOffService.searchByName.mockResolvedValueOnce([]);
+      mockUsdaFallbackService.searchByName.mockResolvedValueOnce([]);
+
+      const results = await service.search('avena');
+
+      expect(results[0].id).toBe('crea-avena');
+      expect(results[0].source).toBe('CREA_INRAN');
+      expect(results[0].micronutrients).toEqual({ magnesiumMg: 148, ironMg: 4.2 });
+      expect(results[1].id).toBe('verified-usda');
+    });
   });
 });
+
 
