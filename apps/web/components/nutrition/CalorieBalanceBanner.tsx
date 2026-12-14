@@ -1,53 +1,21 @@
 'use client';
 
 import React from 'react';
-import { AlertTriangle, Info, Flame, ShieldAlert, Sparkles, Activity } from 'lucide-react';
+import {
+  AlertTriangle,
+  Info,
+  Flame,
+  ShieldAlert,
+  Sparkles,
+  Activity,
+  Dumbbell,
+  Leaf,
+} from 'lucide-react';
 import { useExperienceMode } from '../../lib/experience-mode-context';
+import type { NutritionSummaryData } from '../../lib/nutrition-types';
 
 interface CalorieBalanceBannerProps {
-  summary: {
-    consumed: {
-      calories: number;
-      protein: number;
-      carbs: number;
-      fat: number;
-      fiber: number;
-      isFiberIncomplete: boolean;
-      fiberDisplay: string;
-      totalEntries: number;
-    };
-    burnedCalories: number;
-    targets: {
-      calories: number;
-      proteinG: number;
-      carbsG: number;
-      fatG: number;
-      fiberG: number;
-      targetMode: string;
-      goalType: string;
-      floorAdjustmentApplied?: boolean;
-      advisoryWarnings?: string[];
-      clinicalDisclaimer?: string;
-    };
-    balance: {
-      effectiveTargetCalories: number;
-      netEstimatedBalance?: number | null;
-      estimatedNetBalance?: number | null;
-      calorieBalanceMode: 'SIMPLE' | 'ACTIVE';
-      isBalanceHidden?: boolean;
-      isNetBalanceHidden?: boolean;
-      hiddenReason?: string | null;
-      recoveredBurnedCalories?: number;
-      burnedCaloriesRecovered?: number;
-    };
-    fiberSummary?: {
-      totalFiberG: number;
-      isFiberIncomplete: boolean;
-      displayValue: string;
-      itemsWithFiberCount: number;
-      totalItemsCount: number;
-    };
-  } | null;
+  summary: NutritionSummaryData | null;
 }
 
 export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
@@ -56,15 +24,36 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
 
   const { consumed, burnedCalories = 0, targets, balance } = summary;
 
-  const netBalance = balance.netEstimatedBalance !== undefined ? balance.netEstimatedBalance : (balance.estimatedNetBalance ?? null);
-  const isHidden = balance.isBalanceHidden !== undefined ? balance.isBalanceHidden : Boolean(balance.isNetBalanceHidden);
-  const recoveredBurned = balance.recoveredBurnedCalories !== undefined ? balance.recoveredBurnedCalories : (balance.burnedCaloriesRecovered ?? 0);
+  const netBalance =
+    balance.netEstimatedBalance !== undefined
+      ? balance.netEstimatedBalance
+      : balance.estimatedNetBalance ?? null;
+  const isHidden =
+    balance.isBalanceHidden !== undefined
+      ? balance.isBalanceHidden
+      : Boolean(balance.isNetBalanceHidden);
+  const recoveredBurned =
+    balance.recoveredBurnedCalories !== undefined
+      ? balance.recoveredBurnedCalories
+      : balance.burnedCaloriesRecovered ?? 0;
 
   // Calcolo percentuali macro rispetto ai target
-  const pPct = (targets.proteinG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.protein ?? 0) / targets.proteinG) * 100)) : 0;
-  const cPct = (targets.carbsG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.carbs ?? 0) / targets.carbsG) * 100)) : 0;
-  const fPct = (targets.fatG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.fat ?? 0) / targets.fatG) * 100)) : 0;
-  const fibPct = (targets.fiberG ?? 0) > 0 ? Math.min(100, Math.round(((consumed.fiber ?? 0) / targets.fiberG) * 100)) : 0;
+  const pPct =
+    (targets.proteinG ?? 0) > 0
+      ? Math.min(100, Math.round(((consumed.protein ?? 0) / targets.proteinG) * 100))
+      : 0;
+  const cPct =
+    (targets.carbsG ?? 0) > 0
+      ? Math.min(100, Math.round(((consumed.carbs ?? 0) / targets.carbsG) * 100))
+      : 0;
+  const fPct =
+    (targets.fatG ?? 0) > 0
+      ? Math.min(100, Math.round(((consumed.fat ?? 0) / targets.fatG) * 100))
+      : 0;
+  const fibPct =
+    (targets.fiberG ?? 0) > 0
+      ? Math.min(100, Math.round(((consumed.fiber ?? 0) / targets.fiberG) * 100))
+      : 0;
 
   const modeLabel = targets.targetMode === 'AUTO' ? 'Automatico' : 'Manuale';
   const goalLabel =
@@ -74,9 +63,16 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
       ? 'Surplus'
       : 'Mantenimento';
 
+  const dayTypeDelta = Math.round(
+    targets.calorieDeltaKcal ?? targets.dayTypeCalorieDeltaKcal ?? 0,
+  );
+  const dayTypeDeltaText = `${dayTypeDelta >= 0 ? '+' : ''}${dayTypeDelta} kcal`;
+  const isWorkoutDay = targets.dayType === 'WORKOUT';
+  const baselineKcal = targets.baselineCalories ?? targets.baseTargetCalories;
+
   return (
     <div className="flex flex-col gap-3.5">
-      {/* Disclaimer informativo */}
+      {/* Disclaimer informativo + Badge Stato V2/V3 */}
       <div className="bg-surface-container border border-outline-variant rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-on-surface-variant">
         <span className="flex items-start sm:items-center gap-2">
           <Info size={14} className="text-outline shrink-0 mt-0.5 sm:mt-0" />
@@ -85,9 +81,33 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
               'HaruKaizen non fornisce pareri medici e non sostituisce un medico, un dietista o un nutrizionista qualificato.'}
           </span>
         </span>
-        <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-surface-container-low border border-outline-variant text-on-surface-variant shrink-0 self-start sm:self-auto">
-          {isAdvanced ? `${modeLabel} • ${goalLabel}` : goalLabel}
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-start sm:self-auto">
+          {targets.adaptiveTdeeActive && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-tertiary-container text-on-tertiary-container border border-tertiary/30">
+              <Activity size={11} />
+              <span>TDEE Adattivo attivo</span>
+            </span>
+          )}
+          {targets.isDayTypeModulated && (
+            <span
+              className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full tabular-nums ${
+                isWorkoutDay
+                  ? 'bg-primary/15 text-primary border border-primary/25'
+                  : 'bg-secondary-container text-on-secondary-container border border-secondary/30'
+              }`}
+            >
+              {isWorkoutDay ? <Dumbbell size={11} /> : <Leaf size={11} />}
+              <span>
+                {isWorkoutDay
+                  ? `Giorno Allenamento (${dayTypeDeltaText})`
+                  : `Giorno Riposo (${dayTypeDeltaText})`}
+              </span>
+            </span>
+          )}
+          <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-surface-container-low border border-outline-variant text-on-surface-variant">
+            {isAdvanced ? `${modeLabel} • ${goalLabel}` : goalLabel}
+          </span>
+        </div>
       </div>
 
       {/* Avviso Pavimento Calorico */}
@@ -140,6 +160,8 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
             {isAdvanced
               ? balance.calorieBalanceMode === 'ACTIVE'
                 ? `Base ${targets.calories} + ${recoveredBurned} rec`
+                : targets.isDayTypeModulated && baselineKcal
+                ? `Base ${baselineKcal} kcal • ${isWorkoutDay ? 'Allenamento' : 'Riposo'}`
                 : 'Modalità semplice'
               : `Obiettivo: ${goalLabel}`}
           </span>

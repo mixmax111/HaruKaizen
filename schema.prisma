@@ -68,6 +68,8 @@ model User {
   mealSlots          MealSlot[]
   recipes            Recipe[]
   documents          UserDocument[]
+  favoriteFoods      UserFavoriteFood[]
+  adaptiveCheckIns   AdaptiveTdeeCheckIn[]
 
   @@map("users")
 }
@@ -106,6 +108,7 @@ model UserSettings {
   isLactating               Boolean   @default(false) @map("is_lactating")
   aiDailyRequestLimit       Int       @default(20) @map("ai_daily_request_limit")
   experienceMode            String    @default("SIMPLE") @map("experience_mode")
+  targetModeSettings        Json?     @map("target_mode_settings")
   clientUpdatedAt           DateTime? @map("client_updated_at")
 
   updatedAt            DateTime @updatedAt @map("updated_at")
@@ -357,6 +360,7 @@ model FoodItem {
   dietDayItems      DietDayItem[]
   nutritionLogs     NutritionLog[]
   recipeIngredients RecipeIngredient[]
+  favoritedBy       UserFavoriteFood[]
 
   @@unique([userId, clientSideId])
   @@index([barcode])
@@ -538,4 +542,65 @@ model UserDocument {
   @@unique([userId, clientSideId])
   @@index([userId, isActiveInRag])
   @@map("user_documents")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// NUTRITION V2 FAST LOGGING & ADAPTIVE TDEE V2 (SPRINT 4)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model UserFavoriteFood {
+  id              String    @id @default(uuid())
+  clientSideId    String?   @map("client_side_id")
+  userId          String    @map("user_id")
+  foodItemId      String    @map("food_item_id")
+  defaultQuantityG Float?   @map("default_quantity_g")
+  defaultMealType String?   @map("default_meal_type")
+  pinnedOrder     Int       @default(0) @map("pinned_order")
+  clientUpdatedAt DateTime? @map("client_updated_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  foodItem        FoodItem  @relation(fields: [foodItemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, foodItemId])
+  @@unique([userId, clientSideId])
+  @@index([userId, deletedAt])
+  @@map("user_favorite_foods")
+}
+
+model AdaptiveTdeeCheckIn {
+  id                  String    @id @default(uuid())
+  clientSideId        String?   @map("client_side_id")
+  userId              String    @map("user_id")
+  windowStart         DateTime  @map("window_start") @db.Date
+  windowEnd           DateTime  @map("window_end") @db.Date
+  weighInCount        Int       @map("weigh_in_count")
+  nutritionDayCount   Int       @map("nutrition_day_count")
+  trendWeightStartKg  Float     @map("trend_weight_start_kg")
+  trendWeightEndKg    Float     @map("trend_weight_end_kg")
+  avgDailyIntakeKcal  Float     @map("avg_daily_intake_kcal")
+  priorTdeeKcal       Int?      @map("prior_tdee_kcal")
+  estimatedTdeeKcal   Int       @map("estimated_tdee_kcal")
+  confidence          String    @default("LOW") // "LOW" | "MEDIUM" | "HIGH"
+  previousTargetKcal  Int       @map("previous_target_kcal")
+  proposedTargetKcal  Int       @map("proposed_target_kcal")
+  proposedProteinG    Float     @map("proposed_protein_g")
+  proposedCarbsG      Float     @map("proposed_carbs_g")
+  proposedFatG        Float     @map("proposed_fat_g")
+  decision            String    @default("PENDING") // "PENDING" | "ACCEPTED" | "DISMISSED" | "BLOCKED"
+  rationale           String    @db.Text
+  respondedAt         DateTime? @map("responded_at")
+  clientUpdatedAt     DateTime? @map("client_updated_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
+
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clientSideId])
+  @@index([userId, createdAt])
+  @@index([userId, deletedAt])
+  @@map("adaptive_tdee_check_ins")
 }

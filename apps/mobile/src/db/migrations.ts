@@ -1,6 +1,6 @@
 import type { SQLiteExecutor } from './client';
 
-export const CURRENT_DB_VERSION = 2;
+export const CURRENT_DB_VERSION = 3;
 
 export const CORE_TABLE_NAMES = [
   'local_profile',
@@ -19,6 +19,8 @@ export const CORE_TABLE_NAMES = [
   'local_workout_log_exercises',
   'local_workout_log_sets',
   'local_progress_media',
+  'local_favorite_foods',
+  'local_adaptive_check_ins',
   'outbox_mutations',
   'sync_state',
 ] as const;
@@ -399,6 +401,58 @@ CREATE INDEX IF NOT EXISTS idx_progress_media_captured ON local_progress_media(c
 CREATE INDEX IF NOT EXISTS idx_outbox_status_created ON outbox_mutations(status, created_at);
 `;
 
+const V3_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS local_favorite_foods (
+  id TEXT PRIMARY KEY,
+  client_side_id TEXT UNIQUE,
+  server_id TEXT UNIQUE,
+  food_item_id TEXT NOT NULL REFERENCES local_food_items(id) ON DELETE CASCADE,
+  default_quantity_g REAL,
+  default_meal_type TEXT,
+  pinned_order INTEGER NOT NULL DEFAULT 0,
+  sync_status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+  client_updated_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS local_adaptive_check_ins (
+  id TEXT PRIMARY KEY,
+  client_side_id TEXT UNIQUE,
+  server_id TEXT UNIQUE,
+  window_start TEXT NOT NULL,
+  window_end TEXT NOT NULL,
+  weigh_in_count INTEGER NOT NULL,
+  nutrition_day_count INTEGER NOT NULL,
+  trend_weight_start_kg REAL NOT NULL,
+  trend_weight_end_kg REAL NOT NULL,
+  avg_daily_intake_kcal REAL NOT NULL,
+  prior_tdee_kcal INTEGER,
+  estimated_tdee_kcal INTEGER NOT NULL,
+  confidence TEXT NOT NULL DEFAULT 'LOW',
+  previous_target_kcal INTEGER NOT NULL,
+  proposed_target_kcal INTEGER NOT NULL,
+  proposed_protein_g REAL NOT NULL,
+  proposed_carbs_g REAL NOT NULL,
+  proposed_fat_g REAL NOT NULL,
+  decision TEXT NOT NULL DEFAULT 'PENDING',
+  rationale TEXT NOT NULL,
+  responded_at TEXT,
+  sync_status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+  client_updated_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_favorite_foods_food_item ON local_favorite_foods(food_item_id);
+CREATE INDEX IF NOT EXISTS idx_favorite_foods_deleted_at ON local_favorite_foods(food_item_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_favorite_foods_pinned_order ON local_favorite_foods(deleted_at, pinned_order, updated_at);
+CREATE INDEX IF NOT EXISTS idx_adaptive_check_ins_created_deleted ON local_adaptive_check_ins(created_at, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_adaptive_check_ins_decision_deleted ON local_adaptive_check_ins(decision, deleted_at);
+`;
+
 function ensureColumnExists(
   db: SQLiteExecutor,
   tableName: string,
@@ -441,6 +495,11 @@ export function runMigrations(db: SQLiteExecutor): number {
       ensureColumnExists(db, 'local_settings', 'paired_user_id', 'TEXT');
       ensureColumnExists(db, 'local_settings', 'paired_email', 'TEXT');
       db.execSync('PRAGMA user_version = 2;');
+    }
+    if (versionInTxn < 3) {
+      ensureColumnExists(db, 'local_settings', 'target_mode_settings_json', 'TEXT');
+      db.execSync(V3_MIGRATION_SQL);
+      db.execSync('PRAGMA user_version = 3;');
     }
   });
 

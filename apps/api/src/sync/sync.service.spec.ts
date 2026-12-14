@@ -92,6 +92,16 @@ describe('SyncService', () => {
         findUnique: vi.fn(),
         create: vi.fn(),
       },
+      userFavoriteFood: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
+        upsert: vi.fn(),
+      },
+      adaptiveTdeeCheckIn: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
+        create: vi.fn(),
+      },
     };
 
     service = new SyncService(mockPrisma as unknown as PrismaService);
@@ -1281,6 +1291,251 @@ describe('SyncService', () => {
       });
       const newerRes = await service.pullChanges('user-1', since);
       expect(newerRes.changes.userProfile?.heightCm).toBe(181);
+    });
+  });
+
+  describe('Sprint 4 Sync (TOGGLE_FAVORITE_FOOD, CREATE_ADAPTIVE_CHECKIN, targetModeSettings)', () => {
+    it('merges partial targetModeSettings in UPDATE_SETTINGS and returns normalized targetModeSettings, favoriteFoods, and adaptiveCheckIns in pullChanges', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        clientUpdatedAt: new Date('2026-12-10T10:00:00.000Z'),
+        targetModeSettings: {
+          dayTypeCyclingEnabled: false,
+          activeAdaptiveTdeeKcal: 2620,
+        },
+      });
+      mockPrisma.userSettings.upsert.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+      });
+
+      const pushRes = await service.processBatchSync('user-1', [
+        {
+          id: 'mut-tms-1',
+          type: MutationType.UPDATE_SETTINGS,
+          timestamp: '2026-12-10T11:00:00.000Z',
+          payload: {
+            targetModeSettings: {
+              dayTypeCyclingEnabled: true,
+              workoutDayCalorieDeltaPct: 12,
+              scheduledWorkoutDays: [1, 4],
+            },
+          },
+        },
+      ]);
+
+      expect(pushRes.results[0].status).toBe('SYNCED');
+      const upsertCall = mockPrisma.userSettings.upsert.mock.calls[0][0];
+      expect(upsertCall.update.targetModeSettings).toEqual({
+        dayTypeCyclingEnabled: true,
+        workoutDayCalorieDeltaPct: 12,
+        restDayCalorieDeltaPct: -10,
+        carbsModulationPriority: true,
+        scheduledWorkoutDays: [1, 4],
+        autoDetectFromWorkoutLogs: true,
+        activeAdaptiveTdeeKcal: 2620,
+      });
+
+      mockPrisma.userFavoriteFood.findMany.mockResolvedValueOnce([
+        { id: 'fav-1', foodItemId: 'food-1', pinnedOrder: 0 },
+      ]);
+      mockPrisma.adaptiveTdeeCheckIn.findMany.mockResolvedValueOnce([
+        { id: 'chk-1', estimatedTdeeKcal: 2620, decision: 'ACCEPTED' },
+      ]);
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        targetModeSettings: { dayTypeCyclingEnabled: true, activeAdaptiveTdeeKcal: 2620 },
+      });
+
+      const pullRes = await service.pullChanges('user-1');
+      expect(pullRes.changes.favoriteFoods).toHaveLength(1);
+      expect(pullRes.changes.adaptiveCheckIns).toHaveLength(1);
+      expect(pullRes.changes.settings?.targetModeSettings).toEqual({
+        dayTypeCyclingEnabled: true,
+        workoutDayCalorieDeltaPct: 10,
+        restDayCalorieDeltaPct: -10,
+        carbsModulationPriority: true,
+        scheduledWorkoutDays: [],
+        autoDetectFromWorkoutLogs: true,
+        activeAdaptiveTdeeKcal: 2620,
+      });
+    });
+
+    it('handles TOGGLE_FAVORITE_FOOD add, soft-delete, food ownership, idempotency, and LWW', async () => {
+      // 1. Add favorite
+      mockPrisma.userFavoriteFood.findUnique
+        .mockResolvedValueOnce(null) // by clientSideId
+        .mockResolvedValueOnce(null); // by foodItemId
+      mockPrisma.foodItem.findFirst.mockResolvedValueOnce({
+        id: 'food-1',
+        userId: null,
+        deletedAt: null,
+      });
+      mockPrisma.userFavoriteFood.upsert.mockResolvedValueOnce({
+        id: 'fav-srv-1',
+        foodItemId: 'food-1',
+      });
+
+      const addRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-fav-add',
+          type: MutationType.TOGGLE_FAVORITE_FOOD,
+          timestamp: '2026-12-12T10:00:00.000Z',
+          payload: {
+            foodItemId: 'food-1',
+            isFavorite: true,
+            defaultQuantityG: 120,
+            defaultMealType: 'BREAKFAST',
+            pinnedOrder: 2,
+          },
+        },
+      ]);
+      expect(addRes.results[0]).toEqual({
+        id: 'cs-fav-add',
+        status: 'SYNCED',
+        serverId: 'fav-srv-1',
+      });
+
+      // 2. Stale unfavorite rejected via LWW
+      mockPrisma.userFavoriteFood.findUnique
+        .mockResolvedValueOnce(null) // by clientSideId
+        .mockResolvedValueOnce({
+          id: 'fav-srv-1',
+          clientUpdatedAt: new Date('2026-12-12T10:00:00.000Z'),
+          deletedAt: null,
+        });
+      mockPrisma.foodItem.findFirst.mockResolvedValueOnce({
+        id: 'food-1',
+        userId: null,
+        deletedAt: null,
+      });
+
+      const staleRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-fav-stale',
+          type: MutationType.TOGGLE_FAVORITE_FOOD,
+          timestamp: '2026-12-12T09:00:00.000Z',
+          payload: { foodItemId: 'food-1', isFavorite: false },
+        },
+      ]);
+      expect(staleRes.results[0].status).toBe('REJECTED_STALE');
+
+      // 3. Unauthorized foreign food fails cleanly
+      mockPrisma.userFavoriteFood.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.foodItem.findFirst.mockResolvedValueOnce(null);
+
+      const foreignRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-fav-foreign',
+          type: MutationType.TOGGLE_FAVORITE_FOOD,
+          timestamp: '2026-12-12T11:00:00.000Z',
+          payload: { foodItemId: 'food-other-user', isFavorite: true },
+        },
+      ]);
+      expect(foreignRes.results[0].status).toBe('FAILED');
+    });
+
+    it('processes CREATE_ADAPTIVE_CHECKIN after measurements/logs, activates adaptive TDEE on ACCEPT, and rejects unsafe ACCEPT', async () => {
+      const daysAgoDate = (days: number) => {
+        const now = new Date();
+        return new Date(
+          Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days, 12, 0, 0),
+        );
+      };
+
+      mockPrisma.adaptiveTdeeCheckIn.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        heightCm: 180,
+        sex: 'M',
+        birthDate: new Date('1994-05-10'),
+        lifestyleMultiplier: 1.5,
+        userSettings: {
+          targetMode: 'AUTO',
+          goalType: 'CUT',
+          deficitPct: 15,
+          targetModeSettings: { dayTypeCyclingEnabled: true },
+        },
+      });
+      mockPrisma.measurement.findMany.mockResolvedValueOnce(
+        Array.from({ length: 10 }, (_, idx) => ({
+          recordedAt: daysAgoDate(12 - idx),
+          weightKg: 80.0 - idx * 0.1,
+        })),
+      );
+      mockPrisma.nutritionLog.findMany.mockResolvedValueOnce(
+        Array.from({ length: 10 }, (_, idx) => ({
+          loggedAt: daysAgoDate(12 - idx),
+          caloriesConsumed: 2400,
+        })),
+      );
+      mockPrisma.adaptiveTdeeCheckIn.create.mockResolvedValueOnce({
+        id: 'chk-srv-1',
+      });
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        targetModeSettings: { dayTypeCyclingEnabled: true },
+      });
+      mockPrisma.userSettings.upsert.mockResolvedValueOnce({ id: 'set-1' });
+
+      const acceptRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-chk-accept',
+          type: MutationType.CREATE_ADAPTIVE_CHECKIN,
+          timestamp: '2026-12-14T02:00:00.000Z',
+          payload: { windowDays: 14, decision: 'ACCEPT' },
+        },
+      ]);
+
+      expect(acceptRes.results[0]).toEqual({
+        id: 'cs-chk-accept',
+        status: 'SYNCED',
+        serverId: 'chk-srv-1',
+      });
+      const settingsUpsert = mockPrisma.userSettings.upsert.mock.calls[0][0];
+      expect(settingsUpsert.update.targetModeSettings.dayTypeCyclingEnabled).toBe(true);
+      expect(settingsUpsert.update.targetModeSettings.activeAdaptiveTdeeKcal).toBeGreaterThan(2000);
+
+      // Idempotent retry
+      mockPrisma.adaptiveTdeeCheckIn.findUnique.mockResolvedValueOnce({
+        id: 'chk-srv-1',
+        clientSideId: 'cs-chk-accept',
+        clientUpdatedAt: new Date('2026-12-14T02:00:00.000Z'),
+      });
+      const retryRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-chk-accept',
+          type: MutationType.CREATE_ADAPTIVE_CHECKIN,
+          timestamp: '2026-12-14T02:00:00.000Z',
+          payload: { windowDays: 14, decision: 'ACCEPT' },
+        },
+      ]);
+      expect(retryRes.results[0].status).toBe('ALREADY_SYNCED');
+
+      // Insufficient data rejects ACCEPT as FAILED
+      mockPrisma.adaptiveTdeeCheckIn.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: 'user-1',
+        heightCm: 180,
+        sex: 'M',
+        birthDate: new Date('1994-05-10'),
+        lifestyleMultiplier: 1.5,
+        userSettings: null,
+      });
+      mockPrisma.measurement.findMany.mockResolvedValueOnce([]);
+      mockPrisma.nutritionLog.findMany.mockResolvedValueOnce([]);
+
+      const blockedRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-chk-blocked',
+          type: MutationType.CREATE_ADAPTIVE_CHECKIN,
+          timestamp: '2026-12-14T02:05:00.000Z',
+          payload: { windowDays: 14, decision: 'ACCEPT' },
+        },
+      ]);
+      expect(blockedRes.results[0].status).toBe('FAILED');
     });
   });
 });

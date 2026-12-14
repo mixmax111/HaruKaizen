@@ -11,10 +11,12 @@ import {
   CoachTone,
   DocumentCategory,
   Sex,
+  calculateAdaptiveTdee,
   calculateAge,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
   isExperienceMode,
+  normalizeTargetModeSettings,
   resolveUserWeightKg,
 } from '@harukaizen/shared';
 import {
@@ -77,6 +79,8 @@ export interface PullSyncChanges {
   foodItems: any[];
   recipes: any[];
   nutritionLogs: any[];
+  favoriteFoods: any[];
+  adaptiveCheckIns: any[];
   settings: any | null;
 }
 
@@ -131,6 +135,8 @@ export class SyncService {
       foodItems,
       recipes,
       nutritionLogs,
+      favoriteFoods,
+      adaptiveCheckIns,
       rawSettings,
     ] = await Promise.all([
       this.prisma.user.findUnique({
@@ -224,6 +230,21 @@ export class SyncService {
         },
         orderBy: deltaFilter ? { updatedAt: 'asc' } : { loggedAt: 'desc' },
       }),
+      this.prisma.userFavoriteFood
+        ? this.prisma.userFavoriteFood.findMany({
+            where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
+            include: { foodItem: true },
+            orderBy: deltaFilter
+              ? { updatedAt: 'asc' }
+              : [{ pinnedOrder: 'asc' }, { updatedAt: 'desc' }],
+          })
+        : Promise.resolve([]),
+      this.prisma.adaptiveTdeeCheckIn
+        ? this.prisma.adaptiveTdeeCheckIn.findMany({
+            where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
+            orderBy: deltaFilter ? { updatedAt: 'asc' } : { createdAt: 'desc' },
+          })
+        : Promise.resolve([]),
       sinceDate
         ? this.prisma.userSettings.findFirst({
             where: { userId, updatedAt: { gt: sinceDate } },
@@ -292,6 +313,8 @@ export class SyncService {
         foodItems,
         recipes,
         nutritionLogs,
+        favoriteFoods,
+        adaptiveCheckIns,
         settings,
       },
     };
@@ -311,14 +334,20 @@ export class SyncService {
   }
 
   private sanitizeSettings(rawSettings: Record<string, any>): Record<string, any> {
-    const { llmApiKey, ...safeSettings } = rawSettings;
+    const { llmApiKey, targetModeSettings, ...safeSettings } = rawSettings;
     return {
       ...safeSettings,
+      ...(targetModeSettings !== undefined && {
+        targetModeSettings: normalizeTargetModeSettings(targetModeSettings),
+      }),
       hasApiKey: Boolean(llmApiKey),
     };
   }
 
-  private buildValidatedSettingsPatch(payload: unknown): Record<string, unknown> {
+  private buildValidatedSettingsPatch(
+    payload: unknown,
+    existingSettings?: Record<string, any> | null,
+  ): Record<string, unknown> {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new BadRequestException('Payload impostazioni non valido.');
     }
@@ -502,6 +531,23 @@ export class SyncService {
       data.isLactating = p.isLactating;
     }
 
+    if (p.targetModeSettings !== undefined) {
+      if (
+        !p.targetModeSettings ||
+        typeof p.targetModeSettings !== 'object' ||
+        Array.isArray(p.targetModeSettings)
+      ) {
+        throw new BadRequestException('targetModeSettings non valido.');
+      }
+      const baseTargetModeSettings = normalizeTargetModeSettings(
+        existingSettings?.targetModeSettings,
+      );
+      data.targetModeSettings = normalizeTargetModeSettings({
+        ...baseTargetModeSettings,
+        ...(p.targetModeSettings as Record<string, unknown>),
+      });
+    }
+
     if (Object.keys(data).length === 0) {
       throw new BadRequestException('Nessun campo impostazioni valido fornito.');
     }
@@ -518,6 +564,7 @@ export class SyncService {
         return 1;
       case MutationType.CREATE_MEASUREMENT:
       case MutationType.CREATE_WORKOUT_PLAN:
+      case MutationType.TOGGLE_FAVORITE_FOOD:
         return 2;
       case MutationType.CREATE_RECIPE:
       case MutationType.UPDATE_WORKOUT_PLAN:
@@ -528,6 +575,8 @@ export class SyncService {
         return 4;
       case MutationType.DELETE_RECORD:
         return 5;
+      case MutationType.CREATE_ADAPTIVE_CHECKIN:
+        return 6;
       default:
         return 4;
     }
@@ -1292,7 +1341,10 @@ export class SyncService {
           };
         }
 
-        const safePatch = this.buildValidatedSettingsPatch(mutation.payload);
+        const safePatch = this.buildValidatedSettingsPatch(
+          mutation.payload,
+          existing as Record<string, any> | null,
+        );
 
         const updated = await this.prisma.userSettings.upsert({
           where: { userId },
@@ -1496,6 +1548,456 @@ export class SyncService {
         });
 
         return { id: clientSideId, status: 'SYNCED', serverId: updated.id };
+      }
+
+      case MutationType.TOGGLE_FAVORITE_FOOD: {
+        const existingByClient = await this.prisma.userFavoriteFood.findUnique({
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId,
+            },
+          },
+        });
+
+        if (existingByClient) {
+          if (
+            existingByClient.clientUpdatedAt &&
+            safeClientUpdatedAt < existingByClient.clientUpdatedAt
+          ) {
+            return { id: clientSideId, status: 'REJECTED_STALE', winner: existingByClient };
+          }
+          return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existingByClient.id };
+        }
+
+        const p = mutation.payload || {};
+        let resolvedFoodItemId: string | undefined;
+
+        if (p.foodItemId) {
+          const food = await this.prisma.foodItem.findFirst({
+            where: {
+              id: String(p.foodItemId),
+              deletedAt: null,
+              OR: [{ userId }, { userId: null }],
+            },
+          });
+          if (!food) {
+            throw new ForbiddenException(
+              `Alimento non trovato o non autorizzato (${p.foodItemId}).`,
+            );
+          }
+          resolvedFoodItemId = food.id;
+        } else if (p.foodItemClientSideId) {
+          const food = await this.prisma.foodItem.findUnique({
+            where: {
+              userId_clientSideId: {
+                userId,
+                clientSideId: String(p.foodItemClientSideId),
+              },
+            },
+          });
+          if (!food || food.deletedAt) {
+            throw new BadRequestException(
+              `Alimento offline non trovato (${p.foodItemClientSideId}).`,
+            );
+          }
+          resolvedFoodItemId = food.id;
+        } else if ((p.source || p.externalSource) && (p.externalId || p.barcode)) {
+          const source = String(p.source || p.externalSource || 'OPEN_FOOD_FACTS');
+          const externalId = String(p.externalId || p.barcode).trim();
+          const globalFood = await this.prisma.foodItem.findFirst({
+            where: {
+              source,
+              externalId,
+              userId: null,
+              deletedAt: null,
+            },
+          });
+          if (!globalFood) {
+            throw new NotFoundException(
+              `Alimento globale non trovato (${source}:${externalId}).`,
+            );
+          }
+          resolvedFoodItemId = globalFood.id;
+        } else {
+          throw new BadRequestException(
+            'foodItemId obbligatorio per TOGGLE_FAVORITE_FOOD.',
+          );
+        }
+
+        const existingByFood = await this.prisma.userFavoriteFood.findUnique({
+          where: {
+            userId_foodItemId: {
+              userId,
+              foodItemId: resolvedFoodItemId,
+            },
+          },
+        });
+
+        if (
+          existingByFood?.clientUpdatedAt &&
+          safeClientUpdatedAt < existingByFood.clientUpdatedAt
+        ) {
+          return { id: clientSideId, status: 'REJECTED_STALE', winner: existingByFood };
+        }
+
+        let shouldRemove = false;
+        if (typeof p.isFavorite === 'boolean') {
+          shouldRemove = !p.isFavorite;
+        } else if (typeof p.deleted === 'boolean') {
+          shouldRemove = p.deleted;
+        } else if (typeof p.action === 'string') {
+          shouldRemove = ['REMOVE', 'DELETE', 'UNFAVORITE'].includes(
+            p.action.trim().toUpperCase(),
+          );
+        } else {
+          shouldRemove = Boolean(existingByFood && !existingByFood.deletedAt);
+        }
+
+        const defaultQuantityG =
+          p.defaultQuantityG !== undefined
+            ? this.expectFiniteRange(
+                'defaultQuantityG',
+                p.defaultQuantityG,
+                0.1,
+                10000,
+                true,
+              )
+            : undefined;
+        const defaultMealType =
+          p.defaultMealType !== undefined
+            ? p.defaultMealType === null
+              ? null
+              : String(p.defaultMealType).trim() || null
+            : undefined;
+        const pinnedOrderRaw =
+          p.pinnedOrder !== undefined
+            ? this.expectFiniteRange('pinnedOrder', p.pinnedOrder, -10000, 10000, false)
+            : undefined;
+        const pinnedOrder =
+          pinnedOrderRaw !== undefined && pinnedOrderRaw !== null
+            ? Math.round(pinnedOrderRaw)
+            : undefined;
+
+        const saved = await this.prisma.userFavoriteFood.upsert({
+          where: {
+            userId_foodItemId: {
+              userId,
+              foodItemId: resolvedFoodItemId,
+            },
+          },
+          create: {
+            userId,
+            foodItemId: resolvedFoodItemId,
+            clientSideId,
+            defaultQuantityG: defaultQuantityG ?? null,
+            defaultMealType: defaultMealType ?? null,
+            pinnedOrder: pinnedOrder ?? 0,
+            clientUpdatedAt: safeClientUpdatedAt,
+            deletedAt: shouldRemove ? safeClientUpdatedAt : null,
+          },
+          update: {
+            clientSideId,
+            clientUpdatedAt: safeClientUpdatedAt,
+            deletedAt: shouldRemove ? safeClientUpdatedAt : null,
+            ...(defaultQuantityG !== undefined && { defaultQuantityG }),
+            ...(defaultMealType !== undefined && { defaultMealType }),
+            ...(pinnedOrder !== undefined && { pinnedOrder }),
+          },
+        });
+
+        return { id: clientSideId, status: 'SYNCED', serverId: saved.id };
+      }
+
+      case MutationType.CREATE_ADAPTIVE_CHECKIN: {
+        const existing = await this.prisma.adaptiveTdeeCheckIn.findUnique({
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId,
+            },
+          },
+        });
+
+        if (existing) {
+          if (
+            existing.clientUpdatedAt &&
+            safeClientUpdatedAt < existing.clientUpdatedAt
+          ) {
+            return { id: clientSideId, status: 'REJECTED_STALE', winner: existing };
+          }
+          return { id: clientSideId, status: 'ALREADY_SYNCED', serverId: existing.id };
+        }
+
+        const p = mutation.payload || {};
+        const parsedWindowDays = Number(p.windowDays);
+        const windowDays = Number.isFinite(parsedWindowDays)
+          ? Math.min(28, Math.max(7, Math.trunc(parsedWindowDays)))
+          : 14;
+
+        let requestedDecision: 'ACCEPT' | 'DISMISS' | undefined;
+        if (p.decision !== undefined && p.decision !== null) {
+          const normalizedDecision = String(p.decision).trim().toUpperCase();
+          if (normalizedDecision === 'ACCEPT' || normalizedDecision === 'ACCEPTED') {
+            requestedDecision = 'ACCEPT';
+          } else if (
+            normalizedDecision === 'DISMISS' ||
+            normalizedDecision === 'DISMISSED'
+          ) {
+            requestedDecision = 'DISMISS';
+          } else if (normalizedDecision !== 'PENDING') {
+            throw new BadRequestException(
+              'decision non valido per CREATE_ADAPTIVE_CHECKIN.',
+            );
+          }
+        }
+
+        const now = new Date();
+        const todayUtc = new Date(
+          Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+        );
+        const endOfToday = new Date(
+          Date.UTC(
+            now.getUTCFullYear(),
+            now.getUTCMonth(),
+            now.getUTCDate(),
+            23,
+            59,
+            59,
+            999,
+          ),
+        );
+
+        const DATE_YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+        const rawWindowStart =
+          typeof p.windowStart === 'string' ? p.windowStart.trim().slice(0, 10) : '';
+        const rawWindowEnd =
+          typeof p.windowEnd === 'string' ? p.windowEnd.trim().slice(0, 10) : '';
+        const hasExplicitWindowDates =
+          p.windowDays === undefined &&
+          DATE_YMD_RE.test(rawWindowStart) &&
+          DATE_YMD_RE.test(rawWindowEnd) &&
+          rawWindowStart <= rawWindowEnd;
+
+        let windowStartDate: string;
+        let windowEndDate: string;
+        if (hasExplicitWindowDates) {
+          const parsedEnd = new Date(`${rawWindowEnd}T00:00:00.000Z`);
+          const minAllowedStart = new Date(parsedEnd);
+          minAllowedStart.setUTCDate(minAllowedStart.getUTCDate() - 28);
+          const minAllowedStartKey = minAllowedStart.toISOString().slice(0, 10);
+          windowEndDate = rawWindowEnd;
+          windowStartDate =
+            rawWindowStart < minAllowedStartKey ? minAllowedStartKey : rawWindowStart;
+        } else {
+          const windowStartObj = new Date(todayUtc);
+          windowStartObj.setUTCDate(windowStartObj.getUTCDate() - windowDays);
+          windowStartDate = windowStartObj.toISOString().slice(0, 10);
+          windowEndDate = todayUtc.toISOString().slice(0, 10);
+        }
+
+        const fetchDays = Math.max(windowDays, 28);
+        const defaultFetchStart = new Date(todayUtc);
+        defaultFetchStart.setUTCDate(defaultFetchStart.getUTCDate() - fetchDays);
+        const explicitStartObj = new Date(`${windowStartDate}T00:00:00.000Z`);
+        const explicitEndObj = new Date(`${windowEndDate}T23:59:59.999Z`);
+        const fetchStartDate =
+          !Number.isNaN(explicitStartObj.getTime()) &&
+          explicitStartObj.getTime() < defaultFetchStart.getTime()
+            ? explicitStartObj
+            : defaultFetchStart;
+        const fetchEndDate =
+          !Number.isNaN(explicitEndObj.getTime()) &&
+          explicitEndObj.getTime() > endOfToday.getTime()
+            ? explicitEndObj
+            : endOfToday;
+
+        const [user, measurements, nutritionLogs] = await Promise.all([
+          this.prisma.user.findUnique({
+            where: { id: userId },
+            select: {
+              id: true,
+              heightCm: true,
+              sex: true,
+              birthDate: true,
+              lifestyleMultiplier: true,
+              userSettings: true,
+            },
+          }),
+          this.prisma.measurement.findMany({
+            where: {
+              userId,
+              deletedAt: null,
+              recordedAt: { gte: fetchStartDate, lte: fetchEndDate },
+            },
+            orderBy: { recordedAt: 'asc' },
+            select: { recordedAt: true, weightKg: true },
+          }),
+          this.prisma.nutritionLog.findMany({
+            where: {
+              userId,
+              deletedAt: null,
+              loggedAt: { gte: fetchStartDate, lte: fetchEndDate },
+            },
+            select: { loggedAt: true, caloriesConsumed: true },
+            orderBy: { loggedAt: 'asc' },
+          }),
+        ]);
+
+        if (!user) {
+          throw new NotFoundException('Utente non trovato.');
+        }
+
+        const settings = user.userSettings;
+        const targetModeSettings = normalizeTargetModeSettings(
+          settings?.targetModeSettings,
+        );
+        const fallbackWeightKg =
+          measurements.length > 0
+            ? measurements[measurements.length - 1].weightKg
+            : 75;
+
+        const toIsoDate = (val: Date | string): string =>
+          (val instanceof Date ? val.toISOString() : String(val)).slice(0, 10);
+
+        const weighIns = measurements.map((m) => ({
+          date: toIsoDate(m.recordedAt),
+          weightKg: m.weightKg,
+        }));
+
+        const intakeByDate = new Map<string, number>();
+        for (const log of nutritionLogs) {
+          const dateKey = toIsoDate(log.loggedAt);
+          const kcal = Number(log.caloriesConsumed);
+          if (!Number.isFinite(kcal) || kcal < 0) continue;
+          intakeByDate.set(dateKey, (intakeByDate.get(dateKey) ?? 0) + kcal);
+        }
+        const dailyIntakes = Array.from(intakeByDate.entries())
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([date, calories]) => ({ date, calories }));
+
+        const { proposal } = calculateAdaptiveTdee({
+          weighIns,
+          dailyIntakes,
+          previousAdaptiveTdeeKcal: targetModeSettings.activeAdaptiveTdeeKcal,
+          windowStartDate,
+          windowEndDate,
+          tdeeInput: {
+            heightCm: user.heightCm ?? 175,
+            sex: (user.sex as 'M' | 'F') ?? 'M',
+            birthDate: user.birthDate,
+            lifestyleMultiplier: user.lifestyleMultiplier ?? 1.2,
+            targetMode: (settings?.targetMode as 'AUTO' | 'MANUAL') ?? 'AUTO',
+            goalType:
+              (settings?.goalType as 'CUT' | 'MAINTENANCE' | 'BULK') ??
+              'MAINTENANCE',
+            deficitPct: settings?.deficitPct,
+            surplusPct: settings?.surplusPct,
+            proteinPerKg: settings?.proteinPerKg,
+            fatPct: settings?.fatPct,
+            isPregnant: settings?.isPregnant,
+            isLactating: settings?.isLactating,
+            manualTargets: {
+              targetCalories: settings?.targetCalories,
+              targetProteinG: settings?.targetProteinG,
+              targetCarbsG: settings?.targetCarbsG,
+              targetFatG: settings?.targetFatG,
+              targetFiberG: settings?.targetFiberG,
+            },
+            fallbackWeightKg,
+          },
+        });
+
+        if (requestedDecision === 'ACCEPT' && !proposal.canPropose) {
+          throw new BadRequestException(proposal.rationale);
+        }
+
+        const decision: 'ACCEPTED' | 'DISMISSED' | 'PENDING' | 'BLOCKED' =
+          requestedDecision === 'ACCEPT'
+            ? 'ACCEPTED'
+            : requestedDecision === 'DISMISS'
+              ? 'DISMISSED'
+              : proposal.canPropose
+                ? 'PENDING'
+                : 'BLOCKED';
+
+        const created = await this.prisma.$transaction(async (tx) => {
+          const safeWindowStart = new Date(
+            `${proposal.windowStart ?? windowStartDate}T00:00:00.000Z`,
+          );
+          const safeWindowEnd = new Date(
+            `${proposal.windowEnd ?? windowEndDate}T00:00:00.000Z`,
+          );
+          const safeEstimatedTdee =
+            proposal.estimatedTdeeKcal ??
+            proposal.priorTdeeKcal ??
+            proposal.baselineMifflinTdeeKcal ??
+            proposal.previousTargetKcal;
+
+          const checkIn = await tx.adaptiveTdeeCheckIn.create({
+            data: {
+              userId,
+              clientSideId,
+              windowStart: safeWindowStart,
+              windowEnd: safeWindowEnd,
+              weighInCount: proposal.weighInDaysCount,
+              nutritionDayCount: proposal.nutritionDaysCount,
+              trendWeightStartKg: proposal.trendWeightStartKg ?? fallbackWeightKg,
+              trendWeightEndKg: proposal.trendWeightEndKg ?? fallbackWeightKg,
+              avgDailyIntakeKcal: proposal.avgDailyIntakeKcal ?? 0,
+              priorTdeeKcal: proposal.priorTdeeKcal,
+              estimatedTdeeKcal: safeEstimatedTdee,
+              confidence: proposal.confidence,
+              previousTargetKcal: proposal.previousTargetKcal,
+              proposedTargetKcal: proposal.proposedTargetKcal,
+              proposedProteinG: proposal.proposedProteinG,
+              proposedCarbsG: proposal.proposedCarbsG,
+              proposedFatG: proposal.proposedFatG,
+              decision,
+              rationale: proposal.rationale,
+              respondedAt:
+                decision === 'ACCEPTED' || decision === 'DISMISSED'
+                  ? safeClientUpdatedAt
+                  : null,
+              clientUpdatedAt: safeClientUpdatedAt,
+            },
+          });
+
+          if (decision === 'ACCEPTED' && proposal.estimatedTdeeKcal !== null) {
+            const currentSettings = await tx.userSettings.findUnique({
+              where: { userId },
+              select: { targetModeSettings: true },
+            });
+            const existingRaw =
+              currentSettings?.targetModeSettings &&
+              typeof currentSettings.targetModeSettings === 'object' &&
+              !Array.isArray(currentSettings.targetModeSettings)
+                ? (currentSettings.targetModeSettings as Record<string, unknown>)
+                : {};
+
+            const nextTargetModeSettings = normalizeTargetModeSettings({
+              ...existingRaw,
+              activeAdaptiveTdeeKcal: proposal.estimatedTdeeKcal,
+            });
+
+            await tx.userSettings.upsert({
+              where: { userId },
+              update: {
+                targetModeSettings: nextTargetModeSettings as any,
+                clientUpdatedAt: safeClientUpdatedAt,
+              },
+              create: {
+                userId,
+                targetModeSettings: nextTargetModeSettings as any,
+                clientUpdatedAt: safeClientUpdatedAt,
+              },
+            });
+          }
+
+          return checkIn;
+        });
+
+        return { id: clientSideId, status: 'SYNCED', serverId: created.id };
       }
 
       case MutationType.DELETE_RECORD: {

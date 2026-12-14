@@ -37,6 +37,7 @@ import {
   upsertFoodItem,
   upsertSettingsFromServer,
 } from './index';
+import { setAppMode, updateLocalSettings } from './repositories/settingsRepository';
 
 describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
   let tmpDir: string;
@@ -63,7 +64,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('applies WAL, foreign_keys = ON, busy_timeout = 5000, user_version = 1 and creates all 18 core tables + FTS5 tables', async () => {
+  it('applies WAL, foreign_keys = ON, busy_timeout = 5000, user_version = 3 and creates all 20 core tables + FTS5 tables', async () => {
     await initializeDatabase(adapter, { skipLegacyMigration: true });
 
     const journalMode = adapter.getFirstSync<{ journal_mode: string }>('PRAGMA journal_mode;');
@@ -73,7 +74,11 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(journalMode?.journal_mode).toBe('wal');
     expect(foreignKeys?.foreign_keys).toBe(1);
     expect(busyTimeout?.timeout).toBe(5000);
-    expect(getUserVersion(adapter)).toBe(CURRENT_DB_VERSION);
+    expect(CURRENT_DB_VERSION).toBe(3);
+    expect(CORE_TABLE_NAMES).toHaveLength(20);
+    expect(CORE_TABLE_NAMES).toContain('local_favorite_foods');
+    expect(CORE_TABLE_NAMES).toContain('local_adaptive_check_ins');
+    expect(getUserVersion(adapter)).toBe(3);
 
     const tables = adapter
       .getAllSync<{ name: string }>(
@@ -86,6 +91,11 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     }
     expect(tables).toContain('food_search_fts');
     expect(tables).toContain('exercises_fts');
+
+    const settingsCols = adapter
+      .getAllSync<{ name: string }>(`PRAGMA table_info(local_settings);`)
+      .map((c) => c.name);
+    expect(settingsCols).toContain('target_mode_settings_json');
   });
 
   it('enforces ON DELETE CASCADE across recipe ingredients, workout plan hierarchy, and workout log hierarchy', () => {
@@ -1073,5 +1083,143 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
         // ignore if already closed
       }
     }
+  });
+
+  it('upgrades a real v1 database non-destructively to v3 while preserving existing user rows', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+    updateLocalSettings(
+      { goalType: 'CUT', targetWeightKg: 71.5 },
+      { syncStatus: 'LOCAL_ONLY' },
+      adapter,
+    );
+
+    const now = '2026-12-01T08:00:00.000Z';
+    adapter.runSync(
+      `INSERT INTO local_food_items (id, client_side_id, source, name, calories_100g, protein_100g, carbs_100g, fat_100g, created_at, updated_at)
+       VALUES ('v1-food-1', 'v1-food-csid', 'CUSTOM', 'Avena Integrale V1', 370, 13, 60, 7, ?, ?);`,
+      [now, now],
+    );
+    adapter.runSync(
+      `INSERT INTO local_nutrition_logs (id, client_side_id, food_item_id, logged_at, meal_type, entry_type, custom_food_name, quantity_g, calories_consumed, protein_consumed, carbs_consumed, fat_consumed, created_at, updated_at)
+       VALUES ('v1-nlog-1', 'v1-nlog-csid', 'v1-food-1', '2026-12-01T08:30:00.000Z', 'BREAKFAST', 'FOOD_ITEM', 'Avena Integrale V1', 80, 296, 10.4, 48, 5.6, ?, ?);`,
+      [now, now],
+    );
+    adapter.runSync(
+      `INSERT INTO local_measurements (id, client_side_id, recorded_at, weight_kg, created_at, updated_at)
+       VALUES ('v1-meas-1', 'v1-meas-csid', '2026-12-01T07:00:00.000Z', 78.4, ?, ?);`,
+      [now, now],
+    );
+
+    // Simulate pre-v2 / v1 database schema state before running migration
+    adapter.runSync(`DROP TABLE IF EXISTS local_favorite_foods;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_adaptive_check_ins;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_seed_metadata;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN target_mode_settings_json;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN target_weight_kg;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN paired_email;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN paired_user_id;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN app_mode;`);
+    adapter.runSync(`PRAGMA user_version = 1;`);
+    expect(getUserVersion(adapter)).toBe(1);
+
+    runMigrations(adapter);
+    expect(getUserVersion(adapter)).toBe(3);
+
+    const tables = adapter
+      .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
+      .map((r) => r.name);
+    for (const tableName of CORE_TABLE_NAMES) {
+      expect(tables).toContain(tableName);
+    }
+
+    const preservedSettings = getSettings(adapter);
+    expect(preservedSettings.goalType).toBe('CUT');
+    expect(preservedSettings.appMode).toBe('UNBOARDED');
+
+    const preservedFood = adapter.getFirstSync<{ name: string }>(
+      `SELECT name FROM local_food_items WHERE id = 'v1-food-1';`,
+    );
+    const preservedLog = adapter.getFirstSync<{ calories_consumed: number }>(
+      `SELECT calories_consumed FROM local_nutrition_logs WHERE id = 'v1-nlog-1';`,
+    );
+    const preservedMeas = adapter.getFirstSync<{ weight_kg: number }>(
+      `SELECT weight_kg FROM local_measurements WHERE id = 'v1-meas-1';`,
+    );
+
+    expect(preservedFood?.name).toBe('Avena Integrale V1');
+    expect(preservedLog?.calories_consumed).toBe(296);
+    expect(preservedMeas?.weight_kg).toBe(78.4);
+  });
+
+  it('upgrades a real v2 database non-destructively to v3 while preserving existing user rows', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+    setAppMode('STANDALONE', { pairedUserId: null, pairedEmail: null }, adapter);
+    updateLocalSettings(
+      { goalType: 'BULK', targetWeightKg: 82.5 },
+      { syncStatus: 'LOCAL_ONLY' },
+      adapter,
+    );
+
+    const now = '2026-12-02T09:00:00.000Z';
+    adapter.runSync(
+      `INSERT INTO local_food_items (id, client_side_id, source, name, calories_100g, protein_100g, carbs_100g, fat_100g, created_at, updated_at)
+       VALUES ('v2-food-1', 'v2-food-csid', 'CUSTOM', 'Riso Basmati V2', 350, 7.5, 78, 0.9, ?, ?);`,
+      [now, now],
+    );
+    adapter.runSync(
+      `INSERT INTO local_nutrition_logs (id, client_side_id, food_item_id, logged_at, meal_type, entry_type, custom_food_name, quantity_g, calories_consumed, protein_consumed, carbs_consumed, fat_consumed, created_at, updated_at)
+       VALUES ('v2-nlog-1', 'v2-nlog-csid', 'v2-food-1', '2026-12-02T12:30:00.000Z', 'LUNCH', 'FOOD_ITEM', 'Riso Basmati V2', 100, 350, 7.5, 78, 0.9, ?, ?);`,
+      [now, now],
+    );
+    adapter.runSync(
+      `INSERT INTO local_measurements (id, client_side_id, recorded_at, weight_kg, created_at, updated_at)
+       VALUES ('v2-meas-1', 'v2-meas-csid', '2026-12-02T07:00:00.000Z', 77.9, ?, ?);`,
+      [now, now],
+    );
+
+    // Simulate v2 schema right before v3 migration runs
+    adapter.runSync(`DROP TABLE IF EXISTS local_favorite_foods;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_adaptive_check_ins;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN target_mode_settings_json;`);
+    adapter.runSync(`PRAGMA user_version = 2;`);
+    expect(getUserVersion(adapter)).toBe(2);
+
+    runMigrations(adapter);
+    expect(getUserVersion(adapter)).toBe(3);
+
+    const tables = adapter
+      .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
+      .map((r) => r.name);
+    expect(tables).toContain('local_favorite_foods');
+    expect(tables).toContain('local_adaptive_check_ins');
+
+    const preservedSettings = getSettings(adapter);
+    expect(preservedSettings.appMode).toBe('STANDALONE');
+    expect(preservedSettings.goalType).toBe('BULK');
+    expect(preservedSettings.targetWeightKg).toBe(82.5);
+
+    const settingsColumns = adapter
+      .getAllSync<{ name: string }>(`PRAGMA table_info(local_settings);`)
+      .map((c) => c.name);
+    expect(settingsColumns).toContain('target_mode_settings_json');
+
+    expect(
+      adapter.getFirstSync<{ name: string }>(`SELECT name FROM local_food_items WHERE id = 'v2-food-1';`)
+        ?.name,
+    ).toBe('Riso Basmati V2');
+    expect(
+      adapter.getFirstSync<{ quantity_g: number }>(
+        `SELECT quantity_g FROM local_nutrition_logs WHERE id = 'v2-nlog-1';`,
+      )?.quantity_g,
+    ).toBe(100);
+    expect(
+      adapter.getFirstSync<{ weight_kg: number }>(
+        `SELECT weight_kg FROM local_measurements WHERE id = 'v2-meas-1';`,
+      )?.weight_kg,
+    ).toBe(77.9);
   });
 });

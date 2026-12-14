@@ -5,6 +5,8 @@ import { MealSlotsService } from './meal-slots/meal-slots.service.js';
 import { RecipesService } from './recipes/recipes.service.js';
 import { FoodService } from './food/food.service.js';
 import { FoodAggregatorService } from './food/food-aggregator.service.js';
+import { NutritionLogsService } from './logs/nutrition-logs.service.js';
+import { AdaptiveTdeeService } from './tdee/adaptive-tdee.service.js';
 import { UsersService } from '../users/users.service.js';
 import { SyncService } from '../sync/sync.service.js';
 import { MutationType } from '../sync/dto/batch-sync.dto.js';
@@ -608,6 +610,155 @@ describe('Conta Calorie PURO — Integration Test Suite', () => {
       await expect(
         usersService.deleteAccount(otherUserId, 'PasswordSbagliata!')
       ).rejects.toThrow('Password di conferma non valida');
+    });
+  });
+
+  describe('6. Sprint 4 Nutrition V2 Fast Logging, Adaptive TDEE V2 & V3 Modulation (PG17)', () => {
+    it('esegue ciclo completo favorites, recents, copy-meal, copy-day, adaptive check-in, V3 summary, sync e GDPR export/delete', async () => {
+      const logsService = new NutritionLogsService(prisma as any);
+      const adaptiveService = new AdaptiveTdeeService(prisma as any);
+
+      // Crea food item e meal slots
+      const food = await prisma.foodItem.create({
+        data: {
+          userId: testUserId,
+          name: 'Salmone Norvegese',
+          calories100g: 200,
+          protein100g: 20,
+          carbs100g: 0,
+          fat100g: 13,
+          fiber100g: 0,
+        },
+      });
+      const slots = await mealSlotsService.list(testUserId);
+      const lunchSlot = slots.find((s) => s.name === 'Pranzo')!;
+      const dinnerSlot = slots.find((s) => s.name === 'Cena')!;
+
+      // 1. Favorites upsert + list + soft-delete + re-activate
+      const fav = await logsService.upsertFavorite(testUserId, {
+        foodItemId: food.id,
+        defaultQuantityG: 150,
+        defaultMealType: 'LUNCH',
+        pinnedOrder: 1,
+      });
+      expect(fav.clientSideId).toBeTruthy();
+      expect((await logsService.getFavorites(testUserId))).toHaveLength(1);
+
+      await logsService.removeFavorite(testUserId, food.id);
+      expect((await logsService.getFavorites(testUserId))).toHaveLength(0);
+
+      await logsService.upsertFavorite(testUserId, { foodItemId: food.id });
+      expect((await logsService.getFavorites(testUserId))).toHaveLength(1);
+
+      // 2. Popola 10 giorni di pesate e log pasto (>= 500 kcal/gg) per Adaptive TDEE + Recents
+      const today = new Date();
+      const dateStr = (daysAgo: number) => {
+        const d = new Date(
+          Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - daysAgo),
+        );
+        return d.toISOString().slice(0, 10);
+      };
+
+      for (let i = 9; i >= 0; i--) {
+        const dStr = dateStr(i);
+        await prisma.measurement.create({
+          data: {
+            userId: testUserId,
+            recordedAt: new Date(`${dStr}T00:00:00.000Z`),
+            weightKg: 80 - (9 - i) * 0.1,
+          },
+        });
+        await logsService.create(testUserId, {
+          foodItemId: food.id,
+          mealSlotId: lunchSlot.id,
+          loggedAt: `${dStr}T12:30:00.000Z`,
+          mealType: 'LUNCH',
+          quantityG: 400, // 800 kcal
+        });
+      }
+
+      const recents = await logsService.getRecents(testUserId, 10);
+      expect(recents).toHaveLength(1);
+      expect(recents[0].foodItemId).toBe(food.id);
+      expect(recents[0].logCount).toBe(10);
+      expect(recents[0].isFavorite).toBe(true);
+
+      // 3. Copy Meal & Copy Day
+      const sourceDay = dateStr(1);
+      const copyTargetDay = dateStr(0);
+      const copiedMeal = await logsService.copyMeal(testUserId, {
+        sourceDate: sourceDay,
+        targetDate: copyTargetDay,
+        sourceMealSlotId: lunchSlot.id,
+        targetMealSlotId: dinnerSlot.id,
+        targetMealType: 'DINNER',
+      });
+      expect(copiedMeal.copiedCount).toBe(1);
+      expect(copiedMeal.logs[0].mealSlotId).toBe(dinnerSlot.id);
+      expect(copiedMeal.logs[0].mealType).toBe('DINNER');
+
+      const futureTargetDay = '2026-12-28';
+      const copiedDay = await logsService.copyDay(testUserId, {
+        sourceDate: sourceDay,
+        targetDate: futureTargetDay,
+      });
+      expect(copiedDay.copiedCount).toBe(1);
+
+      // 4. Adaptive TDEE overview + check-in ACCEPT
+      const overview = await adaptiveService.getOverview(testUserId, 14);
+      expect(overview.proposal.canPropose).toBe(true);
+      expect(overview.proposal.status).toBe('READY');
+
+      const checkInRes = await adaptiveService.createCheckIn(testUserId, {
+        windowDays: 14,
+        decision: 'ACCEPT',
+        clientSideId: `pg_chk_${Date.now()}`,
+      });
+      expect(checkInRes.checkIn.decision).toBe('ACCEPTED');
+      expect(checkInRes.activeAdaptiveTdeeKcal).toBe(overview.proposal.estimatedTdeeKcal);
+
+      // Abilita dayTypeCyclingEnabled e verifica V3 summary
+      await prisma.userSettings.update({
+        where: { userId: testUserId },
+        data: {
+          targetModeSettings: {
+            dayTypeCyclingEnabled: true,
+            workoutDayCalorieDeltaPct: 10,
+            restDayCalorieDeltaPct: -10,
+            carbsModulationPriority: true,
+            scheduledWorkoutDays: [],
+            autoDetectFromWorkoutLogs: true,
+            activeAdaptiveTdeeKcal: checkInRes.activeAdaptiveTdeeKcal,
+          },
+        },
+      });
+
+      const restSummary = await logsService.getSummary(testUserId, copyTargetDay);
+      expect(restSummary.targets.adaptiveTdeeActive).toBe(true);
+      expect(restSummary.targets.effectiveBaseTdee).toBe(checkInRes.activeAdaptiveTdeeKcal);
+      expect(restSummary.targets.dayType).toBe('REST');
+      expect(restSummary.targets.isDayTypeModulated).toBe(true);
+      expect(restSummary.targets.calorieDeltaKcal).toBeLessThan(0);
+
+      // 5. Sync pullChanges + GDPR exportData + deleteAccount zero orphans
+      const pull = await syncService.pullChanges(testUserId);
+      expect(pull.changes.favoriteFoods).toHaveLength(1);
+      expect(pull.changes.adaptiveCheckIns).toHaveLength(1);
+      expect(pull.changes.settings?.targetModeSettings?.activeAdaptiveTdeeKcal).toBe(
+        checkInRes.activeAdaptiveTdeeKcal,
+      );
+
+      const exported = await usersService.exportData(testUserId, testPassword);
+      expect(exported.favoriteFoods).toHaveLength(1);
+      expect(exported.adaptiveCheckIns).toHaveLength(1);
+
+      await usersService.deleteAccount(testUserId, testPassword);
+      expect(
+        await prisma.userFavoriteFood.count({ where: { userId: testUserId } }),
+      ).toBe(0);
+      expect(
+        await prisma.adaptiveTdeeCheckIn.count({ where: { userId: testUserId } }),
+      ).toBe(0);
     });
   });
 });

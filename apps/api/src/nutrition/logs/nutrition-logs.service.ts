@@ -1,10 +1,15 @@
 import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateNutritionLogDto } from './dto/create-nutrition-log.dto.js';
+import { CopyDayDto, CopyMealDto, UpsertFavoriteFoodDto } from './dto/fast-log.dto.js';
 import {
   calculateNutritionalTargets,
   calculateDailyCalorieBalance,
   calculateDailyFiberSummary,
+  normalizeTargetModeSettings,
+  resolveDayType,
+  applyDayTypeTargetModulation,
 } from '@harukaizen/shared';
 
 @Injectable()
@@ -257,8 +262,11 @@ export class NutritionLogsService {
 
     const latestWeight = user?.measurements?.[0]?.weightKg ?? 75;
     const settings = user?.userSettings;
+    const targetModeSettings = normalizeTargetModeSettings(
+      settings?.targetModeSettings,
+    );
 
-    // 5. Motore deterministico target
+    // 5. Motore deterministico target (con eventuale Adaptive TDEE V2 override)
     const targetEngineResult = calculateNutritionalTargets({
       weightKg: latestWeight,
       heightCm: user?.heightCm ?? 175,
@@ -273,6 +281,7 @@ export class NutritionLogsService {
       fatPct: settings?.fatPct,
       isPregnant: settings?.isPregnant,
       isLactating: settings?.isLactating,
+      adaptiveTdeeOverride: targetModeSettings.activeAdaptiveTdeeKcal,
       manualTargets: {
         targetCalories: settings?.targetCalories,
         targetProteinG: settings?.targetProteinG,
@@ -282,10 +291,24 @@ export class NutritionLogsService {
       },
     });
 
+    // 5b. Modulazione V3 Workout / Rest Day
+    const { dayType, source: dayTypeSource } = resolveDayType(
+      dateStr,
+      workoutLogs.length > 0,
+      targetModeSettings,
+    );
+    const modulated = applyDayTypeTargetModulation(
+      targetEngineResult,
+      latestWeight,
+      (user?.sex as 'M' | 'F') ?? 'M',
+      dayType,
+      targetModeSettings,
+    );
+
     // 6. Calcolo bilancio energetico (Simple vs Active con prevenzione doppio conteggio)
     const balanceResult = calculateDailyCalorieBalance({
-      targetCalories: targetEngineResult.targetCalories,
-      baseTdee: targetEngineResult.baseTdee,
+      targetCalories: modulated.targetCalories,
+      baseTdee: targetEngineResult.effectiveBaseTdee ?? targetEngineResult.baseTdee,
       eatenCalories: consumed.calories,
       burnedCalories,
       calorieBalanceMode: (settings?.calorieBalanceMode as 'SIMPLE' | 'ACTIVE') ?? 'SIMPLE',
@@ -331,21 +354,403 @@ export class NutritionLogsService {
       consumed,
       burnedCalories,
       targets: {
-        calories: targetEngineResult.targetCalories,
-        proteinG: targetEngineResult.targetProteinG,
-        carbsG: targetEngineResult.targetCarbsG,
-        fatG: targetEngineResult.targetFatG,
-        fiberG: targetEngineResult.targetFiberG,
+        calories: modulated.targetCalories,
+        proteinG: modulated.targetProteinG,
+        carbsG: modulated.targetCarbsG,
+        fatG: modulated.targetFatG,
+        fiberG: modulated.targetFiberG,
         targetMode: targetEngineResult.targetMode,
         goalType: targetEngineResult.goalType,
-        floorAdjustmentApplied: targetEngineResult.floorAdjustmentApplied,
-        advisoryWarnings: targetEngineResult.advisoryWarnings,
+        floorAdjustmentApplied: modulated.floorAdjustmentApplied,
+        advisoryWarnings: modulated.advisoryWarnings,
         clinicalDisclaimer: targetEngineResult.clinicalDisclaimer,
+        baselineCalories: targetEngineResult.targetCalories,
+        baseTargetCalories: targetEngineResult.targetCalories,
+        effectiveBaseTdee: targetEngineResult.effectiveBaseTdee ?? targetEngineResult.baseTdee,
+        effectiveBaseTdeeKcal: targetEngineResult.effectiveBaseTdee ?? targetEngineResult.baseTdee,
+        baseTdeeKcal: targetEngineResult.baseTdee,
+        adaptiveTdeeActive: Boolean(targetEngineResult.isAdaptiveTdeeActive),
+        activeAdaptiveTdeeKcal: targetModeSettings.activeAdaptiveTdeeKcal,
+        dayType,
+        dayTypeSource,
+        isDayTypeModulated: modulated.isModulated,
+        calorieDeltaKcal: modulated.calorieDeltaKcal,
+        dayTypeCalorieDeltaKcal: modulated.calorieDeltaKcal,
+        carbDeltaG: modulated.carbDeltaG,
+        dayTypeCarbDeltaG: modulated.carbDeltaG,
       },
       balance: balanceResult,
       fiberSummary,
       mealSlots: Array.from(slotMap.values()),
       unassignedLogs,
+    };
+  }
+
+  async getFavorites(userId: string) {
+    return this.prisma.userFavoriteFood.findMany({
+      where: {
+        userId,
+        deletedAt: null,
+        foodItem: { deletedAt: null },
+      },
+      include: { foodItem: true },
+      orderBy: [{ pinnedOrder: 'asc' }, { updatedAt: 'desc' }],
+    });
+  }
+
+  async upsertFavorite(userId: string, dto: UpsertFavoriteFoodDto) {
+    const foodItem = await this.prisma.foodItem.findUnique({
+      where: { id: dto.foodItemId },
+    });
+
+    if (!foodItem || foodItem.deletedAt) {
+      throw new NotFoundException('Alimento non trovato.');
+    }
+    if (foodItem.userId !== null && foodItem.userId !== userId) {
+      throw new ForbiddenException('Non autorizzato all’accesso a questo alimento privato.');
+    }
+
+    const now = new Date();
+    const cleanClientSideId = dto.clientSideId?.trim() || undefined;
+    const pinnedOrder =
+      dto.pinnedOrder !== undefined ? Math.round(dto.pinnedOrder) : undefined;
+
+    return this.prisma.userFavoriteFood.upsert({
+      where: {
+        userId_foodItemId: {
+          userId,
+          foodItemId: dto.foodItemId,
+        },
+      },
+      create: {
+        userId,
+        foodItemId: dto.foodItemId,
+        clientSideId: cleanClientSideId ?? randomUUID(),
+        defaultQuantityG: dto.defaultQuantityG ?? null,
+        defaultMealType: dto.defaultMealType?.trim() || null,
+        pinnedOrder: pinnedOrder ?? 0,
+        clientUpdatedAt: now,
+        deletedAt: null,
+      },
+      update: {
+        deletedAt: null,
+        clientUpdatedAt: now,
+        ...(cleanClientSideId !== undefined && {
+          clientSideId: cleanClientSideId,
+        }),
+        ...(dto.defaultQuantityG !== undefined && {
+          defaultQuantityG: dto.defaultQuantityG,
+        }),
+        ...(dto.defaultMealType !== undefined && {
+          defaultMealType: dto.defaultMealType.trim() || null,
+        }),
+        ...(pinnedOrder !== undefined && { pinnedOrder }),
+      },
+      include: {
+        foodItem: true,
+      },
+    });
+  }
+
+  async removeFavorite(userId: string, foodItemId: string) {
+    const existing = await this.prisma.userFavoriteFood.findUnique({
+      where: {
+        userId_foodItemId: {
+          userId,
+          foodItemId,
+        },
+      },
+    });
+
+    if (!existing || existing.deletedAt) {
+      return { success: true, foodItemId, deleted: false };
+    }
+
+    const now = new Date();
+    await this.prisma.userFavoriteFood.update({
+      where: { id: existing.id },
+      data: {
+        deletedAt: now,
+        clientUpdatedAt: now,
+      },
+    });
+
+    return { success: true, foodItemId, deleted: true };
+  }
+
+  async getRecents(userId: string, rawLimit = 20) {
+    const parsedLimit = Number(rawLimit);
+    const safeLimit = Number.isFinite(parsedLimit)
+      ? Math.min(50, Math.max(1, Math.trunc(parsedLimit)))
+      : 20;
+
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+    const [logs, activeFavorites] = await Promise.all([
+      this.prisma.nutritionLog.findMany({
+        where: {
+          userId,
+          deletedAt: null,
+          entryType: { in: ['FOOD_ITEM', 'RECIPE'] },
+          loggedAt: { gte: thirtyDaysAgo },
+        },
+        include: {
+          foodItem: true,
+          recipe: true,
+        },
+        orderBy: [{ loggedAt: 'desc' }, { createdAt: 'desc' }],
+      }),
+      this.prisma.userFavoriteFood.findMany({
+        where: {
+          userId,
+          deletedAt: null,
+        },
+        select: {
+          foodItemId: true,
+        },
+      }),
+    ]);
+
+    const favoriteFoodIds = new Set(activeFavorites.map((f) => f.foodItemId));
+
+    type RecentFoodEntry = {
+      entryType: string;
+      foodItemId: string | null;
+      recipeId: string | null;
+      name: string;
+      brand: string | null;
+      lastQuantityG: number;
+      lastMealType: string;
+      lastCaloriesConsumed: number;
+      lastProteinConsumed: number | null;
+      lastCarbsConsumed: number | null;
+      lastFatConsumed: number | null;
+      logCount: number;
+      lastLoggedAt: Date;
+      isFavorite: boolean;
+      foodItem: unknown;
+      recipe: unknown;
+    };
+
+    const grouped = new Map<string, RecentFoodEntry>();
+
+    for (const log of logs) {
+      const isRecipe = log.entryType === 'RECIPE';
+      const targetId = isRecipe ? log.recipeId : log.foodItemId;
+      if (!targetId) continue;
+
+      if (isRecipe) {
+        if (!log.recipe || log.recipe.deletedAt) continue;
+      } else {
+        if (!log.foodItem || log.foodItem.deletedAt) continue;
+      }
+
+      const key = `${log.entryType}:${targetId}`;
+      const existing = grouped.get(key);
+
+      if (existing) {
+        existing.logCount += 1;
+        continue;
+      }
+
+      const foodWithOptionalBrand = log.foodItem as
+        | (typeof log.foodItem & { brand?: string | null })
+        | null;
+
+      grouped.set(key, {
+        entryType: log.entryType,
+        foodItemId: isRecipe ? null : log.foodItemId,
+        recipeId: isRecipe ? log.recipeId : null,
+        name: isRecipe
+          ? (log.recipe?.name ?? log.recipeNameSnapshot ?? log.customFoodName ?? 'Ricetta')
+          : (log.foodItem?.name ?? log.customFoodName ?? 'Alimento'),
+        brand: isRecipe ? null : (foodWithOptionalBrand?.brand ?? null),
+        lastQuantityG: log.quantityG,
+        lastMealType: log.mealType,
+        lastCaloriesConsumed: log.caloriesConsumed,
+        lastProteinConsumed: log.proteinConsumed ?? null,
+        lastCarbsConsumed: log.carbsConsumed ?? null,
+        lastFatConsumed: log.fatConsumed ?? null,
+        logCount: 1,
+        lastLoggedAt: log.loggedAt,
+        isFavorite: !isRecipe && Boolean(log.foodItemId && favoriteFoodIds.has(log.foodItemId)),
+        foodItem: isRecipe ? null : (log.foodItem ?? null),
+        recipe: isRecipe ? (log.recipe ?? null) : null,
+      });
+    }
+
+    return Array.from(grouped.values()).slice(0, safeLimit);
+  }
+
+  private parseDateBoundsUtc(dateStr: string, label: string): { start: Date; end: Date } {
+    const start = new Date(`${dateStr}T00:00:00.000Z`);
+    const end = new Date(`${dateStr}T23:59:59.999Z`);
+    if (
+      Number.isNaN(start.getTime()) ||
+      start.toISOString().slice(0, 10) !== dateStr
+    ) {
+      throw new BadRequestException(`Data ${label} non valida: ${dateStr}`);
+    }
+    return { start, end };
+  }
+
+  private buildTargetLoggedAt(targetDate: string, sourceLoggedAt: Date): Date {
+    const src = sourceLoggedAt instanceof Date ? sourceLoggedAt : new Date(sourceLoggedAt);
+    const hh = String(src.getUTCHours()).padStart(2, '0');
+    const mm = String(src.getUTCMinutes()).padStart(2, '0');
+    const ss = String(src.getUTCSeconds()).padStart(2, '0');
+    const ms = String(src.getUTCMilliseconds()).padStart(3, '0');
+    return new Date(`${targetDate}T${hh}:${mm}:${ss}.${ms}Z`);
+  }
+
+  async copyMeal(userId: string, dto: CopyMealDto) {
+    if (!dto.sourceMealSlotId && !dto.sourceMealType?.trim()) {
+      throw new BadRequestException('Specificare sourceMealSlotId o sourceMealType.');
+    }
+
+    const sourceBounds = this.parseDateBoundsUtc(dto.sourceDate, 'sourceDate');
+    this.parseDateBoundsUtc(dto.targetDate, 'targetDate');
+
+    if (dto.sourceMealSlotId) {
+      const sourceSlot = await this.prisma.mealSlot.findUnique({
+        where: { id: dto.sourceMealSlotId },
+      });
+      if (!sourceSlot || sourceSlot.deletedAt || sourceSlot.userId !== userId) {
+        throw new BadRequestException('Slot pasto sorgente non valido.');
+      }
+    }
+
+    if (dto.targetMealSlotId) {
+      const targetSlot = await this.prisma.mealSlot.findUnique({
+        where: { id: dto.targetMealSlotId },
+      });
+      if (!targetSlot || targetSlot.deletedAt || targetSlot.userId !== userId) {
+        throw new BadRequestException('Slot pasto destinazione non valido.');
+      }
+    }
+
+    const sourceLogs = await this.prisma.nutritionLog.findMany({
+      where: {
+        userId,
+        deletedAt: null,
+        loggedAt: { gte: sourceBounds.start, lte: sourceBounds.end },
+        ...(dto.sourceMealSlotId
+          ? { mealSlotId: dto.sourceMealSlotId }
+          : { mealType: dto.sourceMealType!.trim() }),
+      },
+      orderBy: { loggedAt: 'asc' },
+    });
+
+    if (sourceLogs.length === 0) {
+      return { copiedCount: 0, logs: [] };
+    }
+
+    const now = new Date();
+    const trimmedTargetMealType = dto.targetMealType?.trim();
+
+    const logs = await this.prisma.$transaction(async (tx) => {
+      const created = [];
+      for (const src of sourceLogs) {
+        const resolvedMealSlotId =
+          dto.targetMealSlotId !== undefined
+            ? dto.targetMealSlotId
+            : trimmedTargetMealType && trimmedTargetMealType !== src.mealType
+              ? null
+              : src.mealSlotId;
+
+        const copy = await tx.nutritionLog.create({
+          data: {
+            userId,
+            clientSideId: randomUUID(),
+            foodItemId: src.foodItemId,
+            mealSlotId: resolvedMealSlotId,
+            recipeId: src.recipeId,
+            loggedAt: this.buildTargetLoggedAt(dto.targetDate, src.loggedAt),
+            mealType: trimmedTargetMealType || src.mealType,
+            entryType: src.entryType,
+            customFoodName: src.customFoodName,
+            recipeNameSnapshot: src.recipeNameSnapshot,
+            quantityG: src.quantityG,
+            caloriesConsumed: src.caloriesConsumed,
+            proteinConsumed: src.proteinConsumed,
+            carbsConsumed: src.carbsConsumed,
+            fatConsumed: src.fatConsumed,
+            fiberConsumed: src.fiberConsumed,
+            clientUpdatedAt: now,
+          },
+          include: {
+            foodItem: true,
+            mealSlot: true,
+            recipe: true,
+          },
+        });
+        created.push(copy);
+      }
+      return created;
+    });
+
+    return {
+      copiedCount: logs.length,
+      logs,
+    };
+  }
+
+  async copyDay(userId: string, dto: CopyDayDto) {
+    const sourceBounds = this.parseDateBoundsUtc(dto.sourceDate, 'sourceDate');
+    this.parseDateBoundsUtc(dto.targetDate, 'targetDate');
+
+    const sourceLogs = await this.prisma.nutritionLog.findMany({
+      where: {
+        userId,
+        deletedAt: null,
+        loggedAt: { gte: sourceBounds.start, lte: sourceBounds.end },
+      },
+      orderBy: { loggedAt: 'asc' },
+    });
+
+    if (sourceLogs.length === 0) {
+      return { copiedCount: 0, logs: [] };
+    }
+
+    const now = new Date();
+
+    const logs = await this.prisma.$transaction(async (tx) => {
+      const created = [];
+      for (const src of sourceLogs) {
+        const copy = await tx.nutritionLog.create({
+          data: {
+            userId,
+            clientSideId: randomUUID(),
+            foodItemId: src.foodItemId,
+            mealSlotId: src.mealSlotId,
+            recipeId: src.recipeId,
+            loggedAt: this.buildTargetLoggedAt(dto.targetDate, src.loggedAt),
+            mealType: src.mealType,
+            entryType: src.entryType,
+            customFoodName: src.customFoodName,
+            recipeNameSnapshot: src.recipeNameSnapshot,
+            quantityG: src.quantityG,
+            caloriesConsumed: src.caloriesConsumed,
+            proteinConsumed: src.proteinConsumed,
+            carbsConsumed: src.carbsConsumed,
+            fatConsumed: src.fatConsumed,
+            fiberConsumed: src.fiberConsumed,
+            clientUpdatedAt: now,
+          },
+          include: {
+            foodItem: true,
+            mealSlot: true,
+            recipe: true,
+          },
+        });
+        created.push(copy);
+      }
+      return created;
+    });
+
+    return {
+      copiedCount: logs.length,
+      logs,
     };
   }
 

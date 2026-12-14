@@ -1,9 +1,13 @@
 import {
+  applyDayTypeTargetModulation,
   calculateDailyCalorieBalance,
   calculateDailyFiberSummary,
   calculateNutritionalTargets,
+  resolveDayType,
   type DailyCalorieBalanceResult,
   type DailyFiberSummaryResult,
+  type DayType,
+  type DayTypeSource,
   type TdeeEngineResult,
 } from '@harukaizen/shared';
 import type { SQLiteExecutor } from '../client';
@@ -349,6 +353,271 @@ export function softDeleteNutritionLog(
   return updated ? mapNutritionLogRow(updated) : null;
 }
 
+export interface RecentLoggedFoodRecord {
+  key: string;
+  foodItemId: string | null;
+  recipeId: string | null;
+  entryType: string;
+  name: string;
+  brand: string | null;
+  barcode: string | null;
+  source: string | null;
+  externalId: string | null;
+  calories100g: number | null;
+  protein100g: number | null;
+  carbs100g: number | null;
+  fat100g: number | null;
+  fiber100g: number | null;
+  quantityG: number;
+  caloriesConsumed: number;
+  proteinConsumed: number;
+  carbsConsumed: number;
+  fatConsumed: number;
+  fiberConsumed: number | null;
+  mealType: string;
+  mealSlotId: string | null;
+  logCount: number;
+  lastLoggedAt: string;
+  isFavorite: boolean;
+}
+
+interface RawRecentLoggedFoodRow extends RawNutritionLogRow {
+  group_key: string;
+  log_count: number;
+  is_favorite: number;
+  joined_food_barcode: string | null;
+  joined_food_source: string | null;
+  joined_food_external_id: string | null;
+  joined_calories_100g: number | null;
+  joined_protein_100g: number | null;
+  joined_carbs_100g: number | null;
+  joined_fat_100g: number | null;
+  joined_fiber_100g: number | null;
+}
+
+export function listRecentLoggedFoods(
+  limit = 20,
+  db: SQLiteExecutor = getDatabase(),
+): RecentLoggedFoodRecord[] {
+  const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit) || 20));
+  const rows = db.getAllSync<RawRecentLoggedFoodRow>(
+    `WITH ranked AS (
+       SELECT
+         nl.*,
+         fi.name AS joined_food_name,
+         fi.brand AS joined_food_brand,
+         fi.barcode AS joined_food_barcode,
+         fi.source AS joined_food_source,
+         fi.external_id AS joined_food_external_id,
+         fi.calories_100g AS joined_calories_100g,
+         fi.protein_100g AS joined_protein_100g,
+         fi.carbs_100g AS joined_carbs_100g,
+         fi.fat_100g AS joined_fat_100g,
+         fi.fiber_100g AS joined_fiber_100g,
+         r.name AS joined_recipe_name,
+         ms.name AS joined_slot_name,
+         CASE WHEN ff.id IS NOT NULL AND ff.deleted_at IS NULL AND fi.id IS NOT NULL THEN 1 ELSE 0 END AS is_favorite,
+         CASE
+           WHEN nl.food_item_id IS NOT NULL THEN 'food:' || nl.food_item_id
+           WHEN nl.recipe_id IS NOT NULL THEN 'recipe:' || nl.recipe_id
+           ELSE 'custom:' || LOWER(TRIM(COALESCE(nl.custom_food_name, 'Alimento')))
+         END AS group_key
+       FROM local_nutrition_logs nl
+       LEFT JOIN local_food_items fi ON fi.id = nl.food_item_id AND fi.deleted_at IS NULL
+       LEFT JOIN local_recipes r ON r.id = nl.recipe_id AND r.deleted_at IS NULL
+       LEFT JOIN local_meal_slots ms ON ms.id = nl.meal_slot_id AND ms.deleted_at IS NULL
+       LEFT JOIN local_favorite_foods ff ON ff.food_item_id = nl.food_item_id AND ff.deleted_at IS NULL
+       WHERE nl.deleted_at IS NULL
+     ),
+     grouped AS (
+       SELECT
+         *,
+         COUNT(*) OVER (PARTITION BY group_key) AS log_count,
+         ROW_NUMBER() OVER (PARTITION BY group_key ORDER BY logged_at DESC, created_at DESC, id DESC) AS rn
+       FROM ranked
+     )
+     SELECT * FROM grouped
+     WHERE rn = 1
+     ORDER BY logged_at DESC, created_at DESC
+     LIMIT ?`,
+    [safeLimit],
+  );
+
+  return rows.map((row) => {
+    const mapped = mapNutritionLogRow(row);
+    return {
+      key: row.group_key,
+      foodItemId: mapped.foodItemId,
+      recipeId: mapped.recipeId,
+      entryType: mapped.entryType,
+      name: mapped.foodName,
+      brand: mapped.foodBrand,
+      barcode: row.joined_food_barcode ?? null,
+      source: row.joined_food_source ?? null,
+      externalId: row.joined_food_external_id ?? null,
+      calories100g: row.joined_calories_100g ?? null,
+      protein100g: row.joined_protein_100g ?? null,
+      carbs100g: row.joined_carbs_100g ?? null,
+      fat100g: row.joined_fat_100g ?? null,
+      fiber100g: row.joined_fiber_100g ?? null,
+      quantityG: mapped.quantityG,
+      caloriesConsumed: mapped.caloriesConsumed,
+      proteinConsumed: mapped.proteinConsumed,
+      carbsConsumed: mapped.carbsConsumed,
+      fatConsumed: mapped.fatConsumed,
+      fiberConsumed: mapped.fiberConsumed,
+      mealType: mapped.mealType,
+      mealSlotId: mapped.mealSlotId,
+      logCount: Number(row.log_count ?? 1),
+      lastLoggedAt: mapped.loggedAt,
+      isFavorite: Boolean(row.is_favorite),
+    };
+  });
+}
+
+export interface CopyMealSlotLogsInput {
+  sourceDate: string;
+  targetDate: string;
+  sourceMealSlotId?: string | null;
+  sourceMealType?: string | null;
+  targetMealSlotId?: string | null;
+  targetMealType?: string | null;
+}
+
+function buildTargetLoggedAt(sourceLoggedAt: string, targetYmd: string): string {
+  const timeMatch = sourceLoggedAt.match(/T(\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)$/);
+  if (timeMatch) {
+    return `${targetYmd}T${timeMatch[1]}`;
+  }
+  return `${targetYmd}T12:00:00.000Z`;
+}
+
+export function copyMealSlotLogs(
+  input: CopyMealSlotLogsInput,
+  db: SQLiteExecutor = getDatabase(),
+  options?: { syncStatus?: 'LOCAL_ONLY' | 'PENDING' },
+): LocalNutritionLogRecord[] {
+  const sourceYmd = extractYmd(input.sourceDate);
+  const targetYmd = extractYmd(input.targetDate);
+  const sourceLogs = listNutritionLogsByDate(sourceYmd, db);
+
+  const resolvedSourceSlot = input.sourceMealSlotId
+    ? resolveMealSlotForFk(input.sourceMealSlotId, null, db)
+    : { id: null, name: null };
+  const normalizedSourceMealType =
+    typeof input.sourceMealType === 'string' && input.sourceMealType.trim()
+      ? input.sourceMealType.trim().toLowerCase()
+      : null;
+
+  const matchedLogs = sourceLogs.filter((log) => {
+    if (resolvedSourceSlot.id && log.mealSlotId === resolvedSourceSlot.id) {
+      return true;
+    }
+    if (normalizedSourceMealType) {
+      if (log.mealType.trim().toLowerCase() === normalizedSourceMealType) {
+        return !resolvedSourceSlot.id || !log.mealSlotId || log.mealSlotId === resolvedSourceSlot.id;
+      }
+    }
+    if (resolvedSourceSlot.name && !log.mealSlotId) {
+      return log.mealType.trim().toLowerCase() === resolvedSourceSlot.name.trim().toLowerCase();
+    }
+    return false;
+  });
+
+  if (matchedLogs.length === 0) {
+    return [];
+  }
+
+  const syncStatus = options?.syncStatus ?? 'LOCAL_ONLY';
+  const createdLogs: LocalNutritionLogRecord[] = [];
+
+  db.withTransactionSync(() => {
+    for (const src of matchedLogs) {
+      const nextMealSlotId =
+        input.targetMealSlotId !== undefined
+          ? input.targetMealSlotId
+          : input.sourceMealSlotId !== undefined
+            ? resolvedSourceSlot.id ?? input.sourceMealSlotId
+            : src.mealSlotId;
+
+      const nextMealType =
+        typeof input.targetMealType === 'string' && input.targetMealType.trim()
+          ? input.targetMealType.trim()
+          : src.mealType;
+
+      const created = createNutritionLog(
+        {
+          foodItemId: src.foodItemId,
+          mealSlotId: nextMealSlotId,
+          recipeId: src.recipeId,
+          loggedAt: buildTargetLoggedAt(src.loggedAt, targetYmd),
+          mealType: nextMealType,
+          entryType: src.entryType,
+          customFoodName: src.customFoodName ?? src.foodName,
+          recipeNameSnapshot: src.recipeNameSnapshot,
+          quantityG: src.quantityG,
+          caloriesConsumed: src.caloriesConsumed,
+          proteinConsumed: src.proteinConsumed,
+          carbsConsumed: src.carbsConsumed,
+          fatConsumed: src.fatConsumed,
+          fiberConsumed: src.fiberConsumed,
+          syncStatus,
+        },
+        db,
+      );
+      createdLogs.push(created);
+    }
+  });
+
+  return createdLogs;
+}
+
+export function copyDayLogs(
+  sourceDate: string,
+  targetDate: string,
+  db: SQLiteExecutor = getDatabase(),
+  options?: { syncStatus?: 'LOCAL_ONLY' | 'PENDING' },
+): LocalNutritionLogRecord[] {
+  const sourceYmd = extractYmd(sourceDate);
+  const targetYmd = extractYmd(targetDate);
+  const sourceLogs = listNutritionLogsByDate(sourceYmd, db);
+
+  if (sourceLogs.length === 0) {
+    return [];
+  }
+
+  const syncStatus = options?.syncStatus ?? 'LOCAL_ONLY';
+  const createdLogs: LocalNutritionLogRecord[] = [];
+
+  db.withTransactionSync(() => {
+    for (const src of sourceLogs) {
+      const created = createNutritionLog(
+        {
+          foodItemId: src.foodItemId,
+          mealSlotId: src.mealSlotId,
+          recipeId: src.recipeId,
+          loggedAt: buildTargetLoggedAt(src.loggedAt, targetYmd),
+          mealType: src.mealType,
+          entryType: src.entryType,
+          customFoodName: src.customFoodName ?? src.foodName,
+          recipeNameSnapshot: src.recipeNameSnapshot,
+          quantityG: src.quantityG,
+          caloriesConsumed: src.caloriesConsumed,
+          proteinConsumed: src.proteinConsumed,
+          carbsConsumed: src.carbsConsumed,
+          fatConsumed: src.fatConsumed,
+          fiberConsumed: src.fiberConsumed,
+          syncStatus,
+        },
+        db,
+      );
+      createdLogs.push(created);
+    }
+  });
+
+  return createdLogs;
+}
+
 export interface DailyNutritionMealSlotSummary {
   id: string;
   name: string;
@@ -371,6 +640,13 @@ export interface DailyNutritionTargetsSummary extends TdeeEngineResult {
   fatG: number;
   fiberG: number;
   profileIncomplete: boolean;
+  dayType: DayType;
+  dayTypeSource: DayTypeSource;
+  isDayTypeModulated: boolean;
+  adaptiveTdeeActive: boolean;
+  calorieDeltaKcal: number;
+  carbDeltaG: number;
+  baseTargetCalories: number;
 }
 
 export interface DailyNutritionSummaryResult {
@@ -386,6 +662,12 @@ export interface DailyNutritionSummaryResult {
     totalEntries: number;
   };
   burnedCalories: number;
+  dayType: DayType;
+  dayTypeSource: DayTypeSource;
+  isDayTypeModulated: boolean;
+  adaptiveTdeeActive: boolean;
+  calorieDeltaKcal: number;
+  carbDeltaG: number;
   targets: DailyNutritionTargetsSummary;
   balance: DailyCalorieBalanceResult;
   fiberSummary: DailyFiberSummaryResult;
@@ -420,14 +702,17 @@ export function getDailyNutritionSummary(
     logs: logs.map((l) => ({ fiberConsumed: l.fiberConsumed })),
   });
 
-  const burnedRow = db.getFirstSync<{ total_burned: number | null }>(
-    `SELECT COALESCE(SUM(COALESCE(manual_calories_burned, calories_burned, 0)), 0) AS total_burned
+  const workoutRow = db.getFirstSync<{ total_burned: number | null; session_count: number }>(
+    `SELECT
+       COALESCE(SUM(COALESCE(manual_calories_burned, calories_burned, 0)), 0) AS total_burned,
+       COUNT(*) AS session_count
      FROM local_workout_logs
      WHERE deleted_at IS NULL
        AND (date = ? OR date LIKE ?)`,
     [ymd, `${ymd}T%`],
   );
-  const burnedCalories = Math.max(0, Math.round(Number(burnedRow?.total_burned ?? 0)));
+  const burnedCalories = Math.max(0, Math.round(Number(workoutRow?.total_burned ?? 0)));
+  const hasWorkoutLogOnDate = Number(workoutRow?.session_count ?? 0) > 0;
 
   const profileIncomplete =
     latestMeasurement?.weightKg == null || profile.heightCm == null || profile.sex == null;
@@ -437,11 +722,15 @@ export function getDailyNutritionSummary(
   const normalizedTargetMode: 'AUTO' | 'MANUAL' =
     settings.targetMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
 
+  const weightKg = latestMeasurement?.weightKg ?? 70;
+  const sex: 'M' | 'F' = profile.sex === 'F' ? 'F' : 'M';
+  const targetModeSettings = settings.targetModeSettings;
+
   const engineTargets = calculateNutritionalTargets({
-    weightKg: latestMeasurement?.weightKg ?? 70,
+    weightKg,
     heightCm: profile.heightCm ?? 170,
     birthDate: profile.birthDate,
-    sex: profile.sex ?? 'M',
+    sex,
     lifestyleMultiplier: profile.lifestyleMultiplier,
     goalType: normalizedGoalType,
     targetMode: normalizedTargetMode,
@@ -451,6 +740,7 @@ export function getDailyNutritionSummary(
     fatPct: settings.fatPct,
     isPregnant: settings.isPregnant,
     isLactating: settings.isLactating,
+    adaptiveTdeeOverride: targetModeSettings.activeAdaptiveTdeeKcal,
     manualTargets: {
       targetCalories: settings.targetCalories,
       targetProteinG: settings.targetProteinG,
@@ -460,20 +750,44 @@ export function getDailyNutritionSummary(
     },
   });
 
+  const dayTypeResolution = resolveDayType(ymd, hasWorkoutLogOnDate, targetModeSettings);
+  const modulation = applyDayTypeTargetModulation(
+    engineTargets,
+    weightKg,
+    sex,
+    dayTypeResolution.dayType,
+    targetModeSettings,
+  );
+  const adaptiveTdeeActive = Boolean(engineTargets.isAdaptiveTdeeActive);
+
   const targets: DailyNutritionTargetsSummary = {
     ...engineTargets,
-    calories: engineTargets.targetCalories,
-    proteinG: engineTargets.targetProteinG,
-    carbsG: engineTargets.targetCarbsG,
-    fatG: engineTargets.targetFatG,
-    fiberG: engineTargets.targetFiberG,
+    targetCalories: modulation.targetCalories,
+    targetProteinG: modulation.targetProteinG,
+    targetCarbsG: modulation.targetCarbsG,
+    targetFatG: modulation.targetFatG,
+    targetFiberG: modulation.targetFiberG,
+    floorAdjustmentApplied: modulation.floorAdjustmentApplied,
+    advisoryWarnings: modulation.advisoryWarnings,
+    calories: modulation.targetCalories,
+    proteinG: modulation.targetProteinG,
+    carbsG: modulation.targetCarbsG,
+    fatG: modulation.targetFatG,
+    fiberG: modulation.targetFiberG,
     profileIncomplete,
+    dayType: dayTypeResolution.dayType,
+    dayTypeSource: dayTypeResolution.source,
+    isDayTypeModulated: modulation.isModulated,
+    adaptiveTdeeActive,
+    calorieDeltaKcal: modulation.calorieDeltaKcal,
+    carbDeltaG: modulation.carbDeltaG,
+    baseTargetCalories: engineTargets.targetCalories,
   };
 
   const eatenCalories = Math.round(totalCalories);
   const balance = calculateDailyCalorieBalance({
-    targetCalories: engineTargets.targetCalories,
-    baseTdee: engineTargets.baseTdee,
+    targetCalories: modulation.targetCalories,
+    baseTdee: engineTargets.effectiveBaseTdee ?? engineTargets.baseTdee,
     eatenCalories,
     burnedCalories,
     calorieBalanceMode: settings.calorieBalanceMode === 'ACTIVE' ? 'ACTIVE' : 'SIMPLE',
@@ -554,6 +868,12 @@ export function getDailyNutritionSummary(
       totalEntries: logs.length,
     },
     burnedCalories,
+    dayType: dayTypeResolution.dayType,
+    dayTypeSource: dayTypeResolution.source,
+    isDayTypeModulated: modulation.isModulated,
+    adaptiveTdeeActive,
+    calorieDeltaKcal: modulation.calorieDeltaKcal,
+    carbDeltaG: modulation.carbDeltaG,
     targets,
     balance,
     fiberSummary,

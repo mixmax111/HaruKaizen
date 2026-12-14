@@ -419,3 +419,49 @@ export function SettingsIcon({
     </Svg>
   );
 }
+
+export function StarIcon({
+  color = DEFAULT_COLOR,
+  size = DEFAULT_SIZE,
+  strokeWidth = DEFAULT_STROKE,
+  filled = false,
+}: ZenIconProps & { filled?: boolean }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 3.4L14.65 8.77L20.58 9.63L16.29 13.81L17.3 19.72L12 16.93L6.7 19.72L7.71 13.81L3.42 9.63L9.35 8.77L12 3.4Z"
+        fill={filled ? color : 'none'}
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function CopyIcon({
+  color = DEFAULT_COLOR,
+  size = DEFAULT_SIZE,
+  strokeWidth = DEFAULT_STROKE,
+}: ZenIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x="8.5"
+        y="8.5"
+        width="11"
+        height="11"
+        rx="2.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+      <Path
+        d="M5.5 15.5H5C3.89543 15.5 3 14.6046 3 13.5V5C3 3.89543 3.89543 3 5 3H13.5C14.6046 3 15.5 3.89543 15.5 5V5.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}

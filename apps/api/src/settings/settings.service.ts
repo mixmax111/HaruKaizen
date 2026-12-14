@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { normalizeTargetModeSettings } from '@harukaizen/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CryptoService } from '../crypto/crypto.service.js';
 import { UpdateSettingsDto } from './dto/update-settings.dto.js';
@@ -17,9 +18,10 @@ export class SettingsService {
 
     if (!settings) throw new NotFoundException('Impostazioni non trovate.');
 
-    const { llmApiKey, ...safeSettings } = settings;
+    const { llmApiKey, targetModeSettings, ...safeSettings } = settings;
     return {
       ...safeSettings,
+      targetModeSettings: normalizeTargetModeSettings(targetModeSettings),
       hasApiKey: Boolean(llmApiKey),
     };
   }
@@ -43,7 +45,7 @@ export class SettingsService {
    * - Se clientUpdatedAt è esplicito ma precedente allo stato server, preserva lo stato più recente senza sovrascrivere.
    */
   async update(userId: string, dto: UpdateSettingsDto) {
-    const { llmApiKey, clientUpdatedAt, ...otherFields } = dto;
+    const { llmApiKey, clientUpdatedAt, targetModeSettings, ...otherFields } = dto;
 
     const existing = await this.prisma.userSettings.findUnique({
       where: { userId },
@@ -60,9 +62,14 @@ export class SettingsService {
       existing.clientUpdatedAt &&
       safeClientUpdatedAt < existing.clientUpdatedAt
     ) {
-      const { llmApiKey: existingKey, ...safeExisting } = existing;
+      const {
+        llmApiKey: existingKey,
+        targetModeSettings: existingTargetModeSettings,
+        ...safeExisting
+      } = existing;
       return {
         ...safeExisting,
+        targetModeSettings: normalizeTargetModeSettings(existingTargetModeSettings),
         hasApiKey: Boolean(existingKey),
       };
     }
@@ -71,6 +78,16 @@ export class SettingsService {
       ...otherFields,
       clientUpdatedAt: safeClientUpdatedAt,
     };
+
+    if (targetModeSettings !== undefined) {
+      const baseTargetModeSettings = normalizeTargetModeSettings(
+        existing.targetModeSettings,
+      );
+      data['targetModeSettings'] = normalizeTargetModeSettings({
+        ...baseTargetModeSettings,
+        ...targetModeSettings,
+      });
+    }
 
     if (llmApiKey !== undefined) {
       data['llmApiKey'] = llmApiKey ? this.crypto.encrypt(llmApiKey) : null;
@@ -81,9 +98,14 @@ export class SettingsService {
       data,
     });
 
-    const { llmApiKey: _key, ...safeUpdated } = updated;
+    const {
+      llmApiKey: _key,
+      targetModeSettings: updatedTargetModeSettings,
+      ...safeUpdated
+    } = updated;
     return {
       ...safeUpdated,
+      targetModeSettings: normalizeTargetModeSettings(updatedTargetModeSettings),
       hasApiKey: Boolean(updated.llmApiKey),
     };
   }

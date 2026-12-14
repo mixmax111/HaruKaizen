@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
 import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
 import { useExperienceMode } from '../../lib/experience-mode-context';
+import type { NutritionSummaryData } from '../../lib/nutrition-types';
 import {
   Apple,
   Plus,
@@ -18,105 +19,50 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Sparkles,
+  Copy,
+  CheckCircle2,
+  AlertCircle,
+  X,
+  Loader2,
 } from 'lucide-react';
 import { CalorieBalanceBanner } from '../../components/nutrition/CalorieBalanceBanner';
+import { AdaptiveTdeeCard } from '../../components/nutrition/AdaptiveTdeeCard';
 import { QuickAddModal } from '../../components/nutrition/QuickAddModal';
 import { CreateRecipeModal } from '../../components/nutrition/CreateRecipeModal';
 import { LogFoodModal } from '../../components/nutrition/LogFoodModal';
 import { MealSlotsManagerModal } from '../../components/nutrition/MealSlotsManagerModal';
 import { NutritionSettingsModal } from '../../components/nutrition/NutritionSettingsModal';
+import { AdvancedFastCaptureModal } from '../../components/nutrition/AdvancedFastCaptureModal';
 import { CsvPortabilityModal } from '../../components/portability/CsvPortabilityModal';
 
-interface NutritionLogFoodItem {
-  id?: string;
-  name?: string;
-  brand?: string | null;
-  isUserEdited?: boolean;
-  basedOnId?: string | null;
+interface ActionFeedback {
+  type: 'success' | 'error';
+  text: string;
 }
 
-interface NutritionLogEntry {
-  id: string;
-  entryType?: string;
-  foodItemId?: string | null;
-  customFoodName?: string | null;
-  recipeNameSnapshot?: string | null;
-  quantityG: number;
-  caloriesConsumed: number;
-  proteinConsumed: number;
-  carbsConsumed: number;
-  fatConsumed: number;
-  fiberConsumed?: number | null;
-  recipe?: { name?: string } | null;
-  foodItem?: NutritionLogFoodItem | null;
+interface CopyLogsResponse {
+  copiedCount?: number;
+  skippedCount?: number;
 }
 
-interface MealSlotSummary {
-  id: string;
-  name: string;
-  slotOrder: number;
-  totals: {
-    calories: number;
-    protein: number;
-    carbs: number;
-    fat: number;
-  };
-  logs?: NutritionLogEntry[];
-}
-
-interface NutritionSummaryData {
-  consumed: {
-    calories: number;
-    protein: number;
-    carbs: number;
-    fat: number;
-    fiber: number;
-    isFiberIncomplete: boolean;
-    fiberDisplay: string;
-    totalEntries: number;
-  };
-  burnedCalories: number;
-  targets: {
-    calories: number;
-    proteinG: number;
-    carbsG: number;
-    fatG: number;
-    fiberG: number;
-    targetMode: string;
-    goalType: string;
-    floorAdjustmentApplied?: boolean;
-    advisoryWarnings?: string[];
-    clinicalDisclaimer?: string;
-  };
-  balance: {
-    effectiveTargetCalories: number;
-    netEstimatedBalance?: number | null;
-    estimatedNetBalance?: number | null;
-    calorieBalanceMode: 'SIMPLE' | 'ACTIVE';
-    isBalanceHidden?: boolean;
-    isNetBalanceHidden?: boolean;
-    hiddenReason?: string | null;
-    recoveredBurnedCalories?: number;
-    burnedCaloriesRecovered?: number;
-  };
-  fiberSummary?: {
-    totalFiberG: number;
-    isFiberIncomplete: boolean;
-    displayValue: string;
-    itemsWithFiberCount: number;
-    totalItemsCount: number;
-  };
-  mealSlots?: MealSlotSummary[];
-  unassignedLogs?: NutritionLogEntry[];
+function getPreviousIsoDate(dateStr: string): string {
+  const d = new Date(`${dateStr}T12:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().split('T')[0];
 }
 
 export default function NutritionPage() {
   const { isAdvanced } = useExperienceMode();
   const [selectedDate, setSelectedDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
+    new Date().toISOString().split('T')[0],
   );
   const [summary, setSummary] = useState<NutritionSummaryData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [adaptiveRefreshKey, setAdaptiveRefreshKey] = useState<number>(0);
+  const [copyingTarget, setCopyingTarget] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<ActionFeedback | null>(null);
+
   const fetchAbortRef = useRef<AbortController | null>(null);
   const fetchSeqRef = useRef(0);
 
@@ -124,48 +70,53 @@ export default function NutritionPage() {
   const [activeSlotForLog, setActiveSlotForLog] = useState<string | undefined>(undefined);
   const [isLogFoodOpen, setIsLogFoodOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [isAiCaptureOpen, setIsAiCaptureOpen] = useState(false);
   const [isCreateRecipeOpen, setIsCreateRecipeOpen] = useState(false);
   const [isSlotsManagerOpen, setIsSlotsManagerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPortabilityModalOpen, setIsPortabilityModalOpen] = useState(false);
 
-  const fetchNutrition = useCallback(async (dateOverride?: string) => {
-    const targetDate = typeof dateOverride === 'string' ? dateOverride : selectedDate;
-    if (fetchAbortRef.current) {
-      fetchAbortRef.current.abort();
-    }
-    const controller = new AbortController();
-    fetchAbortRef.current = controller;
-    const seq = ++fetchSeqRef.current;
+  const fetchNutrition = useCallback(
+    async (dateOverride?: string) => {
+      const targetDate = typeof dateOverride === 'string' ? dateOverride : selectedDate;
+      if (fetchAbortRef.current) {
+        fetchAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      fetchAbortRef.current = controller;
+      const seq = ++fetchSeqRef.current;
 
-    setIsLoading(true);
-    try {
-      const res = await apiClient.get(`/nutrition/summary?date=${targetDate}`, {
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
-      const payload = (res.data?.data ?? res.data) as (NutritionSummaryData & { error?: unknown }) | null;
-      if (payload && !payload.error && payload.consumed && payload.balance && payload.targets) {
-        setSummary(payload);
-      } else {
+      setIsLoading(true);
+      try {
+        const res = await apiClient.get(`/nutrition/summary?date=${targetDate}`, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
+        const payload = (res.data?.data ?? res.data) as
+          | (NutritionSummaryData & { error?: unknown })
+          | null;
+        if (payload && !payload.error && payload.consumed && payload.balance && payload.targets) {
+          setSummary(payload);
+        } else {
+          setSummary(null);
+        }
+      } catch (err: unknown) {
+        if (
+          controller.signal.aborted ||
+          seq !== fetchSeqRef.current ||
+          isCanceledError(err)
+        ) {
+          return;
+        }
         setSummary(null);
+      } finally {
+        if (!controller.signal.aborted && seq === fetchSeqRef.current) {
+          setIsLoading(false);
+        }
       }
-    } catch (err: unknown) {
-      if (
-        controller.signal.aborted ||
-        seq !== fetchSeqRef.current ||
-        isCanceledError(err)
-      ) {
-        return;
-      }
-      console.error('Failed to fetch nutrition summary:', err);
-      setSummary(null);
-    } finally {
-      if (!controller.signal.aborted && seq === fetchSeqRef.current) {
-        setIsLoading(false);
-      }
-    }
-  }, [selectedDate]);
+    },
+    [selectedDate],
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -179,6 +130,11 @@ export default function NutritionPage() {
     };
   }, [selectedDate, fetchNutrition]);
 
+  const handleNutritionChanged = useCallback(() => {
+    void fetchNutrition();
+    setAdaptiveRefreshKey((prev) => prev + 1);
+  }, [fetchNutrition]);
+
   const changeDate = (days: number) => {
     const d = new Date(`${selectedDate}T00:00:00.000Z`);
     d.setUTCDate(d.getUTCDate() + days);
@@ -189,9 +145,12 @@ export default function NutritionPage() {
     if (!confirm('Rimuovere questa voce dal diario?')) return;
     try {
       await apiClient.delete(`/nutrition/logs/${logId}`);
-      void fetchNutrition();
+      handleNutritionChanged();
     } catch (err: unknown) {
-      alert(getApiErrorMessage(err, "Errore durante l'eliminazione della voce."));
+      setActionFeedback({
+        type: 'error',
+        text: getApiErrorMessage(err, "Errore durante l'eliminazione della voce."),
+      });
     }
   };
 
@@ -199,9 +158,80 @@ export default function NutritionPage() {
     if (!confirm('Ripristinare i valori nutrizionali originali del provider?')) return;
     try {
       await apiClient.post(`/food/${foodItemId}/restore`);
-      void fetchNutrition();
+      setActionFeedback({
+        type: 'success',
+        text: 'Valori originali ripristinati correttamente.',
+      });
+      handleNutritionChanged();
     } catch (err: unknown) {
-      alert(getApiErrorMessage(err, "Errore durante il ripristino dell'alimento originale."));
+      setActionFeedback({
+        type: 'error',
+        text: getApiErrorMessage(err, "Errore durante il ripristino dell'alimento originale."),
+      });
+    }
+  };
+
+  const handleCopyDayFromYesterday = async () => {
+    const sourceDate = getPreviousIsoDate(selectedDate);
+    setCopyingTarget('DAY');
+    setActionFeedback(null);
+    try {
+      const res = await apiClient.post('/nutrition/logs/copy-day', {
+        sourceDate,
+        targetDate: selectedDate,
+      });
+      const payload = (res.data?.data ?? res.data) as CopyLogsResponse | undefined;
+      const copiedCount = payload?.copiedCount;
+      setActionFeedback({
+        type: 'success',
+        text:
+          copiedCount === 0
+            ? `Nessun alimento trovato per ieri (${sourceDate}) da copiare.`
+            : typeof copiedCount === 'number'
+            ? `Copiati ${copiedCount} ${copiedCount === 1 ? 'alimento' : 'alimenti'} da ieri (${sourceDate}).`
+            : `Pasti copiati da ieri (${sourceDate}).`,
+      });
+      handleNutritionChanged();
+    } catch (err: unknown) {
+      setActionFeedback({
+        type: 'error',
+        text: getApiErrorMessage(err, 'Impossibile copiare i pasti del giorno precedente.'),
+      });
+    } finally {
+      setCopyingTarget(null);
+    }
+  };
+
+  const handleCopyMealFromYesterday = async (slotId: string, slotName: string) => {
+    const sourceDate = getPreviousIsoDate(selectedDate);
+    setCopyingTarget(slotId);
+    setActionFeedback(null);
+    try {
+      const res = await apiClient.post('/nutrition/logs/copy-meal', {
+        sourceDate,
+        targetDate: selectedDate,
+        sourceMealSlotId: slotId,
+        targetMealSlotId: slotId,
+      });
+      const payload = (res.data?.data ?? res.data) as CopyLogsResponse | undefined;
+      const copiedCount = payload?.copiedCount;
+      setActionFeedback({
+        type: 'success',
+        text:
+          copiedCount === 0
+            ? `Nessun alimento in "${slotName}" nella giornata di ieri (${sourceDate}).`
+            : typeof copiedCount === 'number'
+            ? `Copiati ${copiedCount} ${copiedCount === 1 ? 'alimento' : 'alimenti'} in "${slotName}" da ieri.`
+            : `"${slotName}" copiato da ieri.`,
+      });
+      handleNutritionChanged();
+    } catch (err: unknown) {
+      setActionFeedback({
+        type: 'error',
+        text: getApiErrorMessage(err, `Impossibile copiare "${slotName}" da ieri.`),
+      });
+    } finally {
+      setCopyingTarget(null);
     }
   };
 
@@ -213,6 +243,11 @@ export default function NutritionPage() {
   const openQuickAddForSlot = (slotId?: string) => {
     setActiveSlotForLog(slotId);
     setIsQuickAddOpen(true);
+  };
+
+  const openAiCaptureForSlot = (slotId?: string) => {
+    setActiveSlotForLog(slotId);
+    setIsAiCaptureOpen(true);
   };
 
   const mealSlotsList = (summary?.mealSlots || []).map((s) => ({
@@ -266,6 +301,30 @@ export default function NutritionPage() {
             {/* Pulsanti Azioni Principali */}
             <button
               type="button"
+              onClick={() => openAiCaptureForSlot()}
+              className="flex items-center gap-1.5 px-3 py-2 bg-tertiary-container hover:bg-tertiary/20 text-on-tertiary-container border border-tertiary/30 rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
+              title="Stima pasto con AI da testo o foto"
+            >
+              <Sparkles size={14} /> AI Testo / Foto
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyDayFromYesterday()}
+              disabled={copyingTarget !== null}
+              className="flex items-center gap-1.5 px-3 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer disabled:opacity-50"
+              title="Copia tutti i pasti di ieri in questa giornata"
+            >
+              {copyingTarget === 'DAY' ? (
+                <Loader2 size={14} className="animate-spin text-primary" />
+              ) : (
+                <Copy size={14} className="text-primary" />
+              )}
+              <span>Copia giorno da ieri</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setIsSettingsOpen(true)}
               className="flex items-center gap-1.5 px-3 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
               title="Target e Formula Calorie"
@@ -304,8 +363,45 @@ export default function NutritionPage() {
           </div>
         </div>
 
+        {/* Feedback non bloccante */}
+        {actionFeedback && (
+          <div
+            role="status"
+            className={`px-4 py-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+              actionFeedback.type === 'success'
+                ? 'bg-primary/10 border-primary/25 text-primary'
+                : 'bg-error-container border-error/30 text-on-error-container'
+            }`}
+          >
+            <span className="flex items-center gap-2 font-medium">
+              {actionFeedback.type === 'success' ? (
+                <CheckCircle2 size={15} className="shrink-0" />
+              ) : (
+                <AlertCircle size={15} className="shrink-0" />
+              )}
+              <span>{actionFeedback.text}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setActionFeedback(null)}
+              aria-label="Chiudi avviso"
+              className="p-1 rounded-lg hover:bg-surface-container/60 transition-colors cursor-pointer shrink-0"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         {/* Banner Bilancio Energetico */}
         <CalorieBalanceBanner summary={summary} />
+
+        {/* Adaptive TDEE V2 & EWMA Weight Trend */}
+        <AdaptiveTdeeCard
+          refreshKey={adaptiveRefreshKey}
+          onTargetsUpdated={() => {
+            void fetchNutrition();
+          }}
+        />
 
         {/* Sezione Pasti e Registrazioni Raggruppati per MealSlot */}
         <div className="flex flex-col gap-4">
@@ -365,6 +461,21 @@ export default function NutritionPage() {
 
                     {/* Azioni rapide per questo slot */}
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyMealFromYesterday(slot.id, slot.name)}
+                        disabled={copyingTarget !== null}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors cursor-pointer disabled:opacity-50"
+                        title={`Copia ${slot.name} da ieri`}
+                        aria-label={`Copia ${slot.name} da ieri`}
+                      >
+                        {copyingTarget === slot.id ? (
+                          <Loader2 size={13} className="animate-spin text-primary" />
+                        ) : (
+                          <Copy size={13} />
+                        )}
+                        <span className="hidden md:inline">Copia da ieri</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => openQuickAddForSlot(slot.id)}
@@ -427,7 +538,7 @@ export default function NutritionPage() {
                               {hasOriginal && restoreFoodId && (
                                 <button
                                   type="button"
-                                  onClick={() => handleRestoreOriginal(restoreFoodId)}
+                                  onClick={() => void handleRestoreOriginal(restoreFoodId)}
                                   className="text-[11px] text-on-surface-variant hover:text-on-surface flex items-center gap-1 underline cursor-pointer"
                                   title="Ripristina i valori originali dell'alimento"
                                 >
@@ -457,7 +568,7 @@ export default function NutritionPage() {
 
                             <button
                               type="button"
-                              onClick={() => handleDeleteLog(log.id)}
+                              onClick={() => void handleDeleteLog(log.id)}
                               className="p-1.5 rounded-lg text-outline hover:text-error hover:bg-error-container/60 transition-colors cursor-pointer"
                               title="Elimina voce"
                               aria-label="Elimina voce"
@@ -503,7 +614,7 @@ export default function NutritionPage() {
                       <span className="text-primary font-semibold tabular-nums">{log.caloriesConsumed} kcal</span>
                       <button
                         type="button"
-                        onClick={() => handleDeleteLog(log.id)}
+                        onClick={() => void handleDeleteLog(log.id)}
                         className="p-1 rounded-lg text-outline hover:text-error hover:bg-error-container/60 transition-colors cursor-pointer"
                         aria-label="Elimina voce"
                       >
@@ -523,7 +634,25 @@ export default function NutritionPage() {
           onClose={() => setIsLogFoodOpen(false)}
           mealSlots={mealSlotsList}
           defaultMealSlotId={activeSlotForLog}
-          onSuccess={fetchNutrition}
+          targetDate={selectedDate}
+          onSuccess={handleNutritionChanged}
+          onOpenAiCapture={() => {
+            setIsLogFoodOpen(false);
+            setIsAiCaptureOpen(true);
+          }}
+        />
+
+        <AdvancedFastCaptureModal
+          isOpen={isAiCaptureOpen}
+          onClose={() => setIsAiCaptureOpen(false)}
+          initialTab="ai"
+          mealSlots={mealSlotsList}
+          defaultMealSlotId={activeSlotForLog}
+          targetDate={selectedDate}
+          onSuccess={(msg) => {
+            setActionFeedback({ type: 'success', text: msg });
+            handleNutritionChanged();
+          }}
         />
 
         <QuickAddModal
@@ -531,26 +660,26 @@ export default function NutritionPage() {
           onClose={() => setIsQuickAddOpen(false)}
           mealSlots={mealSlotsList}
           defaultMealSlotId={activeSlotForLog}
-          onSuccess={fetchNutrition}
+          onSuccess={handleNutritionChanged}
         />
 
         <CreateRecipeModal
           isOpen={isCreateRecipeOpen}
           onClose={() => setIsCreateRecipeOpen(false)}
-          onSuccess={fetchNutrition}
+          onSuccess={handleNutritionChanged}
         />
 
         <MealSlotsManagerModal
           isOpen={isSlotsManagerOpen}
           onClose={() => setIsSlotsManagerOpen(false)}
           mealSlots={mealSlotsList}
-          onSuccess={fetchNutrition}
+          onSuccess={handleNutritionChanged}
         />
 
         <NutritionSettingsModal
           isOpen={isSettingsOpen}
           onClose={() => setIsSettingsOpen(false)}
-          onSuccess={fetchNutrition}
+          onSuccess={handleNutritionChanged}
         />
 
         {isAdvanced && (
@@ -558,10 +687,11 @@ export default function NutritionPage() {
             isOpen={isPortabilityModalOpen}
             onClose={() => setIsPortabilityModalOpen(false)}
             initialTarget="NUTRITION_LOGS"
-            onSuccess={fetchNutrition}
+            onSuccess={handleNutritionChanged}
           />
         )}
       </div>
     </AppLayout>
   );
 }
+

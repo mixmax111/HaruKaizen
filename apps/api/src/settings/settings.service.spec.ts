@@ -227,5 +227,97 @@ describe('SettingsService', () => {
       expect(transformed.customLlmBaseUrl).toBeNull();
       expect(transformed.targetWeightKg).toBeNull();
     });
+
+    it('rejects null or non-object targetModeSettings and accepts partial object', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          { targetModeSettings: null },
+          { type: 'body', metatype: UpdateSettingsDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { targetModeSettings: ['invalid'] },
+          { type: 'body', metatype: UpdateSettingsDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const valid = await pipe.transform(
+        { targetModeSettings: { dayTypeCyclingEnabled: true, workoutDayCalorieDeltaPct: 15 } },
+        { type: 'body', metatype: UpdateSettingsDto },
+      );
+      expect(valid.targetModeSettings).toEqual({
+        dayTypeCyclingEnabled: true,
+        workoutDayCalorieDeltaPct: 15,
+      });
+    });
+  });
+
+  describe('targetModeSettings normalization & merging', () => {
+    it('findByUserId returns predictable default targetModeSettings when DB column is null', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        targetModeSettings: null,
+      });
+
+      const res = await service.findByUserId('user-1');
+
+      expect(res.targetModeSettings).toEqual({
+        dayTypeCyclingEnabled: false,
+        workoutDayCalorieDeltaPct: 10,
+        restDayCalorieDeltaPct: -10,
+        carbsModulationPriority: true,
+        scheduledWorkoutDays: [],
+        autoDetectFromWorkoutLogs: true,
+        activeAdaptiveTdeeKcal: null,
+      });
+    });
+
+    it('update merges partial targetModeSettings into existing normalized settings and clamps bounds', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        clientUpdatedAt: null,
+        targetModeSettings: {
+          dayTypeCyclingEnabled: true,
+          activeAdaptiveTdeeKcal: 2650,
+          scheduledWorkoutDays: [1, 3],
+        },
+      });
+      mockPrisma.userSettings.update.mockImplementationOnce(async ({ data }: any) => ({
+        id: 'set-1',
+        userId: 'user-1',
+        llmApiKey: null,
+        ...data,
+      }));
+
+      const res = await service.update('user-1', {
+        targetModeSettings: {
+          workoutDayCalorieDeltaPct: 40, // clamped to 25
+          restDayCalorieDeltaPct: -35, // clamped to -20
+          scheduledWorkoutDays: [5, 1, 9, 3],
+        },
+      });
+
+      expect(res.targetModeSettings).toEqual({
+        dayTypeCyclingEnabled: true,
+        workoutDayCalorieDeltaPct: 25,
+        restDayCalorieDeltaPct: -20,
+        carbsModulationPriority: true,
+        scheduledWorkoutDays: [1, 3, 5],
+        autoDetectFromWorkoutLogs: true,
+        activeAdaptiveTdeeKcal: 2650,
+      });
+    });
   });
 });

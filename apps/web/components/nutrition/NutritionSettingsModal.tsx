@@ -1,8 +1,13 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Sliders, Check, Loader2 } from 'lucide-react';
-import { apiClient } from '../../lib/api';
+import { X, Sliders, Check, Loader2, Dumbbell, RotateCcw } from 'lucide-react';
+import {
+  DEFAULT_TARGET_MODE_SETTINGS,
+  normalizeTargetModeSettings,
+  type TargetModeSettings,
+} from '@harukaizen/shared';
+import { apiClient, getApiErrorMessage } from '../../lib/api';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 
 interface NutritionSettingsModalProps {
@@ -10,6 +15,16 @@ interface NutritionSettingsModalProps {
   onClose: () => void;
   onSuccess: () => void;
 }
+
+const WEEKDAYS: ReadonlyArray<{ iso: number; label: string }> = [
+  { iso: 1, label: 'Lun' },
+  { iso: 2, label: 'Mar' },
+  { iso: 3, label: 'Mer' },
+  { iso: 4, label: 'Gio' },
+  { iso: 5, label: 'Ven' },
+  { iso: 6, label: 'Sab' },
+  { iso: 7, label: 'Dom' },
+];
 
 export function NutritionSettingsModal({
   isOpen,
@@ -27,6 +42,10 @@ export function NutritionSettingsModal({
   const [burnedCalorieRecoveryPct, setBurnedCalorieRecoveryPct] = useState<number>(50);
   const [isPregnant, setIsPregnant] = useState<boolean>(false);
   const [isLactating, setIsLactating] = useState<boolean>(false);
+  const [targetModeSettings, setTargetModeSettings] = useState<TargetModeSettings>(
+    DEFAULT_TARGET_MODE_SETTINGS,
+  );
+  const [adaptiveResetNotice, setAdaptiveResetNotice] = useState<boolean>(false);
 
   // Manual targets
   const [targetCalories, setTargetCalories] = useState<string>('');
@@ -46,9 +65,11 @@ export function NutritionSettingsModal({
       if (!cancelled) {
         setIsLoading(true);
         setError(null);
+        setAdaptiveResetNotice(false);
       }
     });
-    apiClient.get('/settings')
+    apiClient
+      .get('/settings')
       .then((res) => {
         if (cancelled) return;
         const s = res.data?.data ?? res.data;
@@ -65,36 +86,37 @@ export function NutritionSettingsModal({
           }
           if (s.isPregnant !== undefined) setIsPregnant(Boolean(s.isPregnant));
           if (s.isLactating !== undefined) setIsLactating(Boolean(s.isLactating));
+          setTargetModeSettings(normalizeTargetModeSettings(s.targetModeSettings));
           setTargetCalories(
             s.targetCalories !== undefined && s.targetCalories !== null
               ? String(s.targetCalories)
-              : ''
+              : '',
           );
           setTargetProteinG(
             s.targetProteinG !== undefined && s.targetProteinG !== null
               ? String(s.targetProteinG)
-              : ''
+              : '',
           );
           setTargetCarbsG(
             s.targetCarbsG !== undefined && s.targetCarbsG !== null
               ? String(s.targetCarbsG)
-              : ''
+              : '',
           );
           setTargetFatG(
             s.targetFatG !== undefined && s.targetFatG !== null
               ? String(s.targetFatG)
-              : ''
+              : '',
           );
           setTargetFiberG(
             s.targetFiberG !== undefined && s.targetFiberG !== null
               ? String(s.targetFiberG)
-              : ''
+              : '',
           );
         }
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err?.response?.data?.message || 'Errore caricamento impostazioni.');
+          setError(getApiErrorMessage(err, 'Errore caricamento impostazioni.'));
         }
       })
       .finally(() => {
@@ -110,12 +132,34 @@ export function NutritionSettingsModal({
 
   if (!isOpen) return null;
 
+  const toggleScheduledWeekday = (isoDay: number) => {
+    setTargetModeSettings((prev) => {
+      const exists = prev.scheduledWorkoutDays.includes(isoDay);
+      const nextDays = exists
+        ? prev.scheduledWorkoutDays.filter((d) => d !== isoDay)
+        : [...prev.scheduledWorkoutDays, isoDay].sort((a, b) => a - b);
+      return {
+        ...prev,
+        scheduledWorkoutDays: nextDays,
+      };
+    });
+  };
+
+  const handleResetAdaptiveTdee = () => {
+    setTargetModeSettings((prev) => ({
+      ...prev,
+      activeAdaptiveTdeeKcal: null,
+    }));
+    setAdaptiveResetNotice(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     setError(null);
 
     try {
+      const normalizedCycling = normalizeTargetModeSettings(targetModeSettings);
       const payload: Record<string, unknown> = isAdvanced
         ? {
             targetMode,
@@ -128,11 +172,13 @@ export function NutritionSettingsModal({
             burnedCalorieRecoveryPct: Number(burnedCalorieRecoveryPct),
             isPregnant,
             isLactating,
+            targetModeSettings: normalizedCycling,
           }
         : {
             goalType,
             isPregnant,
             isLactating,
+            targetModeSettings: normalizedCycling,
           };
 
       if (isAdvanced && targetMode === 'MANUAL') {
@@ -147,8 +193,7 @@ export function NutritionSettingsModal({
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      const apiErr = err as { response?: { data?: { message?: string } } };
-      setError(apiErr?.response?.data?.message || 'Errore salvataggio impostazioni.');
+      setError(getApiErrorMessage(err, 'Errore salvataggio impostazioni.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -433,6 +478,171 @@ export function NutritionSettingsModal({
               </div>
             )}
 
+            {/* Ciclizzazione Giorno Allenamento / Riposo (V3) & Reset TDEE Adattivo */}
+            <div className="space-y-3 bg-surface-container-low border border-outline-variant p-3.5 rounded-xl">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <Dumbbell size={15} className="text-primary shrink-0 mt-0.5" />
+                  <div>
+                    <h4 className="font-semibold text-on-surface text-xs">
+                      Ciclizzazione Giorno Allenamento / Riposo (V3)
+                    </h4>
+                    <p className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
+                      {isAdvanced
+                        ? 'Modula energia e carboidrati in base ai giorni di allenamento e riposo.'
+                        : `Adatta automaticamente energia e carboidrati (+${targetModeSettings.workoutDayCalorieDeltaPct}% allenamento / ${targetModeSettings.restDayCalorieDeltaPct}% riposo).`}
+                    </p>
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={targetModeSettings.dayTypeCyclingEnabled}
+                    onChange={(e) =>
+                      setTargetModeSettings((prev) => ({
+                        ...prev,
+                        dayTypeCyclingEnabled: e.target.checked,
+                      }))
+                    }
+                    className="rounded border-outline-variant accent-primary w-4 h-4"
+                    aria-label="Attiva ciclizzazione giorno allenamento e riposo"
+                  />
+                </label>
+              </div>
+
+              {isAdvanced && targetModeSettings.dayTypeCyclingEnabled && (
+                <div className="space-y-3 pt-2 border-t border-outline-variant/60">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <div className="flex justify-between text-on-surface-variant mb-1 tabular-nums">
+                        <span>Giorno Allenamento</span>
+                        <span className="font-semibold text-primary">
+                          +{targetModeSettings.workoutDayCalorieDeltaPct}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="25"
+                        step="1"
+                        value={targetModeSettings.workoutDayCalorieDeltaPct}
+                        onChange={(e) =>
+                          setTargetModeSettings((prev) => ({
+                            ...prev,
+                            workoutDayCalorieDeltaPct: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-primary"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-on-surface-variant mb-1 tabular-nums">
+                        <span>Giorno Riposo</span>
+                        <span className="font-semibold text-on-secondary-container">
+                          {targetModeSettings.restDayCalorieDeltaPct}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="-20"
+                        max="0"
+                        step="1"
+                        value={targetModeSettings.restDayCalorieDeltaPct}
+                        onChange={(e) =>
+                          setTargetModeSettings((prev) => ({
+                            ...prev,
+                            restDayCalorieDeltaPct: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-primary"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-[11px] text-on-surface-variant mb-1.5 font-medium">
+                      Giorni di allenamento programmati
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WEEKDAYS.map((day) => {
+                        const isSelected = targetModeSettings.scheduledWorkoutDays.includes(day.iso);
+                        return (
+                          <button
+                            key={day.iso}
+                            type="button"
+                            onClick={() => toggleScheduledWeekday(day.iso)}
+                            aria-pressed={isSelected}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-primary text-on-primary border-primary'
+                                : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface'
+                            }`}
+                          >
+                            {day.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2 pt-1">
+                    <label className="flex items-center gap-2 cursor-pointer text-on-surface text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={targetModeSettings.carbsModulationPriority}
+                        onChange={(e) =>
+                          setTargetModeSettings((prev) => ({
+                            ...prev,
+                            carbsModulationPriority: e.target.checked,
+                          }))
+                        }
+                        className="rounded border-outline-variant accent-primary"
+                      />
+                      <span>Priorità modulazione sui carboidrati (proteine stabili)</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer text-on-surface text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={targetModeSettings.autoDetectFromWorkoutLogs}
+                        onChange={(e) =>
+                          setTargetModeSettings((prev) => ({
+                            ...prev,
+                            autoDetectFromWorkoutLogs: e.target.checked,
+                          }))
+                        }
+                        className="rounded border-outline-variant accent-primary"
+                      />
+                      <span>Rileva giorno allenamento dai log di sessione</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {targetModeSettings.activeAdaptiveTdeeKcal !== null && (
+                <div className="pt-2 border-t border-outline-variant/60 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-on-surface-variant tabular-nums">
+                    TDEE Adattivo attivo:{' '}
+                    <b className="text-primary">{targetModeSettings.activeAdaptiveTdeeKcal} kcal</b>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetAdaptiveTdee}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant text-[11px] font-medium text-on-surface transition-colors cursor-pointer"
+                  >
+                    <RotateCcw size={12} />
+                    <span>Ripristina stima standard</span>
+                  </button>
+                </div>
+              )}
+
+              {adaptiveResetNotice && (
+                <p className="text-[11px] text-primary leading-relaxed">
+                  TDEE adattivo rimosso: salva le impostazioni per tornare al calcolo standard.
+                </p>
+              )}
+            </div>
+
             {/* Condizioni Fisiologiche Speciali */}
             <div className="space-y-2 pt-2 border-t border-outline-variant">
               <label className="block text-on-surface font-medium">Condizioni Speciali</label>
@@ -486,4 +696,5 @@ export function NutritionSettingsModal({
     </div>
   );
 }
+
 

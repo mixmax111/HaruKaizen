@@ -10,15 +10,23 @@ import {
   CheckCircle2,
   Flame,
   Loader2,
+  Sparkles,
+  Camera,
+  FileText,
+  Upload,
 } from 'lucide-react';
 import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
-import type { FoodSearchItem } from '../../lib/nutrition-types';
+import type { AiMealEstimate, FoodSearchItem } from '../../lib/nutrition-types';
 import { useQueryClient } from '@tanstack/react-query';
 
 interface AdvancedFastCaptureModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: (message: string) => void;
+  initialTab?: 'search' | 'recipes' | 'ai';
+  mealSlots?: Array<{ id: string; name: string }>;
+  defaultMealSlotId?: string;
+  targetDate?: string;
 }
 
 type FastCaptureMealType = 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK';
@@ -26,6 +34,8 @@ type FastCaptureMealType = 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK';
 interface FastCaptureLogPayload {
   loggedAt: string;
   mealType: FastCaptureMealType;
+  mealSlotId?: string;
+  entryType?: 'FOOD_ITEM' | 'RECIPE' | 'QUICK_ADD';
   foodItemId?: string;
   customFoodName?: string;
   quantityG?: number;
@@ -33,6 +43,7 @@ interface FastCaptureLogPayload {
   proteinConsumed?: number;
   carbsConsumed?: number;
   fatConsumed?: number;
+  fiberConsumed?: number | null;
 }
 
 interface PreloadedRecipe {
@@ -57,7 +68,7 @@ const MEAL_TYPE_OPTIONS: ReadonlyArray<{ id: FastCaptureMealType; label: string 
 const PRELOADED_RECIPES: PreloadedRecipe[] = [
   {
     id: 'rec-1',
-    name: 'Crepes Proteiche (Albumi & Farina d\'Avena)',
+    name: "Crepes Proteiche (Albumi & Farina d'Avena)",
     servingName: 'porzione (3 crepes)',
     defaultGrams: 200,
     calories: 280,
@@ -123,12 +134,35 @@ const PRELOADED_RECIPES: PreloadedRecipe[] = [
   },
 ];
 
+function resolveLoggedAt(targetDate?: string): string {
+  const today = new Date().toISOString().split('T')[0];
+  if (!targetDate || targetDate === today) {
+    return new Date().toISOString();
+  }
+  return `${targetDate}T12:00:00.000Z`;
+}
+
+function inferMealTypeFromSlotName(slotName?: string): FastCaptureMealType {
+  const lower = (slotName || '').toLowerCase();
+  if (lower.includes('colaz')) return 'BREAKFAST';
+  if (lower.includes('pranz')) return 'LUNCH';
+  if (lower.includes('cen')) return 'DINNER';
+  if (lower.includes('spunt') || lower.includes('merend') || lower.includes('snack')) {
+    return 'SNACK';
+  }
+  return 'LUNCH';
+}
+
 function AdvancedFastCaptureDialog({
   onClose,
   onSuccess,
+  initialTab = 'search',
+  mealSlots,
+  defaultMealSlotId,
+  targetDate,
 }: Omit<AdvancedFastCaptureModalProps, 'isOpen'>) {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<'search' | 'recipes'>('search');
+  const [activeTab, setActiveTab] = useState<'search' | 'recipes' | 'ai'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<FoodSearchItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -136,16 +170,40 @@ function AdvancedFastCaptureDialog({
 
   // Servings and calculations
   const [mealType, setMealType] = useState<FastCaptureMealType>('LUNCH');
+  const [manualSlotId, setManualSlotId] = useState<string | null>(null);
   const [quantityG, setQuantityG] = useState<number>(100);
   const [servingsCount, setServingsCount] = useState<number>(1);
   const [selectedRecipe, setSelectedRecipe] = useState<PreloadedRecipe | null>(null);
+
+  // AI Testo / Foto state
+  const [aiMode, setAiMode] = useState<'text' | 'image'>('text');
+  const [aiText, setAiText] = useState('');
+  const [aiPhotoPrompt, setAiPhotoPrompt] = useState('');
+  const [aiImageFile, setAiImageFile] = useState<File | null>(null);
+  const [aiImagePreviewUrl, setAiImagePreviewUrl] = useState<string | null>(null);
+  const [isEstimatingAi, setIsEstimatingAi] = useState(false);
+  const [aiDraft, setAiDraft] = useState<AiMealEstimate | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
   const isMountedRef = useRef(true);
+  const previewUrlRef = useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const hasMealSlots = Boolean(mealSlots && mealSlots.length > 0);
+  const selectedSlotId =
+    mealSlots && mealSlots.length > 0
+      ? manualSlotId && mealSlots.some((s) => s.id === manualSlotId)
+        ? manualSlotId
+        : defaultMealSlotId && mealSlots.some((s) => s.id === defaultMealSlotId)
+        ? defaultMealSlotId
+        : mealSlots[0].id
+      : undefined;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -158,6 +216,14 @@ function AdvancedFastCaptureDialog({
       if (searchAbortRef.current) {
         searchAbortRef.current.abort();
         searchAbortRef.current = null;
+      }
+      if (aiAbortRef.current) {
+        aiAbortRef.current.abort();
+        aiAbortRef.current = null;
+      }
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
       }
     };
   }, []);
@@ -208,7 +274,7 @@ function AdvancedFastCaptureDialog({
         ) {
           return;
         }
-        console.warn('Errore ricerca alimenti:', err);
+        setErrorMsg(getApiErrorMessage(err, 'Errore durante la ricerca alimenti.'));
       } finally {
         if (isMountedRef.current && seq === searchSeqRef.current) {
           if (searchAbortRef.current === controller) {
@@ -218,6 +284,100 @@ function AdvancedFastCaptureDialog({
         }
       }
     }, 280);
+  };
+
+  const handleImageFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    if (!file) {
+      setAiImageFile(null);
+      setAiImagePreviewUrl(null);
+      return;
+    }
+    const nextUrl = URL.createObjectURL(file);
+    previewUrlRef.current = nextUrl;
+    setAiImageFile(file);
+    setAiImagePreviewUrl(nextUrl);
+    setErrorMsg(null);
+  };
+
+  const handleRunAiEstimate = async () => {
+    setErrorMsg(null);
+    if (aiMode === 'text' && !aiText.trim()) {
+      setErrorMsg('Descrivi il pasto da stimare (es. "150g salmone e 200g patate").');
+      return;
+    }
+    if (aiMode === 'image' && !aiImageFile) {
+      setErrorMsg('Seleziona una foto del piatto da analizzare.');
+      return;
+    }
+
+    if (aiAbortRef.current) {
+      aiAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+
+    setIsEstimatingAi(true);
+    try {
+      let estimate: AiMealEstimate;
+      if (aiMode === 'text') {
+        const res = await apiClient.post(
+          '/nutrition/ai/estimate-text',
+          { description: aiText.trim() },
+          { signal: controller.signal },
+        );
+        estimate = (res.data?.data ?? res.data) as AiMealEstimate;
+      } else {
+        const formData = new FormData();
+        formData.append('image', aiImageFile as File);
+        if (aiPhotoPrompt.trim()) {
+          formData.append('prompt', aiPhotoPrompt.trim());
+        }
+        const res = await apiClient.post('/nutrition/ai/estimate-image', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          signal: controller.signal,
+        });
+        estimate = (res.data?.data ?? res.data) as AiMealEstimate;
+      }
+
+      if (!isMountedRef.current || controller.signal.aborted) return;
+      setAiDraft({
+        foodName: estimate.foodName || 'Pasto stimato',
+        estimatedWeightG: Math.round(estimate.estimatedWeightG || 100),
+        calories: Math.round(estimate.calories || 0),
+        proteinG: Math.round((estimate.proteinG || 0) * 10) / 10,
+        carbsG: Math.round((estimate.carbsG || 0) * 10) / 10,
+        fatG: Math.round((estimate.fatG || 0) * 10) / 10,
+        fiberG:
+          estimate.fiberG !== null && estimate.fiberG !== undefined
+            ? Math.round(estimate.fiberG * 10) / 10
+            : null,
+        confidenceScore: Number(estimate.confidenceScore ?? 0.8),
+        estimatedByAi: true,
+        notes: estimate.notes,
+      });
+    } catch (err: unknown) {
+      if (!isMountedRef.current || controller.signal.aborted || isCanceledError(err)) {
+        return;
+      }
+      setErrorMsg(
+        getApiErrorMessage(
+          err,
+          'Stima AI non disponibile. Verifica la chiave API nelle impostazioni del Coach AI.',
+        ),
+      );
+    } finally {
+      if (isMountedRef.current) {
+        if (aiAbortRef.current === controller) {
+          aiAbortRef.current = null;
+        }
+        setIsEstimatingAi(false);
+      }
+    }
   };
 
   // Calcolo dinamico macro
@@ -237,7 +397,17 @@ function AdvancedFastCaptureDialog({
     currentProtein = Number((selectedRecipe.protein * servingsCount).toFixed(1));
     currentCarbs = Number((selectedRecipe.carbs * servingsCount).toFixed(1));
     currentFat = Number((selectedRecipe.fat * servingsCount).toFixed(1));
+  } else if (activeTab === 'ai' && aiDraft) {
+    currentCalories = Math.round(aiDraft.calories);
+    currentProtein = Number(aiDraft.proteinG.toFixed(1));
+    currentCarbs = Number(aiDraft.carbsG.toFixed(1));
+    currentFat = Number(aiDraft.fatG.toFixed(1));
   }
+
+  const canSubmit =
+    (activeTab === 'search' && selectedFood !== null) ||
+    (activeTab === 'recipes' && selectedRecipe !== null) ||
+    (activeTab === 'ai' && aiDraft !== null);
 
   const handleCommit = async () => {
     if (activeTab === 'search' && !selectedFood) {
@@ -248,17 +418,28 @@ function AdvancedFastCaptureDialog({
       setErrorMsg('Seleziona una ricetta o pasto prima di salvare.');
       return;
     }
+    if (activeTab === 'ai' && !aiDraft) {
+      setErrorMsg('Esegui prima una stima AI da testo o foto.');
+      return;
+    }
 
     setSubmitting(true);
     setErrorMsg(null);
 
     try {
+      const selectedSlotName = mealSlots?.find((s) => s.id === selectedSlotId)?.name;
+      const effectiveMealType = hasMealSlots
+        ? inferMealTypeFromSlotName(selectedSlotName)
+        : mealType;
+
       const payload: FastCaptureLogPayload = {
-        loggedAt: new Date().toISOString(),
-        mealType,
+        loggedAt: resolveLoggedAt(targetDate),
+        mealType: effectiveMealType,
+        mealSlotId: selectedSlotId,
       };
 
       if (activeTab === 'search' && selectedFood) {
+        payload.entryType = selectedFood.id ? 'FOOD_ITEM' : 'QUICK_ADD';
         payload.foodItemId = selectedFood.id;
         payload.customFoodName = selectedFood.name;
         payload.quantityG = Number(quantityG);
@@ -267,17 +448,29 @@ function AdvancedFastCaptureDialog({
         payload.carbsConsumed = currentCarbs;
         payload.fatConsumed = currentFat;
       } else if (activeTab === 'recipes' && selectedRecipe) {
+        payload.entryType = 'QUICK_ADD';
         payload.customFoodName = `${selectedRecipe.name} (${servingsCount} ${selectedRecipe.servingName})`;
         payload.quantityG = Math.round(selectedRecipe.defaultGrams * servingsCount);
         payload.caloriesConsumed = currentCalories;
         payload.proteinConsumed = currentProtein;
         payload.carbsConsumed = currentCarbs;
         payload.fatConsumed = currentFat;
+      } else if (activeTab === 'ai' && aiDraft) {
+        payload.entryType = 'QUICK_ADD';
+        payload.customFoodName = aiDraft.foodName.trim() || 'Pasto stimato AI';
+        payload.quantityG = Math.max(1, Number(aiDraft.estimatedWeightG) || 100);
+        payload.caloriesConsumed = Math.max(0, Number(aiDraft.calories) || 0);
+        payload.proteinConsumed = Math.max(0, Number(aiDraft.proteinG) || 0);
+        payload.carbsConsumed = Math.max(0, Number(aiDraft.carbsG) || 0);
+        payload.fatConsumed = Math.max(0, Number(aiDraft.fatG) || 0);
+        payload.fiberConsumed =
+          aiDraft.fiberG !== null && aiDraft.fiberG !== undefined
+            ? Math.max(0, Number(aiDraft.fiberG))
+            : null;
       }
 
       await apiClient.post('/nutrition/logs', payload);
 
-      // Invalida query TanStack per aggiornare istantaneamente la dashboard
       queryClient.invalidateQueries({ queryKey: ['telemetry', 'nutrition'] });
 
       const name = payload.customFoodName || 'Pasto';
@@ -294,7 +487,7 @@ function AdvancedFastCaptureDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/40 dark:bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
@@ -310,7 +503,7 @@ function AdvancedFastCaptureDialog({
             <div>
               <h2 className="text-base font-semibold text-on-surface">Registrazione Rapida Pasto</h2>
               <p className="text-xs text-on-surface-variant">
-                Cerca un alimento o scegli una preparazione bilanciata
+                Cerca un alimento, usa una preparazione o stima con l&apos;AI da testo o foto
               </p>
             </div>
           </div>
@@ -332,7 +525,7 @@ function AdvancedFastCaptureDialog({
               setActiveTab('search');
               setErrorMsg(null);
             }}
-            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
+            className={`flex-1 py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'search'
                 ? 'border-primary text-primary bg-primary/5'
                 : 'border-transparent text-on-surface-variant hover:text-on-surface'
@@ -350,7 +543,7 @@ function AdvancedFastCaptureDialog({
               setActiveTab('recipes');
               setErrorMsg(null);
             }}
-            className={`flex-1 py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
+            className={`flex-1 py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'recipes'
                 ? 'border-primary text-primary bg-primary/5'
                 : 'border-transparent text-on-surface-variant hover:text-on-surface'
@@ -358,6 +551,23 @@ function AdvancedFastCaptureDialog({
           >
             <BookOpen className="w-4 h-4" />
             <span>Ricette Pronte ({PRELOADED_RECIPES.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              cancelPendingSearch();
+              setIsSearching(false);
+              setActiveTab('ai');
+              setErrorMsg(null);
+            }}
+            className={`flex-1 py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'ai'
+                ? 'border-primary text-primary bg-primary/5'
+                : 'border-transparent text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>AI Testo / Foto</span>
           </button>
         </div>
 
@@ -374,22 +584,36 @@ function AdvancedFastCaptureDialog({
             <label className="block text-xs font-semibold text-on-surface-variant uppercase tracking-wider mb-2">
               Pasto di destinazione
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {MEAL_TYPE_OPTIONS.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setMealType(m.id)}
-                  className={`py-2 px-3 rounded-xl text-xs font-medium border text-center transition-colors cursor-pointer ${
-                    mealType === m.id
-                      ? 'border-primary bg-primary/10 text-primary font-semibold'
-                      : 'border-outline-variant bg-surface-container-low text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+            {hasMealSlots && mealSlots ? (
+              <select
+                value={selectedSlotId}
+                onChange={(e) => setManualSlotId(e.target.value)}
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-xs text-on-surface focus:outline-none focus:border-primary"
+              >
+                {mealSlots.map((slot) => (
+                  <option key={slot.id} value={slot.id}>
+                    {slot.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {MEAL_TYPE_OPTIONS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMealType(m.id)}
+                    className={`py-2 px-3 rounded-xl text-xs font-medium border text-center transition-colors cursor-pointer ${
+                      mealType === m.id
+                        ? 'border-primary bg-primary/10 text-primary font-semibold'
+                        : 'border-outline-variant bg-surface-container-low text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {activeTab === 'search' ? (
@@ -414,7 +638,6 @@ function AdvancedFastCaptureDialog({
                 </div>
               </div>
 
-              {/* Risultati di ricerca */}
               {searchResults.length > 0 && (
                 <div className="border border-outline-variant rounded-xl max-h-48 overflow-y-auto divide-y divide-outline-variant/60 bg-surface-container-low">
                   {searchResults.map((food) => (
@@ -430,7 +653,10 @@ function AdvancedFastCaptureDialog({
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-on-surface truncate">{food.name}</div>
                         <div className="text-[11px] text-on-surface-variant tabular-nums">
-                          {food.calories100g ?? food.kcalPer100g ?? 0} kcal/100g • P: {food.protein100g ?? food.proteinPer100g ?? 0}g • C: {food.carbs100g ?? food.carbsPer100g ?? 0}g • G: {food.fat100g ?? food.fatPer100g ?? 0}g
+                          {food.calories100g ?? food.kcalPer100g ?? 0} kcal/100g • P:{' '}
+                          {food.protein100g ?? food.proteinPer100g ?? 0}g • C:{' '}
+                          {food.carbs100g ?? food.carbsPer100g ?? 0}g • G:{' '}
+                          {food.fat100g ?? food.fatPer100g ?? 0}g
                         </div>
                       </div>
                       {selectedFood?.id === food.id && (
@@ -441,7 +667,6 @@ function AdvancedFastCaptureDialog({
                 </div>
               )}
 
-              {/* Quantità in Grammi */}
               {selectedFood && (
                 <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -475,7 +700,7 @@ function AdvancedFastCaptureDialog({
                 </div>
               )}
             </div>
-          ) : (
+          ) : activeTab === 'recipes' ? (
             /* TAB 2: RECIPES */
             <div className="space-y-4">
               <label className="block text-xs font-semibold text-on-surface-variant uppercase tracking-wider mb-2">
@@ -511,7 +736,6 @@ function AdvancedFastCaptureDialog({
                 ))}
               </div>
 
-              {/* Numero Porzioni */}
               {selectedRecipe && (
                 <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -548,10 +772,217 @@ function AdvancedFastCaptureDialog({
                 </div>
               )}
             </div>
+          ) : (
+            /* TAB 3: AI TESTO / FOTO */
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiMode('text');
+                    setErrorMsg(null);
+                  }}
+                  className={`py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    aiMode === 'text'
+                      ? 'border-primary bg-primary/10 text-primary'
+                      : 'border-outline-variant bg-surface-container-low text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Da Descrizione</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiMode('image');
+                    setErrorMsg(null);
+                  }}
+                  className={`py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    aiMode === 'image'
+                      ? 'border-primary bg-primary/10 text-primary'
+                      : 'border-outline-variant bg-surface-container-low text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Da Foto Piatto</span>
+                </button>
+              </div>
+
+              {aiMode === 'text' ? (
+                <div className="space-y-2.5">
+                  <label className="block text-xs font-medium text-on-surface-variant">
+                    Descrivi cosa hai mangiato e le porzioni approssimative
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={aiText}
+                    onChange={(e) => setAiText(e.target.value)}
+                    placeholder="Es. 180g petto di pollo alla piastra, 100g riso basmati, 1 cucchiaio di olio EVO e zucchine"
+                    className="w-full bg-surface-container-low rounded-xl px-3.5 py-2.5 text-xs text-on-surface placeholder:text-outline border border-outline-variant focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageFileChange}
+                    className="hidden"
+                  />
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container-high border border-outline-variant text-xs font-semibold text-on-surface flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4 text-primary" />
+                      <span>{aiImageFile ? 'Cambia foto piatto' : 'Carica foto piatto'}</span>
+                    </button>
+                    {aiImageFile && (
+                      <span className="text-[11px] text-on-surface-variant truncate max-w-xs">
+                        {aiImageFile.name}
+                      </span>
+                    )}
+                  </div>
+                  {aiImagePreviewUrl && (
+                    <div className="rounded-xl overflow-hidden border border-outline-variant bg-surface-container-low max-h-44 flex justify-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={aiImagePreviewUrl}
+                        alt="Anteprima piatto selezionato"
+                        className="max-h-44 object-contain"
+                      />
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    value={aiPhotoPrompt}
+                    onChange={(e) => setAiPhotoPrompt(e.target.value)}
+                    placeholder="Dettagli opzionali (es. piatto fondo, condito con olio...)"
+                    className="w-full bg-surface-container-low rounded-xl px-3 py-2 text-xs text-on-surface placeholder:text-outline border border-outline-variant focus:outline-none focus:border-primary"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[11px] text-on-surface-variant leading-relaxed">
+                  Richiede una chiave API LLM personale attiva in Coach AI.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRunAiEstimate}
+                  disabled={isEstimatingAi}
+                  className="px-4 py-2 rounded-xl bg-tertiary-container hover:bg-tertiary/25 text-on-tertiary-container border border-tertiary/30 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {isEstimatingAi ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Analisi AI...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{aiMode === 'text' ? 'Stima da testo' : 'Analizza foto'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {aiDraft && (
+                <div className="p-4 rounded-xl bg-surface-container-low border border-primary/30 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-primary flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Stima AI modificabile
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] bg-primary/10 text-primary font-medium tabular-nums">
+                      Affidabilità {Math.round(aiDraft.confidenceScore * 100)}%
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] text-on-surface-variant mb-1">Nome pasto</label>
+                      <input
+                        type="text"
+                        value={aiDraft.foodName}
+                        onChange={(e) => setAiDraft({ ...aiDraft, foodName: e.target.value })}
+                        className="w-full bg-surface-container border border-outline-variant rounded-xl px-2.5 py-1.5 text-on-surface focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-on-surface-variant mb-1">Peso stimato (g)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={aiDraft.estimatedWeightG}
+                        onChange={(e) =>
+                          setAiDraft({ ...aiDraft, estimatedWeightG: Number(e.target.value) })
+                        }
+                        className="w-full bg-surface-container border border-outline-variant rounded-xl px-2.5 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-on-surface-variant mb-1">Kcal</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={aiDraft.calories}
+                        onChange={(e) => setAiDraft({ ...aiDraft, calories: Number(e.target.value) })}
+                        className="w-full bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface font-semibold tabular-nums focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-on-surface-variant mb-1">Proteine (g)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        value={aiDraft.proteinG}
+                        onChange={(e) => setAiDraft({ ...aiDraft, proteinG: Number(e.target.value) })}
+                        className="w-full bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-on-surface-variant mb-1">Carboidrati (g)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        value={aiDraft.carbsG}
+                        onChange={(e) => setAiDraft({ ...aiDraft, carbsG: Number(e.target.value) })}
+                        className="w-full bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-on-surface-variant mb-1">Grassi (g)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        value={aiDraft.fatG}
+                        onChange={(e) => setAiDraft({ ...aiDraft, fatG: Number(e.target.value) })}
+                        className="w-full bg-surface-container border border-outline-variant rounded-xl px-2 py-1.5 text-center text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  </div>
+
+                  {aiDraft.notes && (
+                    <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                      {aiDraft.notes}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Calcolatore Dinamico Macro Live Preview */}
-          {(selectedFood || selectedRecipe) && (
+          {canSubmit && (
             <div className="rounded-xl bg-surface-container-low p-4 border border-primary/30 space-y-2.5">
               <div className="flex items-center justify-between text-xs text-on-surface-variant">
                 <span className="flex items-center gap-1.5 text-primary font-semibold">
@@ -597,9 +1028,9 @@ function AdvancedFastCaptureDialog({
             <button
               type="button"
               onClick={handleCommit}
-              disabled={submitting || (!selectedFood && !selectedRecipe)}
+              disabled={submitting || !canSubmit}
               className={`px-5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm ${
-                (selectedFood || selectedRecipe) && !submitting
+                canSubmit && !submitting
                   ? 'bg-primary hover:bg-primary-container text-on-primary cursor-pointer'
                   : 'bg-surface-container-high text-outline cursor-not-allowed opacity-60'
               }`}
@@ -627,8 +1058,23 @@ export function AdvancedFastCaptureModal({
   isOpen,
   onClose,
   onSuccess,
+  initialTab = 'search',
+  mealSlots,
+  defaultMealSlotId,
+  targetDate,
 }: AdvancedFastCaptureModalProps) {
   if (!isOpen) return null;
-  return <AdvancedFastCaptureDialog onClose={onClose} onSuccess={onSuccess} />;
+  return (
+    <AdvancedFastCaptureDialog
+      key={`${initialTab}-${defaultMealSlotId ?? 'default'}-${targetDate ?? 'today'}`}
+      onClose={onClose}
+      onSuccess={onSuccess}
+      initialTab={initialTab}
+      mealSlots={mealSlots}
+      defaultMealSlotId={defaultMealSlotId}
+      targetDate={targetDate}
+    />
+  );
 }
+
 

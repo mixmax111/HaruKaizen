@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { MutationType } from '@harukaizen/shared';
 import { getTestFileSystemMap, resetTestStorage } from '../../test/setup';
 import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
 import { initializeDatabase, resetDatabaseForTests, type SQLiteExecutor } from './client';
@@ -10,12 +11,27 @@ import {
   listUnsyncedMeasurements,
 } from './repositories/measurementRepository';
 import { upsertFoodItem } from './repositories/foodRepository';
+import {
+  isFavoriteFood,
+  listFavoriteFoods,
+  toggleFavoriteFood,
+} from './repositories/favoriteFoodRepository';
+import {
+  createAndRespondAdaptiveCheckIn,
+  getLocalAdaptiveTdeeState,
+  listAdaptiveCheckIns,
+} from './repositories/adaptiveCheckInRepository';
 import { listMealSlots, upsertMealSlotsFromServer } from './repositories/mealSlotRepository';
 import {
+  copyDayLogs,
+  copyMealSlotLogs,
   createNutritionLog,
   getDailyNutritionSummary,
+  listNutritionLogsByDate,
+  listRecentLoggedFoods,
   softDeleteNutritionLog,
 } from './repositories/nutritionLogRepository';
+import { listPendingOutboxMutations } from './repositories/outboxRepository';
 import { getProfile, upsertLocalProfile } from './repositories/profileRepository';
 import {
   getLatestProgressMediaByCategory,
@@ -339,5 +355,257 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
     const updatedSlots = listMealSlots(db);
     expect(updatedSlots.some((s) => s.id === colazioneSeed!.id)).toBe(true);
     expect(updatedSlots.some((s) => s.serverId === 'srv-slot-1')).toBe(true);
+  });
+
+  it('toggles favorite foods with outbox enqueue, aggregates recent logged foods, and copies meal slots or full days', () => {
+    const pasta = upsertFoodItem(
+      {
+        name: 'Pasta Integrale',
+        calories100g: 345,
+        protein100g: 13,
+        carbs100g: 66,
+        fat100g: 2.5,
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+    const pollo = upsertFoodItem(
+      {
+        name: 'Petto di Pollo',
+        calories100g: 110,
+        protein100g: 23,
+        carbs100g: 0,
+        fat100g: 1.5,
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+
+    const toggledOn = toggleFavoriteFood(
+      {
+        foodItemId: pasta.id,
+        defaultQuantityG: 90,
+        defaultMealType: 'LUNCH',
+        enqueueSync: true,
+        syncStatus: 'PENDING',
+      },
+      db,
+    );
+    expect(toggledOn.isFavorite).toBe(true);
+    expect(isFavoriteFood(pasta.id, db)).toBe(true);
+    expect(listFavoriteFoods(db)).toHaveLength(1);
+    expect(
+      listPendingOutboxMutations(10, db).some(
+        (m) => m.mutationType === MutationType.TOGGLE_FAVORITE_FOOD,
+      ),
+    ).toBe(true);
+
+    // Toggle off and back on without duplication
+    const toggledOff = toggleFavoriteFood({ foodItemId: pasta.id, enqueueSync: false }, db);
+    expect(toggledOff.isFavorite).toBe(false);
+    expect(isFavoriteFood(pasta.id, db)).toBe(false);
+    expect(listFavoriteFoods(db)).toHaveLength(0);
+
+    toggleFavoriteFood(
+      { foodItemId: pasta.id, defaultQuantityG: 95, defaultMealType: 'LUNCH', enqueueSync: false },
+      db,
+    );
+    expect(isFavoriteFood(pasta.id, db)).toBe(true);
+    expect(listFavoriteFoods(db)).toHaveLength(1);
+
+    // Log pasta twice and pollo once on 2026-12-08
+    createNutritionLog(
+      {
+        foodItemId: pasta.id,
+        loggedAt: '2026-12-08T08:00:00.000Z',
+        mealType: 'BREAKFAST',
+        quantityG: 70,
+        caloriesConsumed: 242,
+        proteinConsumed: 9.1,
+        carbsConsumed: 46.2,
+        fatConsumed: 1.8,
+      },
+      db,
+    );
+    createNutritionLog(
+      {
+        foodItemId: pasta.id,
+        loggedAt: '2026-12-08T13:00:00.000Z',
+        mealType: 'LUNCH',
+        quantityG: 120,
+        caloriesConsumed: 414,
+        proteinConsumed: 15.6,
+        carbsConsumed: 79.2,
+        fatConsumed: 3,
+      },
+      db,
+    );
+    createNutritionLog(
+      {
+        foodItemId: pollo.id,
+        loggedAt: '2026-12-08T20:00:00.000Z',
+        mealType: 'DINNER',
+        quantityG: 180,
+        caloriesConsumed: 198,
+        proteinConsumed: 41.4,
+        carbsConsumed: 0,
+        fatConsumed: 2.7,
+      },
+      db,
+    );
+
+    const recents = listRecentLoggedFoods(10, db);
+    expect(recents).toHaveLength(2);
+    const pastaRecent = recents.find((r) => r.foodItemId === pasta.id);
+    const polloRecent = recents.find((r) => r.foodItemId === pollo.id);
+    expect(pastaRecent?.logCount).toBe(2);
+    expect(pastaRecent?.quantityG).toBe(120);
+    expect(pastaRecent?.mealType).toBe('LUNCH');
+    expect(pastaRecent?.isFavorite).toBe(true);
+    expect(polloRecent?.logCount).toBe(1);
+    expect(polloRecent?.isFavorite).toBe(false);
+
+    // Copy single meal slot (BREAKFAST) -> 2026-12-09
+    const copiedMeal = copyMealSlotLogs(
+      {
+        sourceDate: '2026-12-08',
+        targetDate: '2026-12-09',
+        sourceMealType: 'BREAKFAST',
+        targetMealType: 'BREAKFAST',
+      },
+      db,
+    );
+    expect(copiedMeal).toHaveLength(1);
+    expect(copiedMeal[0].quantityG).toBe(70);
+    expect(listNutritionLogsByDate('2026-12-09', db)).toHaveLength(1);
+
+    // Copy entire day -> 2026-12-10
+    const copiedDay = copyDayLogs('2026-12-08', '2026-12-10', db);
+    expect(copiedDay).toHaveLength(3);
+    expect(listNutritionLogsByDate('2026-12-10', db)).toHaveLength(3);
+  });
+
+  it('computes local Adaptive TDEE check-in proposals, updates settings on ACCEPT, and modulates Workout vs Rest day targets', () => {
+    upsertLocalProfile(
+      {
+        heightCm: 178,
+        birthDate: '1993-05-20',
+        sex: 'M',
+        lifestyleMultiplier: 1.55,
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+    updateLocalSettings(
+      {
+        goalType: 'CUT',
+        targetWeightKg: 75,
+        targetModeSettings: {
+          dayTypeCyclingEnabled: true,
+          workoutDayCalorieDeltaPct: 12,
+          restDayCalorieDeltaPct: -10,
+          carbsModulationPriority: true,
+          scheduledWorkoutDays: [],
+          autoDetectFromWorkoutLogs: true,
+          activeAdaptiveTdeeKcal: null,
+        },
+      },
+      { syncStatus: 'LOCAL_ONLY' },
+      db,
+    );
+
+    const insufficient = getLocalAdaptiveTdeeState(14, db);
+    expect(insufficient.proposal.status).toBe('INSUFFICIENT_DATA');
+
+    // Seed 10 recent days of measurements & nutrition logs so 14-day window is READY
+    const today = new Date();
+    for (let offset = 9; offset >= 0; offset--) {
+      const d = new Date(today.getTime() - offset * 86_400_000);
+      const dateStr = d.toISOString().split('T')[0];
+      const weight = Number((78.0 - (9 - offset) * 0.08).toFixed(2));
+      addMeasurement(
+        {
+          recordedAt: `${dateStr}T07:30:00.000Z`,
+          weightKg: weight,
+          syncStatus: 'LOCAL_ONLY',
+        },
+        db,
+      );
+      createNutritionLog(
+        {
+          loggedAt: `${dateStr}T13:00:00.000Z`,
+          mealType: 'LUNCH',
+          customFoodName: 'Pasto standard tracking',
+          quantityG: 500,
+          caloriesConsumed: 2100,
+          proteinConsumed: 155,
+          carbsConsumed: 220,
+          fatConsumed: 65,
+          syncStatus: 'LOCAL_ONLY',
+        },
+        db,
+      );
+    }
+
+    const readyState = getLocalAdaptiveTdeeState(14, db);
+    expect(readyState.proposal.status).toBe('READY');
+    expect(readyState.proposal.canPropose).toBe(true);
+    expect(readyState.weightTrend.currentTrendWeightKg).not.toBeNull();
+    expect(readyState.proposal.estimatedTdeeKcal).toBeGreaterThan(1500);
+
+    // DISMISS records check-in without overriding activeAdaptiveTdeeKcal
+    const dismissed = createAndRespondAdaptiveCheckIn('DISMISS', 14, db, {
+      syncStatus: 'LOCAL_ONLY',
+    });
+    expect(dismissed.checkIn.decision).toBe('DISMISSED');
+    expect(getSettings(db).targetModeSettings.activeAdaptiveTdeeKcal).toBeNull();
+
+    // ACCEPT updates settings.targetModeSettings.activeAdaptiveTdeeKcal
+    const accepted = createAndRespondAdaptiveCheckIn('ACCEPT', 14, db, {
+      syncStatus: 'PENDING',
+    });
+    expect(accepted.checkIn.decision).toBe('ACCEPTED');
+    expect(accepted.enqueuePayload.mutationType).toBe(MutationType.CREATE_ADAPTIVE_CHECKIN);
+    expect(accepted.checkIn.estimatedTdeeKcal).toBe(readyState.proposal.estimatedTdeeKcal);
+    expect(accepted.activeAdaptiveTdeeKcal).toBe(readyState.proposal.estimatedTdeeKcal);
+    expect(getSettings(db).targetModeSettings.activeAdaptiveTdeeKcal).toBe(
+      readyState.proposal.estimatedTdeeKcal,
+    );
+    expect(listAdaptiveCheckIns(10, db)).toHaveLength(2);
+
+    // V3 Workout vs Rest day modulation on two distinct dates (today has workout log, yesterday is rest)
+    const workoutDate = today.toISOString().split('T')[0];
+    const restDate = new Date(today.getTime() - 86_400_000).toISOString().split('T')[0];
+    createWorkoutLog(
+      {
+        dayNameSnapshot: 'Push Day',
+        durationMinutes: 50,
+        exercises: [
+          {
+            exerciseNameSnapshot: 'Bench Press',
+            defaultMetValue: 6.0,
+            sets: [{ setOrder: 1, repsCompleted: 8, weightKg: 80 }],
+          },
+        ],
+      },
+      db,
+    );
+
+    const workoutSummary = getDailyNutritionSummary(workoutDate, db);
+    const restSummary = getDailyNutritionSummary(restDate, db);
+
+    expect(workoutSummary.dayType).toBe('WORKOUT');
+    expect(workoutSummary.dayTypeSource).toBe('WORKOUT_LOG');
+    expect(workoutSummary.isDayTypeModulated).toBe(true);
+    expect(workoutSummary.adaptiveTdeeActive).toBe(true);
+    expect(workoutSummary.calorieDeltaKcal).toBeGreaterThan(0);
+
+    expect(restSummary.dayType).toBe('REST');
+    expect(restSummary.dayTypeSource).toBe('DEFAULT');
+    expect(restSummary.isDayTypeModulated).toBe(true);
+    expect(restSummary.calorieDeltaKcal).toBeLessThan(0);
+
+    expect(workoutSummary.targets.calories).toBeGreaterThan(restSummary.targets.calories);
+    expect(workoutSummary.targets.carbsG).toBeGreaterThan(restSummary.targets.carbsG);
   });
 });

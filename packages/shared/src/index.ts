@@ -11,6 +11,8 @@ export * from './nutrition/age.js';
 export * from './nutrition/tdee-engine.js';
 export * from './nutrition/calorie-balance.js';
 export * from './nutrition/recipe-calculator.js';
+export * from './nutrition/adaptive-tdee.js';
+export * from './nutrition/day-type-targets.js';
 
 // Motori Gym / Live Workout
 export * from './workout/eligibility.js';

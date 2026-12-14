@@ -14,20 +14,47 @@ import {
 import { useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle, Path } from 'react-native-svg';
+import {
+  DEFAULT_TARGET_MODE_SETTINGS,
+  DayType,
+  DayTypeSource,
+  TargetModeSettings,
+  normalizeTargetModeSettings,
+} from '@harukaizen/shared';
 import { BarcodeScannerModal, ScannedFoodResult } from '../../src/components/BarcodeScannerModal';
 import { QuickAddModal } from '../../src/components/nutrition/QuickAddModal';
 import { RecipeEditorModal } from '../../src/components/nutrition/RecipeEditorModal';
+import {
+  AiMealEstimateResult,
+  AiMealEstimatorModal,
+  MealTypeOption,
+} from '../../src/components/nutrition/AiMealEstimatorModal';
+import { DayTypeSettingsModal } from '../../src/components/nutrition/DayTypeSettingsModal';
 import { generateClientSideId, useOfflineSyncStore } from '../../src/services/offlineSyncQueue';
 import { apiClient } from '../../src/services/api';
 import { isDatabaseInitialized } from '../../src/db/client';
-import { listFoods, searchFoods } from '../../src/db/repositories/foodRepository';
+import { listFoods, searchFoods, upsertFoodItem } from '../../src/db/repositories/foodRepository';
+import {
+  LocalFavoriteFoodRecord,
+  listFavoriteFoods,
+  toggleFavoriteFood,
+} from '../../src/db/repositories/favoriteFoodRepository';
+import {
+  LocalAdaptiveTdeeState,
+  createAndRespondAdaptiveCheckIn,
+  getLocalAdaptiveTdeeState,
+} from '../../src/db/repositories/adaptiveCheckInRepository';
 import {
   listMealSlots,
   upsertMealSlotsFromServer,
 } from '../../src/db/repositories/mealSlotRepository';
 import {
+  RecentLoggedFoodRecord,
+  copyDayLogs,
+  copyMealSlotLogs,
   createNutritionLog,
   getDailyNutritionSummary,
+  listRecentLoggedFoods,
   markNutritionLogSynced,
   softDeleteNutritionLog,
   upsertNutritionLogFromServer,
@@ -38,13 +65,18 @@ import {
   softDeleteRecipe,
   upsertRecipeFromServer,
 } from '../../src/db/repositories/recipeRepository';
+import {
+  buildSettingsSyncPayload,
+  getSettings,
+  updateLocalSettings,
+} from '../../src/db/repositories/settingsRepository';
 import { useAuthStore } from '../../src/stores/authStore';
 import { hapticFeedback } from '../../src/utils/haptics';
 import { scheduleMealReminder } from '../../src/services/notificationService';
 import { searchFoodsDirect, syncOffFoodDeltaToBackend } from '../../src/services/openFoodFactsDirect';
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
 import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
-import { CameraIcon, FlameIcon } from '../../src/components/ZenIcons';
+import { CameraIcon, CopyIcon, FlameIcon, StarIcon } from '../../src/components/ZenIcons';
 
 const RECENT_FOODS_KEY = '@harukaizen:recent_scanned_foods';
 const MAX_RECENT_FOODS = 15;
@@ -57,6 +89,13 @@ interface DynamicNutritionTargets {
   fiber: number;
   profileIncomplete: boolean;
   fiberDisplay: string;
+  baseTargetCalories?: number;
+  dayType?: DayType;
+  dayTypeSource?: DayTypeSource;
+  isDayTypeModulated?: boolean;
+  adaptiveTdeeActive?: boolean;
+  calorieDeltaKcal?: number;
+  carbDeltaG?: number;
 }
 
 const FALLBACK_TARGETS: DynamicNutritionTargets = {
@@ -73,6 +112,8 @@ interface LoggedFoodItem {
   id: string;
   serverId?: string | null;
   clientSideId?: string | null;
+  foodItemId?: string | null;
+  recipeId?: string | null;
   name: string;
   brand?: string;
   grams: number;
@@ -159,6 +200,11 @@ export default function NutritionScreen() {
 
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [aiInitialMode, setAiInitialMode] = useState<'TEXT' | 'PHOTO'>('TEXT');
+  const [isDayTypeModalOpen, setIsDayTypeModalOpen] = useState(false);
+  const [isCopyYesterdayModalOpen, setIsCopyYesterdayModalOpen] = useState(false);
+  const [yesterdaySummaryItems, setYesterdaySummaryItems] = useState<LoggedFoodItem[]>([]);
   const [isServingModalOpen, setIsServingModalOpen] = useState(false);
   const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
@@ -173,9 +219,21 @@ export default function NutritionScreen() {
   const [selectedMealType, setSelectedMealType] = useState<'BREAKFAST' | 'LUNCH' | 'DINNER' | 'SNACK'>('LUNCH');
 
   const [recentFoods, setRecentFoods] = useState<ScannedFoodResult[]>([]);
+  const [favoriteFoods, setFavoriteFoods] = useState<LocalFavoriteFoodRecord[]>([]);
+  const [recentLoggedFoods, setRecentLoggedFoods] = useState<RecentLoggedFoodRecord[]>([]);
+  const [adaptiveState, setAdaptiveState] = useState<LocalAdaptiveTdeeState | null>(null);
+  const [targetModeSettings, setTargetModeSettings] = useState<TargetModeSettings>(
+    DEFAULT_TARGET_MODE_SETTINGS,
+  );
+  const [isRespondingAdaptive, setIsRespondingAdaptive] = useState(false);
   const [loggedItems, setLoggedItems] = useState<LoggedFoodItem[]>([]);
   const [mealSlots, setMealSlots] = useState<MealSlotOption[]>([]);
   const [nutritionTargets, setNutritionTargets] = useState<DynamicNutritionTargets>(FALLBACK_TARGETS);
+
+  const favoriteFoodIds = useMemo(
+    () => new Set(favoriteFoods.map((fav) => fav.foodItemId)),
+    [favoriteFoods],
+  );
 
   // Stato Ricette
   const [recipes, setRecipes] = useState<any[]>([]);
@@ -202,6 +260,13 @@ export default function NutritionScreen() {
         fiber: summary.targets.fiberG,
         profileIncomplete: summary.targets.profileIncomplete,
         fiberDisplay: summary.consumed.fiberDisplay,
+        baseTargetCalories: summary.targets.baseTargetCalories ?? summary.targets.calories,
+        dayType: summary.dayType ?? summary.targets.dayType ?? 'REST',
+        dayTypeSource: summary.dayTypeSource ?? summary.targets.dayTypeSource ?? 'DEFAULT',
+        isDayTypeModulated: Boolean(summary.isDayTypeModulated ?? summary.targets.isDayTypeModulated),
+        adaptiveTdeeActive: Boolean(summary.adaptiveTdeeActive ?? summary.targets.adaptiveTdeeActive),
+        calorieDeltaKcal: Number(summary.calorieDeltaKcal ?? summary.targets.calorieDeltaKcal ?? 0),
+        carbDeltaG: Number(summary.carbDeltaG ?? summary.targets.carbDeltaG ?? 0),
       });
 
       const allLocalLogs = [
@@ -215,6 +280,8 @@ export default function NutritionScreen() {
           id: log.id,
           serverId: log.serverId,
           clientSideId: log.clientSideId,
+          foodItemId: log.foodItemId ?? null,
+          recipeId: log.recipeId ?? null,
           name: log.foodName,
           brand: log.foodBrand || '',
           grams: Number(log.quantityG || 100),
@@ -227,6 +294,13 @@ export default function NutritionScreen() {
             : 'LUNCH') as LoggedFoodItem['mealType'],
         })),
       );
+
+      setFavoriteFoods(listFavoriteFoods());
+      setRecentLoggedFoods(listRecentLoggedFoods(20));
+
+      const localSettings = getSettings();
+      setTargetModeSettings(normalizeTargetModeSettings(localSettings.targetModeSettings));
+      setAdaptiveState(getLocalAdaptiveTdeeState(14));
     } catch (err) {
       console.warn('[Nutrition] Errore caricamento SQLite summary:', err);
     }
@@ -882,6 +956,586 @@ export default function NutritionScreen() {
     }
   };
 
+  const [quickToast, setQuickToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!quickToast) return;
+    const timer = setTimeout(() => {
+      setQuickToast(null);
+    }, 2600);
+    return () => clearTimeout(timer);
+  }, [quickToast]);
+
+  const showQuickToast = useCallback((message: string) => {
+    setQuickToast(message);
+  }, []);
+
+  const todayDateStr = new Date().toISOString().split('T')[0];
+  const todayIsoWeekday = useMemo(() => {
+    const parsed = new Date(`${todayDateStr}T12:00:00Z`);
+    return parsed.getUTCDay() || 7;
+  }, [todayDateStr]);
+
+  const yesterdayDateStr = useMemo(() => {
+    const parsed = new Date(`${todayDateStr}T12:00:00Z`);
+    parsed.setUTCDate(parsed.getUTCDate() - 1);
+    return parsed.toISOString().split('T')[0];
+  }, [todayDateStr]);
+
+  const quickPickItems = useMemo(() => {
+    type QuickPickItem = {
+      key: string;
+      isFavorite: boolean;
+      foodItemId: string | null;
+      recipeId: string | null;
+      entryType: 'FOOD_ITEM' | 'QUICK_ADD' | 'RECIPE';
+      name: string;
+      brand: string;
+      quantityG: number;
+      mealType: MealTypeOption;
+      caloriesPer100g: number;
+      proteinPer100g: number;
+      carbsPer100g: number;
+      fatPer100g: number;
+      fiberPer100g: number | null;
+      displayCalories: number;
+      displayProteins: number;
+      logCount: number;
+    };
+
+    const items: QuickPickItem[] = [];
+    const seenFoodIds = new Set<string>();
+
+    for (const fav of favoriteFoods) {
+      const qty = fav.defaultQuantityG && fav.defaultQuantityG > 0 ? fav.defaultQuantityG : 100;
+      const factor = qty / 100;
+      seenFoodIds.add(fav.foodItemId);
+      items.push({
+        key: `fav-${fav.foodItemId}`,
+        isFavorite: true,
+        foodItemId: fav.foodItemId,
+        recipeId: null,
+        entryType: 'FOOD_ITEM',
+        name: fav.foodName,
+        brand: fav.foodBrand || '',
+        quantityG: qty,
+        mealType: (['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'].includes(fav.defaultMealType || '')
+          ? fav.defaultMealType
+          : selectedMealType) as MealTypeOption,
+        caloriesPer100g: fav.calories100g,
+        proteinPer100g: fav.protein100g,
+        carbsPer100g: fav.carbs100g,
+        fatPer100g: fav.fat100g,
+        fiberPer100g: fav.fiber100g,
+        displayCalories: Math.round(fav.calories100g * factor),
+        displayProteins: Number((fav.protein100g * factor).toFixed(1)),
+        logCount: 0,
+      });
+    }
+
+    for (const rec of recentLoggedFoods) {
+      if (rec.foodItemId && seenFoodIds.has(rec.foodItemId)) continue;
+      if (rec.foodItemId) seenFoodIds.add(rec.foodItemId);
+      items.push({
+        key: rec.key,
+        isFavorite: rec.isFavorite || (rec.foodItemId ? favoriteFoodIds.has(rec.foodItemId) : false),
+        foodItemId: rec.foodItemId,
+        recipeId: rec.recipeId,
+        entryType: rec.entryType === 'RECIPE' ? 'RECIPE' : rec.foodItemId ? 'FOOD_ITEM' : 'QUICK_ADD',
+        name: rec.name,
+        brand: rec.brand || '',
+        quantityG: rec.quantityG > 0 ? Math.round(rec.quantityG) : 100,
+        mealType: (['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'].includes(rec.mealType)
+          ? rec.mealType
+          : selectedMealType) as MealTypeOption,
+        caloriesPer100g: rec.calories100g ?? 0,
+        proteinPer100g: rec.protein100g ?? 0,
+        carbsPer100g: rec.carbs100g ?? 0,
+        fatPer100g: rec.fat100g ?? 0,
+        fiberPer100g: rec.fiber100g,
+        displayCalories: Math.round(rec.caloriesConsumed),
+        displayProteins: Number(rec.proteinConsumed.toFixed(1)),
+        logCount: rec.logCount,
+      });
+    }
+
+    return items;
+  }, [favoriteFoods, favoriteFoodIds, recentLoggedFoods, selectedMealType]);
+
+  const enqueueCreatedLogsToOutbox = useCallback(
+    async (logs: ReturnType<typeof copyDayLogs>) => {
+      if (isStandalone || logs.length === 0) return;
+      const syncStore = useOfflineSyncStore.getState();
+      for (const log of logs) {
+        const csid = log.clientSideId || log.id;
+        const payload: Record<string, any> = {
+          clientSideId: csid,
+          clientUpdatedAt: log.clientUpdatedAt || log.updatedAt,
+          loggedAt: log.loggedAt,
+          mealType: log.mealType,
+          entryType: log.entryType,
+          quantityG: log.quantityG,
+          caloriesConsumed: log.caloriesConsumed,
+          proteinConsumed: log.proteinConsumed,
+          carbsConsumed: log.carbsConsumed,
+          fatConsumed: log.fatConsumed,
+        };
+        if (log.fiberConsumed !== null && log.fiberConsumed !== undefined) {
+          payload.fiberConsumed = log.fiberConsumed;
+        }
+        if (log.mealSlotId) payload.mealSlotId = log.mealSlotId;
+        if (log.foodItemId) payload.foodItemId = log.foodItemId;
+        if (log.recipeId) payload.recipeId = log.recipeId;
+        if (log.customFoodName) payload.customFoodName = log.customFoodName;
+        await syncStore.enqueueMutation('CREATE_NUTRITION_LOG', payload, csid);
+      }
+    },
+    [isStandalone],
+  );
+
+  const handleToggleFavoriteById = useCallback(
+    async (
+      foodItemId: string,
+      opts?: { defaultQuantityG?: number | null; defaultMealType?: string | null },
+    ) => {
+      if (!isDatabaseInitialized()) return;
+      void hapticFeedback.light();
+      try {
+        const result = toggleFavoriteFood({
+          foodItemId,
+          defaultQuantityG: opts?.defaultQuantityG ?? null,
+          defaultMealType: opts?.defaultMealType ?? selectedMealType,
+          enqueueSync: false,
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+        if (!isStandalone) {
+          await useOfflineSyncStore
+            .getState()
+            .enqueueMutation(
+              'TOGGLE_FAVORITE_FOOD',
+              result.syncPayload,
+              result.record.clientSideId || generateClientSideId(),
+            );
+        }
+        refreshLocalDiaryAndTargets();
+        showQuickToast(
+          result.isFavorite ? 'Aggiunto ai preferiti' : 'Rimosso dai preferiti',
+        );
+      } catch (err) {
+        console.warn('[Nutrition] Errore toggle preferito:', err);
+      }
+    },
+    [isStandalone, refreshLocalDiaryAndTargets, selectedMealType, showQuickToast],
+  );
+
+  const handleToggleFavoriteSearchItem = useCallback(
+    async (item: any) => {
+      if (!isDatabaseInitialized()) return;
+      try {
+        let targetFoodId = typeof item.id === 'string' && !item.source?.includes('OPEN_FOOD_FACTS')
+          ? item.id
+          : null;
+
+        if (!targetFoodId) {
+          const localFood = upsertFoodItem({
+            name: item.name,
+            brand: item.brand || null,
+            barcode: item.barcode || item.code || null,
+            source: item.source === 'OPEN_FOOD_FACTS' ? 'OPEN_FOOD_FACTS' : 'CUSTOM',
+            externalId: item.externalId || item.barcode || item.code || null,
+            calories100g: Number(item.kcalPer100g ?? item.calories100g ?? item.calories ?? 0),
+            protein100g: Number(item.proteinPer100g ?? item.protein100g ?? item.proteins ?? 0),
+            carbs100g: Number(item.carbsPer100g ?? item.carbs100g ?? item.carbs ?? 0),
+            fat100g: Number(item.fatPer100g ?? item.fat100g ?? item.fats ?? 0),
+            fiber100g:
+              item.fiberPer100g !== undefined || item.fiber100g !== undefined
+                ? Number(item.fiberPer100g ?? item.fiber100g)
+                : null,
+            syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+          });
+          targetFoodId = localFood.id;
+          item.id = localFood.id;
+        }
+
+        await handleToggleFavoriteById(targetFoodId, {
+          defaultQuantityG: 100,
+          defaultMealType: selectedMealType,
+        });
+      } catch (err) {
+        console.warn('[Nutrition] Errore preferito ricerca:', err);
+      }
+    },
+    [handleToggleFavoriteById, isStandalone, selectedMealType],
+  );
+
+  const handleOneTapQuickPick = useCallback(
+    async (pick: (typeof quickPickItems)[number]) => {
+      void hapticFeedback.medium();
+      const nowIso = new Date().toISOString();
+      const clientSyncId = generateClientSideId();
+      const targetMeal = selectedMealType;
+      const matchedSlotId = matchMealSlotId(targetMeal, mealSlots);
+
+      if (pick.entryType === 'RECIPE' && pick.recipeId && isDatabaseInitialized()) {
+        try {
+          const created = logRecipeServings({
+            recipeId: pick.recipeId,
+            servings: 1,
+            mealSlotId: matchedSlotId ?? null,
+            mealType: targetMeal,
+            loggedAt: nowIso,
+            clientSideId: clientSyncId,
+            syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+          });
+          if (!isStandalone) {
+            await enqueueCreatedLogsToOutbox([created]);
+          }
+          refreshLocalDiaryAndTargets();
+          void hapticFeedback.success();
+          showQuickToast(`+1 porz. ${pick.name} registrata`);
+        } catch {
+          Alert.alert('Errore', 'Impossibile registrare la ricetta rapida.');
+        }
+        return;
+      }
+
+      const grams = Math.max(1, Math.round(pick.quantityG || 100));
+      const factor = grams / 100;
+      const hasPer100 = pick.caloriesPer100g > 0 || Boolean(pick.foodItemId);
+      const caloriesConsumed = hasPer100
+        ? Math.round(pick.caloriesPer100g * factor)
+        : Math.round(pick.displayCalories);
+      const proteinConsumed = hasPer100
+        ? Number((pick.proteinPer100g * factor).toFixed(1))
+        : Number(pick.displayProteins.toFixed(1));
+      const carbsConsumed = Number((pick.carbsPer100g * factor).toFixed(1));
+      const fatConsumed = Number((pick.fatPer100g * factor).toFixed(1));
+      const fiberConsumed =
+        pick.fiberPer100g !== null && pick.fiberPer100g !== undefined
+          ? Number((pick.fiberPer100g * factor).toFixed(1))
+          : undefined;
+
+      if (isDatabaseInitialized()) {
+        createNutritionLog({
+          id: clientSyncId,
+          clientSideId: clientSyncId,
+          foodItemId: pick.foodItemId ?? null,
+          mealSlotId: matchedSlotId ?? null,
+          loggedAt: nowIso,
+          mealType: targetMeal,
+          entryType: pick.foodItemId ? 'FOOD_ITEM' : 'QUICK_ADD',
+          customFoodName: pick.name,
+          quantityG: grams,
+          caloriesConsumed,
+          proteinConsumed,
+          carbsConsumed,
+          fatConsumed,
+          fiberConsumed: fiberConsumed ?? null,
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+      }
+
+      if (!isStandalone) {
+        const serverPayload: Record<string, any> = {
+          clientSideId: clientSyncId,
+          clientUpdatedAt: nowIso,
+          loggedAt: nowIso,
+          mealType: targetMeal,
+          quantityG: grams,
+          customFoodName: pick.name,
+          caloriesConsumed,
+          proteinConsumed,
+          carbsConsumed,
+          fatConsumed,
+        };
+        if (fiberConsumed !== undefined) serverPayload.fiberConsumed = fiberConsumed;
+        if (matchedSlotId) serverPayload.mealSlotId = matchedSlotId;
+        if (pick.foodItemId) {
+          serverPayload.foodItemId = pick.foodItemId;
+          serverPayload.entryType = 'FOOD_ITEM';
+        }
+        try {
+          const res = await apiClient.post('/nutrition/logs', serverPayload);
+          const envelope = res?.data?.data ?? res?.data;
+          const srvId = typeof envelope?.id === 'string' ? envelope.id : null;
+          if (isDatabaseInitialized() && srvId) {
+            markNutritionLogSynced(clientSyncId, srvId);
+          }
+        } catch {
+          await useOfflineSyncStore
+            .getState()
+            .enqueueMutation('CREATE_NUTRITION_LOG', serverPayload, clientSyncId);
+        }
+      }
+
+      refreshLocalDiaryAndTargets();
+      void hapticFeedback.success();
+      showQuickToast(`+${pick.name} (${grams}g) aggiunto`);
+    },
+    [
+      enqueueCreatedLogsToOutbox,
+      isStandalone,
+      mealSlots,
+      refreshLocalDiaryAndTargets,
+      selectedMealType,
+      showQuickToast,
+    ],
+  );
+
+  const handleOpenCopyYesterday = useCallback(() => {
+    void hapticFeedback.light();
+    if (!isDatabaseInitialized()) return;
+    const summary = getDailyNutritionSummary(yesterdayDateStr);
+    const logs = [
+      ...summary.mealSlots.flatMap((slot) => slot.logs),
+      ...summary.unassignedLogs,
+    ];
+    setYesterdaySummaryItems(
+      logs.map((log) => ({
+        id: log.id,
+        serverId: log.serverId,
+        clientSideId: log.clientSideId,
+        foodItemId: log.foodItemId ?? null,
+        recipeId: log.recipeId ?? null,
+        name: log.foodName,
+        brand: log.foodBrand || '',
+        grams: Number(log.quantityG || 100),
+        calories: Math.round(Number(log.caloriesConsumed || 0)),
+        proteins: Number(log.proteinConsumed || 0),
+        carbs: Number(log.carbsConsumed || 0),
+        fats: Number(log.fatConsumed || 0),
+        mealType: (['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'].includes(log.mealType)
+          ? log.mealType
+          : 'LUNCH') as MealTypeOption,
+      })),
+    );
+    setIsCopyYesterdayModalOpen(true);
+  }, [yesterdayDateStr]);
+
+  const handleCopyYesterdayDay = useCallback(async () => {
+    if (!isDatabaseInitialized()) return;
+    const copied = copyDayLogs(yesterdayDateStr, todayDateStr, undefined, {
+      syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+    });
+    if (copied.length === 0) {
+      Alert.alert('Nessun dato', 'Ieri non ci sono alimenti registrati da copiare.');
+      return;
+    }
+    await enqueueCreatedLogsToOutbox(copied);
+    refreshLocalDiaryAndTargets();
+    setIsCopyYesterdayModalOpen(false);
+    void hapticFeedback.success();
+    showQuickToast(`Copiati ${copied.length} alimenti da ieri`);
+  }, [
+    enqueueCreatedLogsToOutbox,
+    isStandalone,
+    refreshLocalDiaryAndTargets,
+    showQuickToast,
+    todayDateStr,
+    yesterdayDateStr,
+  ]);
+
+  const handleCopyYesterdayMeal = useCallback(
+    async (mealType: MealTypeOption) => {
+      if (!isDatabaseInitialized()) return;
+      const targetSlotId = matchMealSlotId(mealType, mealSlots) ?? null;
+      const copied = copyMealSlotLogs(
+        {
+          sourceDate: yesterdayDateStr,
+          targetDate: todayDateStr,
+          sourceMealType: mealType,
+          targetMealSlotId: targetSlotId,
+          targetMealType: mealType,
+        },
+        undefined,
+        { syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING' },
+      );
+      if (copied.length === 0) {
+        Alert.alert(
+          'Pasto vuoto',
+          `Nessun alimento trovato per ${MEAL_TYPE_LABELS[mealType]} di ieri.`,
+        );
+        return;
+      }
+      await enqueueCreatedLogsToOutbox(copied);
+      refreshLocalDiaryAndTargets();
+      setIsCopyYesterdayModalOpen(false);
+      void hapticFeedback.success();
+      showQuickToast(`${MEAL_TYPE_LABELS[mealType]} di ieri copiato (${copied.length})`);
+    },
+    [
+      enqueueCreatedLogsToOutbox,
+      isStandalone,
+      mealSlots,
+      refreshLocalDiaryAndTargets,
+      showQuickToast,
+      todayDateStr,
+      yesterdayDateStr,
+    ],
+  );
+
+  const handleAdaptiveDecision = useCallback(
+    async (decision: 'ACCEPT' | 'DISMISS') => {
+      if (!isDatabaseInitialized() || isRespondingAdaptive) return;
+      setIsRespondingAdaptive(true);
+      try {
+        const result = createAndRespondAdaptiveCheckIn(decision, 14, undefined, {
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+        if (!isStandalone) {
+          await useOfflineSyncStore
+            .getState()
+            .enqueueMutation(
+              'CREATE_ADAPTIVE_CHECKIN',
+              result.enqueuePayload.payload,
+              result.enqueuePayload.clientSideId,
+            );
+          if (decision === 'ACCEPT') {
+            const latestSettings = getSettings();
+            const settingsPayload = buildSettingsSyncPayload(latestSettings);
+            if (settingsPayload) {
+              await useOfflineSyncStore
+                .getState()
+                .enqueueMutation(
+                  'UPDATE_SETTINGS',
+                  settingsPayload,
+                  generateClientSideId(),
+                );
+            }
+          }
+        }
+        refreshLocalDiaryAndTargets();
+        void hapticFeedback.success();
+        showQuickToast(
+          decision === 'ACCEPT'
+            ? `Nuovo target attivo: ${result.proposal.proposedTargetKcal} kcal`
+            : 'Check-in settimanale ignorato',
+        );
+      } catch (err) {
+        console.warn('[Nutrition] Errore check-in adattivo:', err);
+        Alert.alert('Errore', 'Impossibile salvare la risposta al check-in settimanale.');
+      } finally {
+        setIsRespondingAdaptive(false);
+      }
+    },
+    [isRespondingAdaptive, isStandalone, refreshLocalDiaryAndTargets, showQuickToast],
+  );
+
+  const handleSaveTargetModeSettings = useCallback(
+    async (nextSettings: TargetModeSettings) => {
+      if (!isDatabaseInitialized()) return;
+      const updated = updateLocalSettings(
+        { targetModeSettings: nextSettings },
+        { syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING' },
+      );
+      if (!isStandalone) {
+        const settingsPayload = buildSettingsSyncPayload(updated);
+        if (settingsPayload) {
+          await useOfflineSyncStore
+            .getState()
+            .enqueueMutation(
+              'UPDATE_SETTINGS',
+              settingsPayload,
+              generateClientSideId(),
+            );
+        }
+      }
+      refreshLocalDiaryAndTargets();
+      showQuickToast('Impostazioni giorni aggiornate');
+    },
+    [isStandalone, refreshLocalDiaryAndTargets, showQuickToast],
+  );
+
+  const handleQuickToggleTodayDayType = useCallback(() => {
+    void hapticFeedback.light();
+    if (
+      nutritionTargets.dayTypeSource === 'WORKOUT_LOG' &&
+      targetModeSettings.autoDetectFromWorkoutLogs
+    ) {
+      setIsDayTypeModalOpen(true);
+      return;
+    }
+
+    const exists = targetModeSettings.scheduledWorkoutDays.includes(todayIsoWeekday);
+    const nextDays = exists
+      ? targetModeSettings.scheduledWorkoutDays.filter((d) => d !== todayIsoWeekday)
+      : [...targetModeSettings.scheduledWorkoutDays, todayIsoWeekday].sort((a, b) => a - b);
+
+    void handleSaveTargetModeSettings(
+      normalizeTargetModeSettings({
+        ...targetModeSettings,
+        dayTypeCyclingEnabled: true,
+        scheduledWorkoutDays: nextDays,
+      }),
+    );
+  }, [
+    handleSaveTargetModeSettings,
+    nutritionTargets.dayTypeSource,
+    targetModeSettings,
+    todayIsoWeekday,
+  ]);
+
+  const handleSaveAiEstimatedMeal = useCallback(
+    async (estimate: AiMealEstimateResult & { mealType: MealTypeOption }) => {
+      const nowIso = new Date().toISOString();
+      const clientSyncId = generateClientSideId();
+      const matchedSlotId = matchMealSlotId(estimate.mealType, mealSlots);
+
+      if (isDatabaseInitialized()) {
+        createNutritionLog({
+          id: clientSyncId,
+          clientSideId: clientSyncId,
+          mealSlotId: matchedSlotId ?? null,
+          loggedAt: nowIso,
+          mealType: estimate.mealType,
+          entryType: 'QUICK_ADD',
+          customFoodName: estimate.foodName,
+          quantityG: estimate.estimatedWeightG,
+          caloriesConsumed: estimate.calories,
+          proteinConsumed: estimate.proteinG,
+          carbsConsumed: estimate.carbsG,
+          fatConsumed: estimate.fatG,
+          fiberConsumed: estimate.fiberG,
+          syncStatus: isStandalone ? 'LOCAL_ONLY' : 'PENDING',
+        });
+      }
+
+      if (!isStandalone) {
+        const serverPayload: Record<string, any> = {
+          clientSideId: clientSyncId,
+          clientUpdatedAt: nowIso,
+          loggedAt: nowIso,
+          mealType: estimate.mealType,
+          quantityG: estimate.estimatedWeightG,
+          customFoodName: estimate.foodName,
+          caloriesConsumed: estimate.calories,
+          proteinConsumed: estimate.proteinG,
+          carbsConsumed: estimate.carbsG,
+          fatConsumed: estimate.fatG,
+          fiberConsumed: estimate.fiberG,
+        };
+        if (matchedSlotId) serverPayload.mealSlotId = matchedSlotId;
+
+        try {
+          const res = await apiClient.post('/nutrition/logs', serverPayload);
+          const envelope = res?.data?.data ?? res?.data;
+          const srvId = typeof envelope?.id === 'string' ? envelope.id : null;
+          if (isDatabaseInitialized() && srvId) {
+            markNutritionLogSynced(clientSyncId, srvId);
+          }
+        } catch {
+          await useOfflineSyncStore
+            .getState()
+            .enqueueMutation('CREATE_NUTRITION_LOG', serverPayload, clientSyncId);
+        }
+      }
+
+      refreshLocalDiaryAndTargets();
+      showQuickToast(`${estimate.foodName} salvato nel diario`);
+    },
+    [isStandalone, mealSlots, refreshLocalDiaryAndTargets, showQuickToast],
+  );
+
   // Calcoli Somme e Percentuali vs Target TDEE reale calcolato da SQLite / @harukaizen/shared
   const totalCalories = loggedItems.reduce((acc, curr) => acc + curr.calories, 0);
   const totalProteins = loggedItems.reduce((acc, curr) => acc + curr.proteins, 0);
@@ -961,20 +1615,42 @@ export default function NutritionScreen() {
             <View style={styles.topHeader}>
               <View style={styles.titleBlock}>
                 <Text style={styles.title}>Diario nutrizionale</Text>
-                <Text style={styles.subtitle}>Pasti quotidiani, ricerca e scansione barcode</Text>
+                <Text style={styles.subtitle}>Pasti quotidiani, AI, preferiti e TDEE adattivo</Text>
               </View>
 
               <View style={styles.headerActions}>
                 <TouchableOpacity
                   style={styles.btnQuickAdd}
                   onPress={() => {
-                    hapticFeedback.light();
+                    void hapticFeedback.light();
                     setIsQuickAddOpen(true);
                   }}
                   activeOpacity={0.8}
                 >
                   <FlameIcon size={15} color={colors.secondary} />
                   <Text style={styles.btnQuickAddText}>Rapido</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.btnAiEntry}
+                  onPress={() => {
+                    void hapticFeedback.light();
+                    setAiInitialMode('TEXT');
+                    setIsAiModalOpen(true);
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Stima pasto con AI"
+                >
+                  <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
+                    <Path
+                      d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"
+                      stroke={colors.primary}
+                      strokeWidth={1.9}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </Svg>
+                  <Text style={styles.btnAiEntryText}>AI</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -1018,8 +1694,60 @@ export default function NutritionScreen() {
               </View>
             </View>
 
-            {/* Totali Giornalieri Card & Target TDEE */}
+            {/* Totali Giornalieri Card & Target TDEE V3 */}
             <View style={styles.summaryCard}>
+              <View style={styles.dayTypeHeaderRow}>
+                <View style={styles.dayTypeBadgesWrap}>
+                  <TouchableOpacity
+                    style={[
+                      styles.dayTypeBadge,
+                      nutritionTargets.dayType === 'WORKOUT'
+                        ? styles.dayTypeBadgeWorkout
+                        : styles.dayTypeBadgeRest,
+                    ]}
+                    onPress={handleQuickToggleTodayDayType}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.dayTypeBadgeText,
+                        nutritionTargets.dayType === 'WORKOUT'
+                          ? { color: colors.primary }
+                          : { color: colors.secondary },
+                      ]}
+                    >
+                      {nutritionTargets.dayType === 'WORKOUT'
+                        ? `Giorno Allenamento${
+                            targetModeSettings.dayTypeCyclingEnabled
+                              ? ` (+${targetModeSettings.workoutDayCalorieDeltaPct}% kcal)`
+                              : ''
+                          }`
+                        : `Giorno Riposo${
+                            targetModeSettings.dayTypeCyclingEnabled
+                              ? ` (${targetModeSettings.restDayCalorieDeltaPct}% kcal)`
+                              : ''
+                          }`}
+                    </Text>
+                  </TouchableOpacity>
+                  {nutritionTargets.adaptiveTdeeActive && (
+                    <View style={styles.adaptiveActivePill}>
+                      <Text style={styles.adaptiveActivePillText}>TDEE Adattivo</Text>
+                    </View>
+                  )}
+                </View>
+
+                <TouchableOpacity
+                  style={styles.dayTypeConfigBtn}
+                  onPress={() => {
+                    void hapticFeedback.light();
+                    setIsDayTypeModalOpen(true);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.dayTypeConfigText}>Cycling</Text>
+                </TouchableOpacity>
+              </View>
+
               <View style={styles.calRow}>
                 <View>
                   <Text style={styles.calLabel}>Calorie giornaliere</Text>
@@ -1097,75 +1825,379 @@ export default function NutritionScreen() {
                   ? ' · Completa peso/altezza nel Profilo per TDEE su misura'
                   : ''}
               </Text>
+              {nutritionTargets.isDayTypeModulated &&
+                nutritionTargets.calorieDeltaKcal !== undefined &&
+                nutritionTargets.calorieDeltaKcal !== 0 && (
+                  <Text style={styles.modulationSummaryText}>
+                    Base {nutritionTargets.baseTargetCalories ?? nutritionTargets.calories} kcal ·{' '}
+                    {nutritionTargets.calorieDeltaKcal > 0 ? '+' : ''}
+                    {nutritionTargets.calorieDeltaKcal} kcal (
+                    {nutritionTargets.carbDeltaG
+                      ? `${nutritionTargets.carbDeltaG > 0 ? '+' : ''}${nutritionTargets.carbDeltaG}g carbo`
+                      : 'macro bilanciati'}
+                    )
+                  </Text>
+                )}
             </View>
 
-            {/* Sezione Alimenti Recenti / Preferiti Rapidi */}
-            {recentFoods.length > 0 && (
+            {quickToast && (
+              <View style={styles.quickToastBanner}>
+                <Text style={styles.quickToastText}>{quickToast}</Text>
+              </View>
+            )}
+
+            {/* TDEE Adattivo V2 Card */}
+            {adaptiveState && (
+              <View style={styles.adaptiveCard}>
+                <View style={styles.adaptiveHeaderRow}>
+                  <View>
+                    <Text style={styles.adaptiveTitle}>TDEE Adattivo V2</Text>
+                    <Text style={styles.adaptiveSubtitle}>
+                      Media mobile EWMA su peso e diario alimentare
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.adaptiveStatusPill,
+                      adaptiveState.proposal.status === 'READY'
+                        ? styles.adaptiveStatusReady
+                        : styles.adaptiveStatusNeutral,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.adaptiveStatusText,
+                        adaptiveState.proposal.status === 'READY'
+                          ? { color: colors.primary }
+                          : { color: colors.textMuted },
+                      ]}
+                    >
+                      {adaptiveState.proposal.status === 'READY'
+                        ? `Pronto · ${
+                            adaptiveState.proposal.confidence === 'HIGH'
+                              ? 'Alta'
+                              : adaptiveState.proposal.confidence === 'MEDIUM'
+                                ? 'Media'
+                                : 'Bassa'
+                          }`
+                        : adaptiveState.proposal.status === 'INSUFFICIENT_DATA'
+                          ? 'Raccolta dati'
+                          : 'Target protetto'}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.adaptiveMetricsRow}>
+                  <View style={styles.adaptiveMetricBox}>
+                    <Text style={styles.adaptiveMetricLabel}>Trend peso</Text>
+                    <Text style={styles.adaptiveMetricVal}>
+                      {adaptiveState.weightTrend.currentTrendWeightKg !== null
+                        ? `${adaptiveState.weightTrend.currentTrendWeightKg.toFixed(1)} kg`
+                        : '—'}
+                    </Text>
+                  </View>
+                  <View style={styles.adaptiveMetricBox}>
+                    <Text style={styles.adaptiveMetricLabel}>Delta sett.</Text>
+                    <Text style={styles.adaptiveMetricVal}>
+                      {adaptiveState.weightTrend.weighInDaysCount >= 2
+                        ? `${adaptiveState.weightTrend.weeklyDeltaKg >= 0 ? '+' : ''}${adaptiveState.weightTrend.weeklyDeltaKg.toFixed(2)} kg`
+                        : '—'}
+                    </Text>
+                  </View>
+                  <View style={styles.adaptiveMetricBox}>
+                    <Text style={styles.adaptiveMetricLabel}>TDEE stimato</Text>
+                    <Text style={[styles.adaptiveMetricVal, { color: colors.primary }]}>
+                      {adaptiveState.proposal.estimatedTdeeKcal ??
+                      adaptiveState.activeAdaptiveTdeeKcal
+                        ? `${adaptiveState.proposal.estimatedTdeeKcal ?? adaptiveState.activeAdaptiveTdeeKcal} kcal`
+                        : '—'}
+                    </Text>
+                  </View>
+                </View>
+
+                {adaptiveState.proposal.status === 'INSUFFICIENT_DATA' && (
+                  <Text style={styles.adaptiveNoticeText}>
+                    Pesate: {adaptiveState.proposal.weighInDaysCount}/4 · Giorni pasto:{' '}
+                    {adaptiveState.proposal.nutritionDaysCount}/7.{' '}
+                    {adaptiveState.proposal.rationale}
+                  </Text>
+                )}
+
+                {(adaptiveState.proposal.status === 'BLOCKED_AGE_UNKNOWN' ||
+                  adaptiveState.proposal.status === 'BLOCKED_SPECIAL_GROUP') && (
+                  <Text style={styles.adaptiveWarningText}>
+                    {adaptiveState.proposal.clinicalDisclaimer ||
+                      adaptiveState.proposal.rationale}
+                  </Text>
+                )}
+
+                {adaptiveState.proposal.canPropose &&
+                  adaptiveState.proposal.status === 'READY' && (
+                    <View style={styles.adaptiveProposalBox}>
+                      <Text style={styles.adaptiveProposalText}>
+                        Proposta check-in: {adaptiveState.proposal.previousTargetKcal} →{' '}
+                        <Text style={{ fontWeight: '700', color: colors.primary }}>
+                          {adaptiveState.proposal.proposedTargetKcal} kcal
+                        </Text>{' '}
+                        ({adaptiveState.proposal.calorieDeltaFromPrevious >= 0 ? '+' : ''}
+                        {adaptiveState.proposal.calorieDeltaFromPrevious} kcal)
+                      </Text>
+                      <View style={styles.adaptiveActionsRow}>
+                        <TouchableOpacity
+                          style={[
+                            styles.adaptiveAcceptBtn,
+                            isRespondingAdaptive && styles.btnDisabled,
+                          ]}
+                          disabled={isRespondingAdaptive}
+                          onPress={() => void handleAdaptiveDecision('ACCEPT')}
+                        >
+                          <Text style={styles.adaptiveAcceptText}>Accetta</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[
+                            styles.adaptiveDismissBtn,
+                            isRespondingAdaptive && styles.btnDisabled,
+                          ]}
+                          disabled={isRespondingAdaptive}
+                          onPress={() => void handleAdaptiveDecision('DISMISS')}
+                        >
+                          <Text style={styles.adaptiveDismissText}>Ignora</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
+
+                {isAdvanced ? (
+                  <View style={styles.adaptiveAdvancedBox}>
+                    <Text style={styles.adaptiveAdvancedLine}>
+                      Mifflin base: {adaptiveState.proposal.baselineMifflinTdeeKcal ?? '—'} kcal ·
+                      Intake medio:{' '}
+                      {adaptiveState.proposal.avgDailyIntakeKcal !== null
+                        ? `${Math.round(adaptiveState.proposal.avgDailyIntakeKcal)} kcal`
+                        : '—'}{' '}
+                      · Storico: {adaptiveState.history.length}
+                    </Text>
+                    <Text style={styles.adaptiveAdvancedLine}>
+                      Macro proposti: P {adaptiveState.proposal.proposedProteinG}g · C{' '}
+                      {adaptiveState.proposal.proposedCarbsG}g · G{' '}
+                      {adaptiveState.proposal.proposedFatG}g · F{' '}
+                      {adaptiveState.proposal.proposedFiberG}g
+                    </Text>
+                    {adaptiveState.proposal.advisoryWarnings.length > 0 && (
+                      <Text style={styles.adaptiveWarningText}>
+                        {adaptiveState.proposal.advisoryWarnings.join(' · ')}
+                      </Text>
+                    )}
+                    {adaptiveState.proposal.status === 'READY' && (
+                      <Text style={styles.adaptiveAdvancedLine}>
+                        {adaptiveState.proposal.rationale}
+                      </Text>
+                    )}
+                  </View>
+                ) : (
+                  <Text style={styles.adaptiveSimpleHint}>
+                    Modalità Semplice: attiva Vista Avanzata nel Profilo per dettagli EWMA e macro.
+                  </Text>
+                )}
+              </View>
+            )}
+
+            {/* Sezione Preferiti & Recenti 1-tap Fast Logging */}
+            {(quickPickItems.length > 0 || recentFoods.length > 0) && (
               <View style={styles.recentSection}>
-                <Text style={styles.sectionHeader}>Recenti e preferiti</Text>
+                <View style={styles.sectionTitleRow}>
+                  <Text style={styles.sectionHeader}>Preferiti e recenti</Text>
+                  <Text style={styles.quickTapHint}>1-tap registra · Tieni premuto per g</Text>
+                </View>
+
+                <View style={styles.quickMealSelectorRow}>
+                  {(['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'] as MealTypeOption[]).map((mt) => (
+                    <TouchableOpacity
+                      key={mt}
+                      style={[
+                        styles.quickMealChip,
+                        selectedMealType === mt && styles.quickMealChipActive,
+                      ]}
+                      onPress={() => {
+                        void hapticFeedback.light();
+                        setSelectedMealType(mt);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.quickMealChipText,
+                          selectedMealType === mt && styles.quickMealChipTextActive,
+                        ]}
+                      >
+                        {MEAL_TYPE_LABELS[mt]}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.recentScroll}
                 >
-                  {recentFoods.map((f, idx) => (
-                    <TouchableOpacity
-                      key={`${f.name}-${idx}`}
-                      style={styles.recentCard}
-                      onPress={() => handleSelectRecentFood(f)}
-                      activeOpacity={0.8}
-                    >
-                      <View style={styles.recentHeaderRow}>
-                        <Text style={styles.recentFoodName} numberOfLines={1}>
-                          {f.name}
-                        </Text>
-                        <View style={styles.quickAddBadge}>
-                          <Text style={styles.quickAddPlus}>+</Text>
-                        </View>
-                      </View>
-                      <Text style={styles.recentFoodBrand} numberOfLines={1}>
-                        {f.brand || '100g standard'}
-                      </Text>
-                      <Text style={styles.recentFoodCals}>
-                        {f.calories} kcal <Text style={styles.recentMacrosText}>· P {f.proteins}g</Text>
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                  {quickPickItems.length > 0
+                    ? quickPickItems.map((pick) => (
+                        <TouchableOpacity
+                          key={pick.key}
+                          style={styles.recentCard}
+                          onPress={() => void handleOneTapQuickPick(pick)}
+                          onLongPress={() =>
+                            handleSelectRecentFood({
+                              id: pick.foodItemId || undefined,
+                              code: '',
+                              name: pick.name,
+                              brand: pick.brand,
+                              calories: pick.caloriesPer100g || pick.displayCalories,
+                              proteins: pick.proteinPer100g || pick.displayProteins,
+                              carbs: pick.carbsPer100g,
+                              fats: pick.fatPer100g,
+                              fiberPer100g: pick.fiberPer100g ?? undefined,
+                            })
+                          }
+                          activeOpacity={0.8}
+                        >
+                          <View style={styles.recentHeaderRow}>
+                            <Text style={styles.recentFoodName} numberOfLines={1}>
+                              {pick.name}
+                            </Text>
+                            {pick.foodItemId ? (
+                              <TouchableOpacity
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                onPress={() =>
+                                  void handleToggleFavoriteById(pick.foodItemId as string, {
+                                    defaultQuantityG: pick.quantityG,
+                                    defaultMealType: pick.mealType,
+                                  })
+                                }
+                              >
+                                <StarIcon
+                                  filled={pick.isFavorite}
+                                  color={pick.isFavorite ? colors.tertiary : colors.textDim}
+                                  size={16}
+                                />
+                              </TouchableOpacity>
+                            ) : (
+                              <View style={styles.quickAddBadge}>
+                                <Text style={styles.quickAddPlus}>+</Text>
+                              </View>
+                            )}
+                          </View>
+                          <Text style={styles.recentFoodBrand} numberOfLines={1}>
+                            {pick.entryType === 'RECIPE'
+                              ? '1 porzione · Ricetta'
+                              : `${pick.quantityG}g${pick.brand ? ` · ${pick.brand}` : ''}`}
+                          </Text>
+                          <View style={styles.recentFooterRow}>
+                            <Text style={styles.recentFoodCals}>
+                              {pick.displayCalories} kcal{' '}
+                              <Text style={styles.recentMacrosText}>
+                                · P {pick.displayProteins}g
+                              </Text>
+                            </Text>
+                            <View style={styles.quickAddBadge}>
+                              <Text style={styles.quickAddPlus}>+</Text>
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      ))
+                    : recentFoods.map((f, idx) => (
+                        <TouchableOpacity
+                          key={`${f.name}-${idx}`}
+                          style={styles.recentCard}
+                          onPress={() => handleSelectRecentFood(f)}
+                          activeOpacity={0.8}
+                        >
+                          <View style={styles.recentHeaderRow}>
+                            <Text style={styles.recentFoodName} numberOfLines={1}>
+                              {f.name}
+                            </Text>
+                            <View style={styles.quickAddBadge}>
+                              <Text style={styles.quickAddPlus}>+</Text>
+                            </View>
+                          </View>
+                          <Text style={styles.recentFoodBrand} numberOfLines={1}>
+                            {f.brand || '100g standard'}
+                          </Text>
+                          <Text style={styles.recentFoodCals}>
+                            {f.calories} kcal{' '}
+                            <Text style={styles.recentMacrosText}>· P {f.proteins}g</Text>
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
                 </ScrollView>
               </View>
             )}
 
-            {/* Lista Alimenti Odierni */}
-            <Text style={styles.sectionHeader}>Pasti di oggi</Text>
+            {/* Lista Alimenti Odierni + Copia da ieri */}
+            <View style={styles.todayMealsHeaderRow}>
+              <Text style={[styles.sectionHeader, { marginBottom: 0 }]}>Pasti di oggi</Text>
+              <TouchableOpacity
+                style={styles.btnCopyYesterday}
+                onPress={handleOpenCopyYesterday}
+                activeOpacity={0.8}
+              >
+                <CopyIcon color={colors.primary} size={14} />
+                <Text style={styles.btnCopyYesterdayText}>Copia da ieri</Text>
+              </TouchableOpacity>
+            </View>
             {loggedItems.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Text style={styles.emptyText}>
-                  Nessun alimento registrato oggi. Usa Aggiunta rapida, Cerca o Scansiona per iniziare.
+                  Nessun alimento registrato oggi. Usa Rapido, AI, Preferiti o Copia da ieri per
+                  iniziare.
                 </Text>
               </View>
             ) : (
-              loggedItems.map((item) => (
-                <TouchableOpacity
-                  key={item.id}
-                  style={styles.foodCard}
-                  activeOpacity={0.85}
-                  onLongPress={() => handleDeleteLoggedItem(item)}
-                >
-                  <View style={styles.foodMainInfo}>
-                    <Text style={styles.foodName}>{item.name}</Text>
-                    {item.brand ? <Text style={styles.foodBrand}>{item.brand}</Text> : null}
-                    <Text style={styles.foodPortion}>
-                      {item.grams}g · {MEAL_TYPE_LABELS[item.mealType] || item.mealType}
-                    </Text>
-                  </View>
-                  <View style={styles.foodMacros}>
-                    <Text style={styles.foodCal}>{item.calories} kcal</Text>
-                    <Text style={styles.foodMacroBreakdown}>
-                      P {item.proteins}g · C {item.carbs}g · G {item.fats}g
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              ))
+              loggedItems.map((item) => {
+                const isFav = item.foodItemId ? favoriteFoodIds.has(item.foodItemId) : false;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={styles.foodCard}
+                    activeOpacity={0.85}
+                    onLongPress={() => handleDeleteLoggedItem(item)}
+                  >
+                    <View style={styles.foodMainInfo}>
+                      <Text style={styles.foodName}>{item.name}</Text>
+                      {item.brand ? <Text style={styles.foodBrand}>{item.brand}</Text> : null}
+                      <Text style={styles.foodPortion}>
+                        {item.grams}g · {MEAL_TYPE_LABELS[item.mealType] || item.mealType}
+                      </Text>
+                    </View>
+                    <View style={styles.foodRightCluster}>
+                      <View style={styles.foodMacros}>
+                        <Text style={styles.foodCal}>{item.calories} kcal</Text>
+                        <Text style={styles.foodMacroBreakdown}>
+                          P {item.proteins}g · C {item.carbs}g · G {item.fats}g
+                        </Text>
+                      </View>
+                      {item.foodItemId ? (
+                        <TouchableOpacity
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          onPress={() =>
+                            void handleToggleFavoriteById(item.foodItemId as string, {
+                              defaultQuantityG: item.grams,
+                              defaultMealType: item.mealType,
+                            })
+                          }
+                          accessibilityLabel="Aggiungi o rimuovi preferito"
+                        >
+                          <StarIcon
+                            filled={isFav}
+                            color={isFav ? colors.tertiary : colors.textDim}
+                            size={17}
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
             )}
           </>
         ) : (
@@ -1472,44 +2504,94 @@ export default function NutritionScreen() {
             <Text style={styles.searchErrorText}>{searchError}</Text>
           )}
 
-          <ScrollView style={styles.searchResultsList}>
-            {searchResults.map((item, idx) => (
-              <TouchableOpacity
-                key={`${item.name}-${idx}`}
-                style={styles.searchResultItem}
-                onPress={() => handleSelectSearchResult(item)}
-                activeOpacity={0.8}
+          {!searchQuery.trim() && quickPickItems.length > 0 && (
+            <View style={styles.searchQuickSection}>
+              <Text style={styles.searchQuickTitle}>1-tap Preferiti e Recenti</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.searchQuickRow}
               >
-                <View style={{ flex: 1, paddingRight: 10 }}>
-                  <Text style={styles.searchResultName} numberOfLines={1}>
-                    {item.name}
-                  </Text>
-                  {item.brand ? (
-                    <Text style={styles.searchResultBrand} numberOfLines={1}>
-                      {item.brand}
+                {quickPickItems.slice(0, 8).map((pick) => (
+                  <TouchableOpacity
+                    key={`modal-${pick.key}`}
+                    style={styles.searchQuickChip}
+                    onPress={() => {
+                      setIsSearchModalOpen(false);
+                      void handleOneTapQuickPick(pick);
+                    }}
+                  >
+                    <StarIcon
+                      filled={pick.isFavorite}
+                      color={pick.isFavorite ? colors.tertiary : colors.textDim}
+                      size={13}
+                    />
+                    <Text style={styles.searchQuickChipText} numberOfLines={1}>
+                      {pick.name} ({pick.quantityG}g)
                     </Text>
-                  ) : null}
-                  <View style={styles.sourceBadgeRow}>
-                    <View style={styles.sourceBadgePill}>
-                      <Text style={styles.sourceBadgeText}>
-                        {item.source || 'Catalogo'}
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          <ScrollView style={styles.searchResultsList}>
+            {searchResults.map((item, idx) => {
+              const isFav = typeof item.id === 'string' && favoriteFoodIds.has(item.id);
+              return (
+                <View key={`${item.name}-${idx}`} style={styles.searchResultItem}>
+                  <TouchableOpacity
+                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                    onPress={() => handleSelectSearchResult(item)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                      <Text style={styles.searchResultName} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      {item.brand ? (
+                        <Text style={styles.searchResultBrand} numberOfLines={1}>
+                          {item.brand}
+                        </Text>
+                      ) : null}
+                      <View style={styles.sourceBadgeRow}>
+                        <View style={styles.sourceBadgePill}>
+                          <Text style={styles.sourceBadgeText}>
+                            {item.source || 'Catalogo'}
+                          </Text>
+                        </View>
+                        {item.barcode ? (
+                          <Text style={styles.barcodeSubText}>EAN {item.barcode}</Text>
+                        ) : null}
+                      </View>
+                    </View>
+                    <View style={styles.searchResultMacros}>
+                      <Text style={styles.searchResultCal}>
+                        {Math.round(item.kcalPer100g ?? item.calories100g ?? item.calories ?? 0)}{' '}
+                        kcal
+                      </Text>
+                      <Text style={styles.searchResultMacroText}>
+                        P{' '}
+                        {Math.round(item.proteinPer100g ?? item.protein100g ?? item.proteins ?? 0)}g
+                        · C {Math.round(item.carbsPer100g ?? item.carbs100g ?? item.carbs ?? 0)}g
                       </Text>
                     </View>
-                    {item.barcode ? (
-                      <Text style={styles.barcodeSubText}>EAN {item.barcode}</Text>
-                    ) : null}
-                  </View>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.searchStarBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    onPress={() => void handleToggleFavoriteSearchItem(item)}
+                    accessibilityLabel="Preferito"
+                  >
+                    <StarIcon
+                      filled={isFav}
+                      color={isFav ? colors.tertiary : colors.textDim}
+                      size={18}
+                    />
+                  </TouchableOpacity>
                 </View>
-                <View style={styles.searchResultMacros}>
-                  <Text style={styles.searchResultCal}>
-                    {Math.round(item.kcalPer100g ?? item.calories100g ?? item.calories ?? 0)} kcal
-                  </Text>
-                  <Text style={styles.searchResultMacroText}>
-                    P {Math.round(item.proteinPer100g ?? item.protein100g ?? item.proteins ?? 0)}g · C {Math.round(item.carbsPer100g ?? item.carbs100g ?? item.carbs ?? 0)}g
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            ))}
+              );
+            })}
 
             {!isSearching && searchResults.length === 0 && searchQuery.trim().length > 1 && (
               <Text style={styles.searchEmptyText}>
@@ -1685,6 +2767,99 @@ export default function NutritionScreen() {
           }
         }}
       />
+
+      {/* Modal AI Testo / Foto */}
+      <AiMealEstimatorModal
+        visible={isAiModalOpen}
+        onClose={() => setIsAiModalOpen(false)}
+        isStandalone={isStandalone}
+        defaultMealType={selectedMealType}
+        initialMode={aiInitialMode}
+        onSaveEstimatedMeal={handleSaveAiEstimatedMeal}
+        onSwitchToQuickAdd={() => setIsQuickAddOpen(true)}
+      />
+
+      {/* Modal Cycling Giorni Allenamento / Riposo V3 */}
+      <DayTypeSettingsModal
+        visible={isDayTypeModalOpen}
+        onClose={() => setIsDayTypeModalOpen(false)}
+        settings={targetModeSettings}
+        todayIsoWeekday={todayIsoWeekday}
+        hasWorkoutLogToday={
+          nutritionTargets.dayTypeSource === 'WORKOUT_LOG' &&
+          targetModeSettings.autoDetectFromWorkoutLogs
+        }
+        onSave={handleSaveTargetModeSettings}
+      />
+
+      {/* Modal Copia da ieri */}
+      <Modal
+        visible={isCopyYesterdayModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsCopyYesterdayModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalBox}>
+            <View style={styles.copyModalHeader}>
+              <Text style={styles.modalTitle}>Copia da ieri ({yesterdayDateStr})</Text>
+              <TouchableOpacity onPress={() => setIsCopyYesterdayModalOpen(false)}>
+                <Text style={styles.copyModalClose}>Chiudi</Text>
+              </TouchableOpacity>
+            </View>
+
+            {yesterdaySummaryItems.length === 0 ? (
+              <Text style={styles.copyEmptyText}>
+                Nessun pasto registrato ieri. Registra qualche alimento oggi per poterlo copiare
+                rapidamente domani.
+              </Text>
+            ) : (
+              <>
+                <TouchableOpacity
+                  style={styles.copyFullDayBtn}
+                  onPress={() => void handleCopyYesterdayDay()}
+                >
+                  <CopyIcon color={colors.onPrimary} size={15} />
+                  <Text style={styles.copyFullDayBtnText}>
+                    Copia tutta la giornata ({yesterdaySummaryItems.length} alimenti)
+                  </Text>
+                </TouchableOpacity>
+
+                <Text style={styles.inputLabel}>Oppure copia un singolo pasto</Text>
+                <View style={styles.copyMealsList}>
+                  {(['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'] as MealTypeOption[]).map((mt) => {
+                    const itemsForMeal = yesterdaySummaryItems.filter((x) => x.mealType === mt);
+                    const mealCals = itemsForMeal.reduce((acc, item) => acc + item.calories, 0);
+                    return (
+                      <TouchableOpacity
+                        key={mt}
+                        style={[
+                          styles.copyMealRow,
+                          itemsForMeal.length === 0 && styles.copyMealRowEmpty,
+                        ]}
+                        disabled={itemsForMeal.length === 0}
+                        onPress={() => void handleCopyYesterdayMeal(mt)}
+                      >
+                        <View>
+                          <Text style={styles.copyMealLabel}>{MEAL_TYPE_LABELS[mt]}</Text>
+                          <Text style={styles.copyMealMeta}>
+                            {itemsForMeal.length > 0
+                              ? `${itemsForMeal.length} alimenti · ${mealCals} kcal`
+                              : 'Nessun alimento'}
+                          </Text>
+                        </View>
+                        {itemsForMeal.length > 0 && (
+                          <Text style={styles.copyMealAction}>Copia</Text>
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1718,6 +2893,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     headerActions: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: 8,
     },
@@ -2456,6 +3632,417 @@ const createStyles = (colors: ThemeColors) =>
     quickServingChipTextActive: {
       color: colors.primary,
       fontWeight: '700',
+    },
+    btnAiEntry: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.primary,
+    },
+    btnAiEntryText: {
+      color: colors.primary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    dayTypeHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      marginBottom: 12,
+    },
+    dayTypeBadgesWrap: {
+      flex: 1,
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 6,
+    },
+    dayTypeBadge: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    dayTypeBadgeWorkout: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+    },
+    dayTypeBadgeRest: {
+      backgroundColor: colors.secondaryContainer,
+      borderColor: colors.cardBorder,
+    },
+    dayTypeBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    adaptiveActivePill: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 999,
+    },
+    adaptiveActivePillText: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: colors.textMuted,
+    },
+    dayTypeConfigBtn: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    dayTypeConfigText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    modulationSummaryText: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 4,
+      fontVariant: ['tabular-nums'],
+    },
+    quickToastBanner: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+      borderWidth: 1,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      marginBottom: 14,
+      alignItems: 'center',
+    },
+    quickToastText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    adaptiveCard: {
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      padding: 16,
+      marginBottom: 18,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      gap: 10,
+    },
+    adaptiveHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    adaptiveTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    adaptiveSubtitle: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 1,
+    },
+    adaptiveStatusPill: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    adaptiveStatusReady: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+    },
+    adaptiveStatusNeutral: {
+      backgroundColor: colors.surface,
+      borderColor: colors.cardBorder,
+    },
+    adaptiveStatusText: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    adaptiveMetricsRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    adaptiveMetricBox: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    adaptiveMetricLabel: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    adaptiveMetricVal: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.text,
+      marginTop: 2,
+      fontVariant: ['tabular-nums'],
+    },
+    adaptiveNoticeText: {
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.textMuted,
+    },
+    adaptiveWarningText: {
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.secondary,
+      backgroundColor: colors.secondaryContainer,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+    },
+    adaptiveProposalBox: {
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      gap: 10,
+    },
+    adaptiveProposalText: {
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.text,
+    },
+    adaptiveActionsRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    adaptiveAcceptBtn: {
+      flex: 1,
+      backgroundColor: colors.primary,
+      borderRadius: 10,
+      paddingVertical: 9,
+      alignItems: 'center',
+    },
+    adaptiveAcceptText: {
+      color: colors.onPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    adaptiveDismissBtn: {
+      flex: 1,
+      backgroundColor: colors.card,
+      borderRadius: 10,
+      paddingVertical: 9,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+    },
+    adaptiveDismissText: {
+      color: colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    btnDisabled: {
+      opacity: 0.6,
+    },
+    adaptiveAdvancedBox: {
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      padding: 10,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      gap: 4,
+    },
+    adaptiveAdvancedLine: {
+      fontSize: 11,
+      lineHeight: 16,
+      color: colors.textMuted,
+      fontVariant: ['tabular-nums'],
+    },
+    adaptiveSimpleHint: {
+      fontSize: 11,
+      color: colors.textDim,
+    },
+    sectionTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    quickTapHint: {
+      fontSize: 11,
+      color: colors.textDim,
+    },
+    quickMealSelectorRow: {
+      flexDirection: 'row',
+      gap: 6,
+      marginBottom: 10,
+    },
+    quickMealChip: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 10,
+      paddingVertical: 6,
+      alignItems: 'center',
+    },
+    quickMealChipActive: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+    },
+    quickMealChipText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    quickMealChipTextActive: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    recentFooterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+      marginTop: 4,
+    },
+    todayMealsHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 12,
+    },
+    btnCopyYesterday: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: 999,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+    },
+    btnCopyYesterdayText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    foodRightCluster: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    searchQuickSection: {
+      marginBottom: 10,
+    },
+    searchQuickTitle: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textMuted,
+      marginBottom: 6,
+    },
+    searchQuickRow: {
+      gap: 8,
+    },
+    searchQuickChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      maxWidth: 190,
+    },
+    searchQuickChipText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.text,
+    },
+    searchStarBtn: {
+      paddingLeft: 10,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    copyModalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 12,
+    },
+    copyModalClose: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    copyEmptyText: {
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.textMuted,
+      paddingVertical: 8,
+    },
+    copyFullDayBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: colors.primary,
+      borderRadius: 14,
+      paddingVertical: 12,
+      marginBottom: 12,
+    },
+    copyFullDayBtnText: {
+      color: colors.onPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    copyMealsList: {
+      gap: 8,
+      marginTop: 4,
+    },
+    copyMealRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    copyMealRowEmpty: {
+      opacity: 0.45,
+    },
+    copyMealLabel: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    copyMealMeta: {
+      fontSize: 12,
+      color: colors.textMuted,
+      marginTop: 1,
+    },
+    copyMealAction: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primary,
     },
   });
 

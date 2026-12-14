@@ -2,6 +2,8 @@ export * from './settingsRepository';
 export * from './profileRepository';
 export * from './measurementRepository';
 export * from './foodRepository';
+export * from './favoriteFoodRepository';
+export * from './adaptiveCheckInRepository';
 export * from './exerciseRepository';
 export * from './mealSlotRepository';
 export * from './nutritionLogRepository';

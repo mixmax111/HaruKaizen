@@ -14,6 +14,7 @@ export interface TdeeEngineInput {
   fatPct?: number; // 20 - 35% (default 25)
   isPregnant?: boolean;
   isLactating?: boolean;
+  adaptiveTdeeOverride?: number | null;
   manualTargets?: {
     targetCalories?: number | null;
     targetProteinG?: number | null;
@@ -26,6 +27,8 @@ export interface TdeeEngineInput {
 export interface TdeeEngineResult {
   bmr: number | null;
   baseTdee: number | null;
+  effectiveBaseTdee?: number | null;
+  isAdaptiveTdeeActive?: boolean;
   targetCalories: number;
   targetProteinG: number;
   targetCarbsG: number;
@@ -145,6 +148,8 @@ export function calculateNutritionalTargets(input: TdeeEngineInput): TdeeEngineR
     return {
       bmr,
       baseTdee,
+      effectiveBaseTdee: baseTdee,
+      isAdaptiveTdeeActive: false,
       targetCalories: Math.round(manualKcal),
       targetProteinG: Math.round(manualProtein),
       targetCarbsG: Math.round(manualCarbs),
@@ -182,11 +187,22 @@ export function calculateNutritionalTargets(input: TdeeEngineInput): TdeeEngineR
     Math.max(PHYSIOLOGICAL_LIMITS.FAT_PCT_MIN, input.fatPct ?? PHYSIOLOGICAL_LIMITS.FAT_PCT_DEFAULT)
   );
 
-  let theoreticalTargetKcal = baseTdee!;
+  const hasValidAdaptiveTdee =
+    input.adaptiveTdeeOverride !== null &&
+    input.adaptiveTdeeOverride !== undefined &&
+    Number.isFinite(input.adaptiveTdeeOverride) &&
+    input.adaptiveTdeeOverride >= 1100 &&
+    input.adaptiveTdeeOverride <= 5500;
+
+  const effectiveBaseTdee = hasValidAdaptiveTdee
+    ? Math.round(input.adaptiveTdeeOverride!)
+    : baseTdee!;
+
+  let theoreticalTargetKcal = effectiveBaseTdee;
   if (goalType === 'CUT') {
-    theoreticalTargetKcal = Math.round(baseTdee! * (1 - deficitPct / 100));
+    theoreticalTargetKcal = Math.round(effectiveBaseTdee * (1 - deficitPct / 100));
   } else if (goalType === 'BULK') {
-    theoreticalTargetKcal = Math.round(baseTdee! * (1 + surplusPct / 100));
+    theoreticalTargetKcal = Math.round(effectiveBaseTdee * (1 + surplusPct / 100));
   }
 
   // Pavimento calorico fisiologico
@@ -260,6 +276,8 @@ export function calculateNutritionalTargets(input: TdeeEngineInput): TdeeEngineR
   return {
     bmr,
     baseTdee,
+    effectiveBaseTdee,
+    isAdaptiveTdeeActive: hasValidAdaptiveTdee,
     targetCalories: finalTargetKcal,
     targetProteinG,
     targetCarbsG,

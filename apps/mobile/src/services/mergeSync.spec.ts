@@ -2,7 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetTestStorage } from '../../test/setup';
 import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
 import { initializeDatabase, resetDatabaseForTests, type SQLiteExecutor } from '../db/client';
-import { upsertFoodItem } from '../db/repositories/foodRepository';
+import {
+  createAndRespondAdaptiveCheckIn,
+  listAdaptiveCheckIns,
+} from '../db/repositories/adaptiveCheckInRepository';
+import {
+  isFavoriteFood,
+  listFavoriteFoods,
+  toggleFavoriteFood,
+} from '../db/repositories/favoriteFoodRepository';
+import { listFoods, upsertFoodItem } from '../db/repositories/foodRepository';
 import { addMeasurement, listMeasurements } from '../db/repositories/measurementRepository';
 import { upsertMealSlot } from '../db/repositories/mealSlotRepository';
 import { createNutritionLog, listNutritionLogsByDate } from '../db/repositories/nutritionLogRepository';
@@ -267,5 +276,278 @@ describe('mergeStandaloneToCloud & Bidirectional SQLite Sync', () => {
     expect(listNutritionLogsByDate('2026-12-06', db)).toHaveLength(0);
     expect(listMeasurements(20, db)).toHaveLength(0);
     expect(getProgressMediaById(media.id, db)).toBeNull();
+  });
+
+  it('pushes targetModeSettings, TOGGLE_FAVORITE_FOOD after CREATE_FOOD_ITEM, and CREATE_ADAPTIVE_CHECKIN, and hydrates V3 pull snapshots with LWW', async () => {
+    upsertLocalProfile(
+      {
+        heightCm: 176,
+        birthDate: '1994-04-12',
+        sex: 'M',
+        lifestyleMultiplier: 1.55,
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+    updateLocalSettings(
+      {
+        goalType: 'CUT',
+        targetWeightKg: 72,
+        targetModeSettings: {
+          dayTypeCyclingEnabled: true,
+          workoutDayCalorieDeltaPct: 14,
+          restDayCalorieDeltaPct: -8,
+          carbsModulationPriority: true,
+          scheduledWorkoutDays: [1, 3, 5],
+          autoDetectFromWorkoutLogs: true,
+          activeAdaptiveTdeeKcal: 2550,
+        },
+      },
+      { syncStatus: 'LOCAL_ONLY', clientUpdatedAt: '2026-12-10T09:00:00.000Z' },
+      db,
+    );
+
+    const customFood = upsertFoodItem(
+      {
+        name: 'Fiocchi di Avena Bio',
+        calories100g: 368,
+        protein100g: 13.5,
+        carbs100g: 59,
+        fat100g: 7,
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+    const favRes = toggleFavoriteFood(
+      {
+        foodItemId: customFood.id,
+        defaultQuantityG: 80,
+        defaultMealType: 'BREAKFAST',
+        enqueueSync: false,
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+    expect(favRes.isFavorite).toBe(true);
+
+    const today = new Date();
+    for (let offset = 9; offset >= 0; offset--) {
+      const d = new Date(today.getTime() - offset * 86_400_000);
+      const dateStr = d.toISOString().split('T')[0];
+      addMeasurement(
+        {
+          recordedAt: `${dateStr}T07:30:00.000Z`,
+          weightKg: Number((74.0 - (9 - offset) * 0.07).toFixed(2)),
+          syncStatus: 'LOCAL_ONLY',
+        },
+        db,
+      );
+      createNutritionLog(
+        {
+          foodItemId: customFood.id,
+          loggedAt: `${dateStr}T08:30:00.000Z`,
+          mealType: 'BREAKFAST',
+          quantityG: 500,
+          caloriesConsumed: 1950,
+          proteinConsumed: 145,
+          carbsConsumed: 210,
+          fatConsumed: 58,
+          syncStatus: 'LOCAL_ONLY',
+        },
+        db,
+      );
+    }
+
+    const checkInRes = createAndRespondAdaptiveCheckIn('ACCEPT', 14, db, {
+      syncStatus: 'LOCAL_ONLY',
+    });
+
+    const postedBatches: any[][] = [];
+    vi.spyOn(apiClient, 'post').mockImplementation(async (url: string, body: any) => {
+      if (url === '/sync/batch') {
+        const muts = body?.mutations ?? [];
+        postedBatches.push(muts);
+        return {
+          data: {
+            data: {
+              results: muts.map((m: any) => ({
+                id: m.id,
+                status: 'SYNCED',
+                serverId: `srv-${m.id}`,
+              })),
+            },
+          },
+        } as any;
+      }
+      return { data: {} } as any;
+    });
+
+    let pullPhase = 1;
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url: string) => {
+      if (url.startsWith('/sync/pull')) {
+        if (pullPhase === 1) {
+          return {
+            data: {
+              data: {
+                serverTimestamp: '2026-12-11T10:00:00.000Z',
+                changes: {
+                  settings: {
+                    goalType: 'CUT',
+                    targetWeightKg: 71,
+                    targetModeSettings: {
+                      dayTypeCyclingEnabled: true,
+                      workoutDayCalorieDeltaPct: 16,
+                      restDayCalorieDeltaPct: -10,
+                      carbsModulationPriority: true,
+                      scheduledWorkoutDays: [1, 2, 4, 6],
+                      autoDetectFromWorkoutLogs: true,
+                      activeAdaptiveTdeeKcal: 2620,
+                    },
+                    clientUpdatedAt: '2026-12-11T09:50:00.000Z',
+                  },
+                  foodItems: [
+                    {
+                      id: 'srv-food-pull-1',
+                      source: 'CUSTOM',
+                      name: 'Yogurt Greco Pull',
+                      calories100g: 59,
+                      protein100g: 10.3,
+                      carbs100g: 3.6,
+                      fat100g: 0.4,
+                    },
+                  ],
+                  favoriteFoods: [
+                    {
+                      id: 'srv-fav-pull-1',
+                      clientSideId: 'fav-pull-csid-1',
+                      foodItemId: 'srv-food-pull-1',
+                      defaultQuantityG: 200,
+                      defaultMealType: 'SNACK',
+                      pinnedOrder: 1,
+                    },
+                  ],
+                  adaptiveCheckIns: [
+                    {
+                      id: 'srv-checkin-pull-1',
+                      clientSideId: 'checkin-pull-csid-1',
+                      windowStart: '2026-11-27',
+                      windowEnd: '2026-12-11',
+                      weighInCount: 8,
+                      nutritionDayCount: 10,
+                      trendWeightStartKg: 74.2,
+                      trendWeightEndKg: 73.5,
+                      avgDailyIntakeKcal: 2050,
+                      priorTdeeKcal: 2550,
+                      estimatedTdeeKcal: 2620,
+                      confidence: 'HIGH',
+                      previousTargetKcal: 2050,
+                      proposedTargetKcal: 2120,
+                      proposedProteinG: 160,
+                      proposedCarbsG: 230,
+                      proposedFatG: 62,
+                      decision: 'ACCEPT',
+                      rationale: 'Trend settimanale allineato dal server.',
+                      respondedAt: '2026-12-11T09:45:00.000Z',
+                    },
+                  ],
+                  measurements: [],
+                  workoutPlans: [],
+                  workoutLogs: [],
+                  mealSlots: [],
+                  recipes: [],
+                  nutritionLogs: [],
+                  progressMedia: [],
+                },
+              },
+            },
+          } as any;
+        }
+
+        // Phase 2: older server settings should NOT overwrite newer local PENDING targetModeSettings
+        return {
+          data: {
+            data: {
+              serverTimestamp: '2026-12-12T10:00:00.000Z',
+              changes: {
+                settings: {
+                  goalType: 'BULK',
+                  targetModeSettings: {
+                    dayTypeCyclingEnabled: false,
+                    workoutDayCalorieDeltaPct: 5,
+                    restDayCalorieDeltaPct: 0,
+                    carbsModulationPriority: false,
+                    scheduledWorkoutDays: [],
+                    autoDetectFromWorkoutLogs: false,
+                    activeAdaptiveTdeeKcal: 2100,
+                  },
+                  clientUpdatedAt: '2026-12-10T08:00:00.000Z',
+                },
+              },
+            },
+          },
+        } as any;
+      }
+      return { data: {} } as any;
+    });
+
+    const mergeResult = await mergeStandaloneToCloud({ db, forceFullPull: true });
+    expect(mergeResult.failed).toBe(0);
+
+    const flat = postedBatches.flat();
+    const flatTypes = flat.map((m) => m.type);
+
+    expect(flatTypes).toContain('UPDATE_SETTINGS');
+    expect(flatTypes).toContain('CREATE_FOOD_ITEM');
+    expect(flatTypes).toContain('TOGGLE_FAVORITE_FOOD');
+    expect(flatTypes).toContain('CREATE_ADAPTIVE_CHECKIN');
+
+    expect(flatTypes.indexOf('CREATE_FOOD_ITEM')).toBeLessThan(
+      flatTypes.indexOf('TOGGLE_FAVORITE_FOOD'),
+    );
+
+    const settingsMut = flat.find((m) => m.type === 'UPDATE_SETTINGS');
+    expect(settingsMut?.payload?.targetModeSettings?.dayTypeCyclingEnabled).toBe(true);
+    expect(settingsMut?.payload?.targetModeSettings?.scheduledWorkoutDays).toEqual([1, 3, 5]);
+
+    const favMut = flat.find((m) => m.type === 'TOGGLE_FAVORITE_FOOD');
+    expect(favMut?.payload?.foodItemId || favMut?.payload?.foodItemClientSideId).toBeTruthy();
+
+    // Hydrated V3 rows from phase 1 pull
+    const pulledFood = listFoods(20, db).find((f) => f.serverId === 'srv-food-pull-1');
+    expect(pulledFood).toBeDefined();
+    expect(isFavoriteFood(pulledFood!.id, db)).toBe(true);
+    expect(listFavoriteFoods(db).length).toBeGreaterThanOrEqual(2);
+    expect(listAdaptiveCheckIns(20, db).some((c) => c.serverId === 'srv-checkin-pull-1')).toBe(
+      true,
+    );
+    expect(checkInRes.checkIn.id).toBeTruthy();
+    expect(getSettings(db).targetModeSettings.activeAdaptiveTdeeKcal).toBe(2620);
+    expect(getSettings(db).targetModeSettings.scheduledWorkoutDays).toEqual([1, 2, 4, 6]);
+
+    // Phase 2: Newer local PENDING targetModeSettings must NOT be clobbered by stale server pull
+    pullPhase = 2;
+    updateLocalSettings(
+      {
+        targetModeSettings: {
+          dayTypeCyclingEnabled: true,
+          workoutDayCalorieDeltaPct: 18,
+          restDayCalorieDeltaPct: -12,
+          carbsModulationPriority: true,
+          scheduledWorkoutDays: [1, 4],
+          autoDetectFromWorkoutLogs: true,
+          activeAdaptiveTdeeKcal: 2680,
+        },
+      },
+      { syncStatus: 'PENDING', clientUpdatedAt: '2026-12-20T12:00:00.000Z' },
+      db,
+    );
+
+    useOfflineSyncStore.setState({ lastPulledAt: null });
+    await useOfflineSyncStore.getState().pullSyncChanges(db);
+    const preserved = getSettings(db);
+    expect(preserved.targetModeSettings.workoutDayCalorieDeltaPct).toBe(18);
+    expect(preserved.targetModeSettings.activeAdaptiveTdeeKcal).toBe(2680);
+    expect(preserved.targetModeSettings.scheduledWorkoutDays).toEqual([1, 4]);
+    expect(pullPhase).toBe(2);
   });
 });

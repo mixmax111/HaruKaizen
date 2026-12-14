@@ -7,6 +7,7 @@ import {
   IsPositive,
   IsIn,
   IsDateString,
+  IsObject,
   Min,
   Max,
 } from 'class-validator';
@@ -135,6 +136,10 @@ export class UpdateSettingsDto {
   @ValidateIf((_o, v) => v !== undefined)
   @IsIn(EXPERIENCE_MODE_VALUES)
   experienceMode?: ExperienceMode;
+
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsObject()
+  targetModeSettings?: Record<string, unknown>;
 
   @ValidateIf((_o, v) => v !== undefined)
   @IsDateString()

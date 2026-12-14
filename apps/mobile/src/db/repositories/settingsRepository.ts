@@ -1,8 +1,11 @@
 import {
   DEFAULT_EXPERIENCE_MODE,
+  DEFAULT_TARGET_MODE_SETTINGS,
   ExperienceMode,
   isExperienceMode,
   normalizeExperienceMode,
+  normalizeTargetModeSettings,
+  type TargetModeSettings,
 } from '@harukaizen/shared';
 import type { SQLiteExecutor } from '../client';
 import { getDatabase } from '../client';
@@ -15,6 +18,24 @@ export function isAppMode(value: unknown): value is AppMode {
 
 export function normalizeAppMode(value: unknown): AppMode {
   return isAppMode(value) ? value : 'UNBOARDED';
+}
+
+export function parseTargetModeSettings(raw: unknown): TargetModeSettings {
+  if (raw === null || raw === undefined) {
+    return normalizeTargetModeSettings(DEFAULT_TARGET_MODE_SETTINGS);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return normalizeTargetModeSettings(DEFAULT_TARGET_MODE_SETTINGS);
+    }
+    try {
+      return normalizeTargetModeSettings(JSON.parse(trimmed));
+    } catch {
+      return normalizeTargetModeSettings(DEFAULT_TARGET_MODE_SETTINGS);
+    }
+  }
+  return normalizeTargetModeSettings(raw);
 }
 
 export interface LocalSettingsRecord {
@@ -50,6 +71,7 @@ export interface LocalSettingsRecord {
   isLactating: boolean;
   aiDailyRequestLimit: number;
   hasApiKey: boolean;
+  targetModeSettings: TargetModeSettings;
   syncStatus: string;
   clientUpdatedAt: string | null;
   updatedAt: string;
@@ -88,6 +110,7 @@ interface RawSettingsRow {
   is_lactating: number;
   ai_daily_request_limit: number;
   has_api_key: number;
+  target_mode_settings_json?: string | null;
   sync_status: string;
   client_updated_at: string | null;
   updated_at: string;
@@ -127,6 +150,7 @@ function mapRow(row: RawSettingsRow): LocalSettingsRecord {
     isLactating: Boolean(row.is_lactating),
     aiDailyRequestLimit: row.ai_daily_request_limit,
     hasApiKey: Boolean(row.has_api_key),
+    targetModeSettings: parseTargetModeSettings(row.target_mode_settings_json),
     syncStatus: row.sync_status,
     clientUpdatedAt: row.client_updated_at,
     updatedAt: row.updated_at,
@@ -279,6 +303,7 @@ export interface UpdateLocalSettingsInput {
   isPregnant?: boolean;
   isLactating?: boolean;
   hasApiKey?: boolean;
+  targetModeSettings?: Partial<TargetModeSettings> | null;
 }
 
 export function updateLocalSettings(
@@ -294,6 +319,21 @@ export function updateLocalSettings(
     patch.experienceMode !== undefined
       ? normalizeExperienceMode(patch.experienceMode)
       : normalizeExperienceMode(existing.experience_mode);
+
+  const hasTargetModePatch = patch.targetModeSettings !== undefined;
+  let nextTargetModeJson: string | null = null;
+  if (hasTargetModePatch) {
+    if (patch.targetModeSettings === null) {
+      nextTargetModeJson = JSON.stringify(normalizeTargetModeSettings(null));
+    } else {
+      const currentTargetMode = parseTargetModeSettings(existing.target_mode_settings_json);
+      const merged = normalizeTargetModeSettings({
+        ...currentTargetMode,
+        ...patch.targetModeSettings,
+      });
+      nextTargetModeJson = JSON.stringify(merged);
+    }
+  }
 
   db.runSync(
     `UPDATE local_settings
@@ -322,6 +362,7 @@ export function updateLocalSettings(
          is_pregnant = CASE WHEN ? THEN ? ELSE is_pregnant END,
          is_lactating = CASE WHEN ? THEN ? ELSE is_lactating END,
          has_api_key = CASE WHEN ? THEN ? ELSE has_api_key END,
+         target_mode_settings_json = CASE WHEN ? THEN ? ELSE target_mode_settings_json END,
          sync_status = ?,
          client_updated_at = ?,
          updated_at = ?
@@ -365,6 +406,8 @@ export function updateLocalSettings(
       patch.isLactating ? 1 : 0,
       typeof patch.hasApiKey === 'boolean' ? 1 : 0,
       patch.hasApiKey ? 1 : 0,
+      hasTargetModePatch ? 1 : 0,
+      nextTargetModeJson,
       syncStatus,
       clientUpdatedAt,
       now,
@@ -399,6 +442,7 @@ export function buildSettingsSyncPayload(settings: LocalSettingsRecord): Record<
     burnedCalorieRecoveryPct: settings.burnedCalorieRecoveryPct,
     isPregnant: settings.isPregnant,
     isLactating: settings.isLactating,
+    targetModeSettings: settings.targetModeSettings,
     clientUpdatedAt: settings.clientUpdatedAt || settings.updatedAt,
   };
 
@@ -478,6 +522,15 @@ export function upsertSettingsFromServer(
     ? settings.experienceMode
     : normalizeExperienceMode(existing.experience_mode);
 
+  const rawIncomingTargetMode =
+    settings.targetModeSettings !== undefined
+      ? settings.targetModeSettings
+      : settings.target_mode_settings;
+  const hasIncomingTargetMode = rawIncomingTargetMode !== undefined;
+  const incomingTargetModeJson = hasIncomingTargetMode
+    ? JSON.stringify(parseTargetModeSettings(rawIncomingTargetMode))
+    : null;
+
   db.runSync(
     `UPDATE local_settings
      SET user_id = COALESCE(?, user_id),
@@ -507,6 +560,7 @@ export function upsertSettingsFromServer(
          is_lactating = CASE WHEN ? THEN ? ELSE is_lactating END,
          ai_daily_request_limit = COALESCE(?, ai_daily_request_limit),
          has_api_key = CASE WHEN ? THEN ? ELSE has_api_key END,
+         target_mode_settings_json = CASE WHEN ? THEN ? ELSE target_mode_settings_json END,
          sync_status = 'SYNCED',
          client_updated_at = COALESCE(?, client_updated_at),
          updated_at = ?
@@ -550,6 +604,8 @@ export function upsertSettingsFromServer(
       isFiniteNumber(settings.aiDailyRequestLimit) ? Math.trunc(settings.aiDailyRequestLimit) : null,
       typeof settings.hasApiKey === 'boolean' ? 1 : 0,
       settings.hasApiKey ? 1 : 0,
+      hasIncomingTargetMode ? 1 : 0,
+      incomingTargetModeJson,
       incomingClientUpdatedAt,
       now,
       existing.id,

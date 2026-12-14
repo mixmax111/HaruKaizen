@@ -31,6 +31,12 @@ describe('UsersService', () => {
       foodItem: {
         findMany: vi.fn().mockResolvedValue([]),
       },
+      userFavoriteFood: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      adaptiveTdeeCheckIn: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
       workoutPlan: {
         findMany: vi.fn().mockResolvedValue([]),
       },
@@ -64,6 +70,7 @@ describe('UsersService', () => {
         userSettings: {
           select: expect.objectContaining({
             experienceMode: true,
+            targetModeSettings: true,
           }),
         },
       },
@@ -72,7 +79,7 @@ describe('UsersService', () => {
     expect(result.userSettings?.experienceMode).toBe(ExperienceMode.SIMPLE);
   });
 
-  it('exportData explicitly selects experienceMode in userSettings projection', async () => {
+  it('exportData explicitly selects experienceMode and includes favoriteFoods & adaptiveCheckIns', async () => {
     // First call from verifyPasswordOrThrow (no passwordHash => OAuth/local skip)
     mockPrisma.user.findUnique
       .mockResolvedValueOnce({ passwordHash: null, authProvider: 'google' })
@@ -86,7 +93,14 @@ describe('UsersService', () => {
       locale: 'it-IT',
       experienceMode: ExperienceMode.ADVANCED,
       isDarkMode: false,
+      targetModeSettings: { dayTypeCyclingEnabled: true },
     });
+    mockPrisma.userFavoriteFood.findMany.mockResolvedValueOnce([
+      { id: 'fav-1', foodItemId: 'food-1' },
+    ]);
+    mockPrisma.adaptiveTdeeCheckIn.findMany.mockResolvedValueOnce([
+      { id: 'chk-1', estimatedTdeeKcal: 2550, decision: 'ACCEPTED' },
+    ]);
 
     const exported = await service.exportData('user-1');
 
@@ -94,8 +108,11 @@ describe('UsersService', () => {
       where: { userId: 'user-1' },
       select: expect.objectContaining({
         experienceMode: true,
+        targetModeSettings: true,
       }),
     });
     expect(exported.settings?.experienceMode).toBe(ExperienceMode.ADVANCED);
+    expect(exported.favoriteFoods).toHaveLength(1);
+    expect(exported.adaptiveCheckIns).toHaveLength(1);
   });
 });

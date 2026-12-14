@@ -26,6 +26,9 @@ import { RecipesService } from './recipes/recipes.service.js';
 import { AiNutritionController } from './ai/ai-nutrition.controller.js';
 import { AiNutritionService } from './ai/ai-nutrition.service.js';
 
+import { AdaptiveTdeeController } from './tdee/adaptive-tdee.controller.js';
+import { AdaptiveTdeeService } from './tdee/adaptive-tdee.service.js';
+
 @Module({
   imports: [
     CryptoModule,
@@ -49,6 +52,7 @@ import { AiNutritionService } from './ai/ai-nutrition.service.js';
     MealSlotsController,
     RecipesController,
     AiNutritionController,
+    AdaptiveTdeeController,
   ],
   providers: [
     FoodService,
@@ -60,6 +64,7 @@ import { AiNutritionService } from './ai/ai-nutrition.service.js';
     MealSlotsService,
     RecipesService,
     AiNutritionService,
+    AdaptiveTdeeService,
   ],
   exports: [
     FoodService,
@@ -71,6 +76,7 @@ import { AiNutritionService } from './ai/ai-nutrition.service.js';
     MealSlotsService,
     RecipesService,
     AiNutritionService,
+    AdaptiveTdeeService,
   ],
 })
 export class NutritionModule {}

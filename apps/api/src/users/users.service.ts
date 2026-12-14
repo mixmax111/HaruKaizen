@@ -41,6 +41,7 @@ export class UsersService {
             isLactating: true,
             aiDailyRequestLimit: true,
             experienceMode: true,
+            targetModeSettings: true,
           },
         },
       },
@@ -123,6 +124,8 @@ export class UsersService {
       mealSlots,
       recipes,
       ownedFoodItems,
+      favoriteFoods,
+      adaptiveCheckIns,
       workoutPlans,
       workoutLogs,
       documents,
@@ -166,6 +169,7 @@ export class UsersService {
           isDarkMode: true,
           coachTone: true,
           experienceMode: true,
+          targetModeSettings: true,
         },
       }),
       this.prisma.measurement.findMany({
@@ -187,6 +191,15 @@ export class UsersService {
       }),
       this.prisma.foodItem.findMany({
         where: { userId, deletedAt: null },
+      }),
+      this.prisma.userFavoriteFood.findMany({
+        where: { userId, deletedAt: null },
+        include: { foodItem: true },
+        orderBy: [{ pinnedOrder: 'asc' }, { updatedAt: 'desc' }],
+      }),
+      this.prisma.adaptiveTdeeCheckIn.findMany({
+        where: { userId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
       }),
       this.prisma.workoutPlan.findMany({
         where: { userId, deletedAt: null },
@@ -222,6 +235,8 @@ export class UsersService {
       mealSlots,
       recipes,
       ownedFoodItems,
+      favoriteFoods,
+      adaptiveCheckIns,
       workoutPlans,
       workoutLogs,
       documents,
@@ -236,8 +251,10 @@ export class UsersService {
     await this.verifyPasswordOrThrow(userId, confirmPassword);
 
     await this.prisma.$transaction(async (tx) => {
-      // 1. NutritionLogs
+      // 1. NutritionLogs & UserFavoriteFoods & AdaptiveTdeeCheckIns
       await tx.nutritionLog.deleteMany({ where: { userId } });
+      await tx.userFavoriteFood.deleteMany({ where: { userId } });
+      await tx.adaptiveTdeeCheckIn.deleteMany({ where: { userId } });
 
       // 2. RecipeIngredients e Recipes
       await tx.recipeIngredient.deleteMany({ where: { recipe: { userId } } });

@@ -34,6 +34,19 @@ import {
   upsertFoodItemFromServer,
 } from '../db/repositories/foodRepository';
 import {
+  buildFavoriteFoodSyncPayload,
+  listUnsyncedFavoriteFoods,
+  markFavoriteFoodSynced,
+  resolveFavoriteFoodSyncPayload,
+  upsertFavoriteFoodFromServer,
+} from '../db/repositories/favoriteFoodRepository';
+import {
+  buildAdaptiveCheckInSyncPayload,
+  listUnsyncedAdaptiveCheckIns,
+  markAdaptiveCheckInSynced,
+  upsertAdaptiveCheckInFromServer,
+} from '../db/repositories/adaptiveCheckInRepository';
+import {
   listUnsyncedRecipes,
   markRecipeSynced,
   upsertRecipeFromServer,
@@ -142,6 +155,9 @@ function applySingleWinnerToSqlite(
     case 'CREATE_FOOD_ITEM':
       upsertFoodItemFromServer(winner, db);
       break;
+    case 'TOGGLE_FAVORITE_FOOD':
+      upsertFavoriteFoodFromServer(winner, db);
+      break;
     case 'CREATE_RECIPE':
       upsertRecipeFromServer(winner, db);
       break;
@@ -157,6 +173,9 @@ function applySingleWinnerToSqlite(
       break;
     case 'CREATE_MEASUREMENT':
       upsertMeasurementFromServer(winner, db);
+      break;
+    case 'CREATE_ADAPTIVE_CHECKIN':
+      upsertAdaptiveCheckInFromServer(winner, db);
       break;
     default:
       break;
@@ -175,6 +194,8 @@ export type OfflineMutationType =
   | 'CREATE_MEAL_SLOT'
   | 'CREATE_FOOD_ITEM'
   | 'CREATE_RECIPE'
+  | 'TOGGLE_FAVORITE_FOOD'
+  | 'CREATE_ADAPTIVE_CHECKIN'
   | 'DELETE_RECORD';
 
 export interface OfflineMutation {
@@ -210,6 +231,8 @@ export interface PulledSnapshot {
   settings: Record<string, any> | null;
   userProfile?: Record<string, any> | null;
   progressMedia?: any[];
+  favoriteFoods?: any[];
+  adaptiveCheckIns?: any[];
 }
 
 export interface PullSyncChangesPayload {
@@ -223,6 +246,8 @@ export interface PullSyncChangesPayload {
   settings?: Record<string, any> | null;
   userProfile?: Record<string, any> | null;
   progressMedia?: any[];
+  favoriteFoods?: any[];
+  adaptiveCheckIns?: any[];
 }
 
 export interface PullSyncResponse {
@@ -283,6 +308,7 @@ export function getMutationOrderWeight(type: OfflineMutationType): number {
     case 'CREATE_FOOD_ITEM':
       return 1;
     case 'CREATE_RECIPE':
+    case 'TOGGLE_FAVORITE_FOOD':
       return 2;
     case 'CREATE_NUTRITION_LOG':
       return 3;
@@ -294,10 +320,12 @@ export function getMutationOrderWeight(type: OfflineMutationType): number {
     case 'CREATE_MEASUREMENT':
     case 'CREATE_DOCUMENT_TEXT':
       return 6;
-    case 'DELETE_RECORD':
+    case 'CREATE_ADAPTIVE_CHECKIN':
       return 7;
-    default:
+    case 'DELETE_RECORD':
       return 8;
+    default:
+      return 9;
   }
 }
 
@@ -335,6 +363,9 @@ function markLocalEntitySyncedByMutation(
     case 'CREATE_FOOD_ITEM':
       markFoodSynced(cid, serverId ?? null, db);
       break;
+    case 'TOGGLE_FAVORITE_FOOD':
+      markFavoriteFoodSynced(cid, serverId ?? null, db);
+      break;
     case 'CREATE_RECIPE':
       markRecipeSynced(cid, serverId ?? null, db);
       break;
@@ -350,6 +381,9 @@ function markLocalEntitySyncedByMutation(
       break;
     case 'CREATE_MEASUREMENT':
       markMeasurementSynced(cid, serverId ?? null, db);
+      break;
+    case 'CREATE_ADAPTIVE_CHECKIN':
+      markAdaptiveCheckInSynced(cid, serverId ?? null, db);
       break;
     default:
       break;
@@ -387,6 +421,19 @@ function hydratePulledChangesToSqlite(
       }
     }
 
+    if (Array.isArray(changes.favoriteFoods)) {
+      for (const fav of changes.favoriteFoods) {
+        const res = upsertFavoriteFoodFromServer(fav, db);
+        if (fav && typeof fav === 'object') {
+          if (fav.deletedAt !== null && fav.deletedAt !== undefined) {
+            extraDeleted++;
+          } else if (res) {
+            extraUpdated++;
+          }
+        }
+      }
+    }
+
     if (Array.isArray(changes.recipes)) {
       for (const recipe of changes.recipes) {
         upsertRecipeFromServer(recipe, db);
@@ -414,6 +461,19 @@ function hydratePulledChangesToSqlite(
     if (Array.isArray(changes.measurements)) {
       for (const measurement of changes.measurements) {
         upsertMeasurementFromServer(measurement, db);
+      }
+    }
+
+    if (Array.isArray(changes.adaptiveCheckIns)) {
+      for (const checkIn of changes.adaptiveCheckIns) {
+        const res = upsertAdaptiveCheckInFromServer(checkIn, db);
+        if (checkIn && typeof checkIn === 'object') {
+          if (checkIn.deletedAt !== null && checkIn.deletedAt !== undefined) {
+            extraDeleted++;
+          } else if (res) {
+            extraUpdated++;
+          }
+        }
       }
     }
 
@@ -671,7 +731,10 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           id: m.id,
           type: m.type,
           timestamp: m.payload?.clientUpdatedAt || m.timestamp,
-          payload: m.payload,
+          payload:
+            m.type === 'TOGGLE_FAVORITE_FOOD' && db
+              ? resolveFavoriteFoodSyncPayload(m.payload, db)
+              : m.payload,
         }));
 
         const res = await apiClient.post('/sync/batch', { mutations: payloadMutations });
@@ -856,6 +919,16 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           changes.progressMedia || [],
           isInitialPull,
         );
+        const favoriteFoodsRes = mergeSnapshotCollection(
+          prev.favoriteFoods || [],
+          changes.favoriteFoods || [],
+          isInitialPull,
+        );
+        const adaptiveCheckInsRes = mergeSnapshotCollection(
+          prev.adaptiveCheckIns || [],
+          changes.adaptiveCheckIns || [],
+          isInitialPull,
+        );
 
         let nextSettings = isInitialPull ? null : prev.settings;
         if (changes.settings !== undefined) {
@@ -895,7 +968,9 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           foodItemsRes.updated +
           recipesRes.updated +
           nutritionLogsRes.updated +
-          progressMediaRes.updated;
+          progressMediaRes.updated +
+          favoriteFoodsRes.updated +
+          adaptiveCheckInsRes.updated;
 
         totalDeleted +=
           measurementsRes.deleted +
@@ -905,7 +980,9 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           foodItemsRes.deleted +
           recipesRes.deleted +
           nutritionLogsRes.deleted +
-          progressMediaRes.deleted;
+          progressMediaRes.deleted +
+          favoriteFoodsRes.deleted +
+          adaptiveCheckInsRes.deleted;
 
         nextSnapshot = {
           measurements: measurementsRes.items,
@@ -918,6 +995,10 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           settings: nextSettings,
           ...(nextProfile !== null && nextProfile !== undefined ? { userProfile: nextProfile } : {}),
           ...(progressMediaRes.items.length > 0 ? { progressMedia: progressMediaRes.items } : {}),
+          ...(favoriteFoodsRes.items.length > 0 ? { favoriteFoods: favoriteFoodsRes.items } : {}),
+          ...(adaptiveCheckInsRes.items.length > 0
+            ? { adaptiveCheckIns: adaptiveCheckInsRes.items }
+            : {}),
         };
 
         return {
@@ -1294,6 +1375,24 @@ export async function mergeStandaloneToCloud(
       );
     }
 
+    for (const fav of listUnsyncedFavoriteFoods(db)) {
+      const cid = fav.clientSideId || fav.id;
+      await enqueueIfPresent(
+        'TOGGLE_FAVORITE_FOOD',
+        buildFavoriteFoodSyncPayload(fav, db),
+        cid,
+      );
+    }
+
+    for (const checkIn of listUnsyncedAdaptiveCheckIns(db)) {
+      const cid = checkIn.clientSideId || checkIn.id;
+      await enqueueIfPresent(
+        'CREATE_ADAPTIVE_CHECKIN',
+        buildAdaptiveCheckInSyncPayload(checkIn),
+        cid,
+      );
+    }
+
     for (const measurement of listUnsyncedMeasurements(db)) {
       const cid = measurement.clientSideId || measurement.id;
       if (measurement.deletedAt && measurement.serverId) {
@@ -1356,6 +1455,8 @@ export async function clearUserOwnedLocalData(dbOverride?: SQLiteExecutor): Prom
   if (db) {
     db.withTransactionSync(() => {
       db.runSync(`DELETE FROM local_progress_media`);
+      db.runSync(`DELETE FROM local_adaptive_check_ins`);
+      db.runSync(`DELETE FROM local_favorite_foods`);
       db.runSync(`DELETE FROM local_workout_log_sets`);
       db.runSync(`DELETE FROM local_workout_log_exercises`);
       db.runSync(`DELETE FROM local_workout_logs`);
@@ -1376,6 +1477,7 @@ export async function clearUserOwnedLocalData(dbOverride?: SQLiteExecutor): Prom
          SET paired_user_id = NULL,
              paired_email = NULL,
              user_id = NULL,
+             target_mode_settings_json = NULL,
              sync_status = 'LOCAL_ONLY',
              client_updated_at = NULL`,
       );
