@@ -1,20 +1,37 @@
-import type {
-  AdaptiveCheckInProposal,
-  AdaptiveCheckInStatus,
-  AdaptiveConfidence,
-  DayType,
-  DayTypeSource,
-  TargetModeSettings,
-  WeightTrendPoint,
-  WeightTrendResult,
+import {
+  CREA_CATALOG_ATTRIBUTION,
+  HYDRATION_LIMITS,
+  HYDRATION_QUICK_PRESETS_ML,
+  type AdaptiveCheckInProposal,
+  type AdaptiveCheckInStatus,
+  type AdaptiveConfidence,
+  type DailyHydrationSummary,
+  type DailyMicronutrientItemSummary,
+  type DailyMicronutrientSummary,
+  type DayType,
+  type DayTypeSource,
+  type MicronutrientMap,
+  type TargetModeSettings,
+  type WeightTrendPoint,
+  type WeightTrendResult,
 } from '@harukaizen/shared';
+
+export {
+  CREA_CATALOG_ATTRIBUTION,
+  HYDRATION_LIMITS,
+  HYDRATION_QUICK_PRESETS_ML,
+};
 
 export type {
   AdaptiveCheckInProposal,
   AdaptiveCheckInStatus,
   AdaptiveConfidence,
+  DailyHydrationSummary,
+  DailyMicronutrientItemSummary,
+  DailyMicronutrientSummary,
   DayType,
   DayTypeSource,
+  MicronutrientMap,
   TargetModeSettings,
   WeightTrendPoint,
   WeightTrendResult,
@@ -26,9 +43,11 @@ export interface FoodSearchItem {
   name: string;
   brand?: string | null;
   source?: string;
+  externalId?: string | null;
   isUserEdited?: boolean;
   basedOnId?: string | null;
   servingSizeG?: number | null;
+  micronutrients?: MicronutrientMap | null;
   isFavorite?: boolean;
   calories100g?: number;
   kcalPer100g?: number;
@@ -205,6 +224,19 @@ export interface NutritionSummaryTargets {
   activeAdaptiveTdeeKcal?: number | null;
 }
 
+export interface HydrationLogEntry {
+  id: string;
+  amountMl: number;
+  loggedAt: string;
+  notes?: string | null;
+  createdAt?: string;
+}
+
+export interface NutritionSummaryHydration extends DailyHydrationSummary {
+  customTargetMl?: number | null;
+  entries: HydrationLogEntry[];
+}
+
 export interface NutritionSummaryData {
   date?: string;
   consumed: {
@@ -237,6 +269,8 @@ export interface NutritionSummaryData {
     itemsWithFiberCount: number;
     totalItemsCount: number;
   };
+  hydration?: NutritionSummaryHydration;
+  micronutrients?: DailyMicronutrientSummary;
   mealSlots?: MealSlotSummary[];
   unassignedLogs?: NutritionLogEntry[];
 }

@@ -2,6 +2,7 @@ import {
   DEFAULT_EXPERIENCE_MODE,
   DEFAULT_TARGET_MODE_SETTINGS,
   ExperienceMode,
+  HYDRATION_LIMITS,
   isExperienceMode,
   normalizeExperienceMode,
   normalizeTargetModeSettings,
@@ -18,6 +19,23 @@ export function isAppMode(value: unknown): value is AppMode {
 
 export function normalizeAppMode(value: unknown): AppMode {
   return isAppMode(value) ? value : 'UNBOARDED';
+}
+
+export function normalizeDailyWaterTargetMl(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  if (typeof value === 'boolean' || Array.isArray(value)) {
+    return null;
+  }
+  const numeric = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+  return Math.min(
+    HYDRATION_LIMITS.MAX_TARGET_ML,
+    Math.max(HYDRATION_LIMITS.MIN_TARGET_ML, Math.round(numeric)),
+  );
 }
 
 export function parseTargetModeSettings(raw: unknown): TargetModeSettings {
@@ -60,6 +78,7 @@ export interface LocalSettingsRecord {
   targetCarbsG: number | null;
   targetFatG: number | null;
   targetFiberG: number | null;
+  dailyWaterTargetMl: number | null;
   goalType: string;
   deficitPct: number;
   surplusPct: number;
@@ -99,6 +118,7 @@ interface RawSettingsRow {
   target_carbs_g: number | null;
   target_fat_g: number | null;
   target_fiber_g: number | null;
+  daily_water_target_ml?: number | null;
   goal_type: string;
   deficit_pct: number;
   surplus_pct: number;
@@ -139,6 +159,7 @@ function mapRow(row: RawSettingsRow): LocalSettingsRecord {
     targetCarbsG: row.target_carbs_g,
     targetFatG: row.target_fat_g,
     targetFiberG: row.target_fiber_g,
+    dailyWaterTargetMl: normalizeDailyWaterTargetMl(row.daily_water_target_ml),
     goalType: row.goal_type,
     deficitPct: row.deficit_pct,
     surplusPct: row.surplus_pct,
@@ -293,6 +314,7 @@ export interface UpdateLocalSettingsInput {
   targetCarbsG?: number | null;
   targetFatG?: number | null;
   targetFiberG?: number | null;
+  dailyWaterTargetMl?: number | null;
   goalType?: 'CUT' | 'MAINTENANCE' | 'BULK' | string;
   deficitPct?: number;
   surplusPct?: number;
@@ -352,6 +374,7 @@ export function updateLocalSettings(
          target_carbs_g = CASE WHEN ? THEN ? ELSE target_carbs_g END,
          target_fat_g = CASE WHEN ? THEN ? ELSE target_fat_g END,
          target_fiber_g = CASE WHEN ? THEN ? ELSE target_fiber_g END,
+         daily_water_target_ml = CASE WHEN ? THEN ? ELSE daily_water_target_ml END,
          goal_type = COALESCE(?, goal_type),
          deficit_pct = COALESCE(?, deficit_pct),
          surplus_pct = COALESCE(?, surplus_pct),
@@ -393,6 +416,8 @@ export function updateLocalSettings(
       isFiniteNumber(patch.targetFatG) ? patch.targetFatG : null,
       patch.targetFiberG !== undefined ? 1 : 0,
       isFiniteNumber(patch.targetFiberG) ? patch.targetFiberG : null,
+      patch.dailyWaterTargetMl !== undefined ? 1 : 0,
+      normalizeDailyWaterTargetMl(patch.dailyWaterTargetMl),
       typeof patch.goalType === 'string' ? patch.goalType : null,
       isFiniteNumber(patch.deficitPct) ? patch.deficitPct : null,
       isFiniteNumber(patch.surplusPct) ? patch.surplusPct : null,
@@ -443,6 +468,7 @@ export function buildSettingsSyncPayload(settings: LocalSettingsRecord): Record<
     isPregnant: settings.isPregnant,
     isLactating: settings.isLactating,
     targetModeSettings: settings.targetModeSettings,
+    dailyWaterTargetMl: settings.dailyWaterTargetMl,
     clientUpdatedAt: settings.clientUpdatedAt || settings.updatedAt,
   };
 
@@ -458,6 +484,8 @@ export function buildSettingsSyncPayload(settings: LocalSettingsRecord): Record<
 
   return payload;
 }
+
+export const toServerSettingsPayload = buildSettingsSyncPayload;
 
 export function markSettingsSynced(
   clientUpdatedAt?: string | null,
@@ -531,6 +559,15 @@ export function upsertSettingsFromServer(
     ? JSON.stringify(parseTargetModeSettings(rawIncomingTargetMode))
     : null;
 
+  const rawIncomingWaterTarget =
+    settings.dailyWaterTargetMl !== undefined
+      ? settings.dailyWaterTargetMl
+      : settings.daily_water_target_ml;
+  const hasIncomingWaterTarget = rawIncomingWaterTarget !== undefined;
+  const incomingWaterTargetMl = hasIncomingWaterTarget
+    ? normalizeDailyWaterTargetMl(rawIncomingWaterTarget)
+    : null;
+
   db.runSync(
     `UPDATE local_settings
      SET user_id = COALESCE(?, user_id),
@@ -549,6 +586,7 @@ export function upsertSettingsFromServer(
          target_carbs_g = CASE WHEN ? THEN ? ELSE target_carbs_g END,
          target_fat_g = CASE WHEN ? THEN ? ELSE target_fat_g END,
          target_fiber_g = CASE WHEN ? THEN ? ELSE target_fiber_g END,
+         daily_water_target_ml = CASE WHEN ? THEN ? ELSE daily_water_target_ml END,
          goal_type = COALESCE(?, goal_type),
          deficit_pct = COALESCE(?, deficit_pct),
          surplus_pct = COALESCE(?, surplus_pct),
@@ -590,6 +628,8 @@ export function upsertSettingsFromServer(
       isFiniteNumber(settings.targetFatG) ? settings.targetFatG : null,
       settings.targetFiberG !== undefined ? 1 : 0,
       isFiniteNumber(settings.targetFiberG) ? settings.targetFiberG : null,
+      hasIncomingWaterTarget ? 1 : 0,
+      incomingWaterTargetMl,
       typeof settings.goalType === 'string' ? settings.goalType : null,
       isFiniteNumber(settings.deficitPct) ? settings.deficitPct : null,
       isFiniteNumber(settings.surplusPct) ? settings.surplusPct : null,

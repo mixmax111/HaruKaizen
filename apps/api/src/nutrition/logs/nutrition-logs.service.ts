@@ -1,15 +1,22 @@
 import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateNutritionLogDto } from './dto/create-nutrition-log.dto.js';
 import { CopyDayDto, CopyMealDto, UpsertFavoriteFoodDto } from './dto/fast-log.dto.js';
 import {
-  calculateNutritionalTargets,
+  aggregateDailyMicronutrients,
   calculateDailyCalorieBalance,
   calculateDailyFiberSummary,
+  calculateDailyHydrationSummary,
+  calculateHydrationTargetMl,
+  calculateNutritionalTargets,
+  normalizeMicronutrients,
   normalizeTargetModeSettings,
   resolveDayType,
   applyDayTypeTargetModulation,
+  scaleMicronutrientsForGrams,
+  type MicronutrientMap,
 } from '@harukaizen/shared';
 
 @Injectable()
@@ -63,6 +70,14 @@ export class NutritionLogsService {
       }
     }
 
+    const normalizedExplicitMicros =
+      dto.micronutrientsConsumed !== undefined
+        ? normalizeMicronutrients(dto.micronutrientsConsumed)
+        : null;
+    const hasNonEmptyExplicitMicros =
+      normalizedExplicitMicros !== null &&
+      Object.keys(normalizedExplicitMicros).length > 0;
+
     // Idempotenza offline via clientSideId
     if (dto.clientSideId) {
       const existing = await this.prisma.nutritionLog.findUnique({
@@ -79,6 +94,26 @@ export class NutritionLogsService {
           return { status: 'REJECTED_STALE', winner: existing };
         }
 
+        const nextQuantityG = dto.quantityG ?? existing.quantityG;
+        let updateMicronutrients:
+          | Prisma.InputJsonValue
+          | Prisma.NullableJsonNullValueInput
+          | undefined;
+
+        if (hasNonEmptyExplicitMicros) {
+          updateMicronutrients = normalizedExplicitMicros as Prisma.InputJsonValue;
+        } else if (dto.micronutrientsConsumed !== undefined) {
+          updateMicronutrients = Prisma.DbNull;
+        } else if (entryType === 'FOOD_ITEM' && resolvedFood) {
+          const scaled = scaleMicronutrientsForGrams(
+            normalizeMicronutrients(resolvedFood.micronutrients),
+            nextQuantityG,
+          );
+          updateMicronutrients = scaled
+            ? (scaled as Prisma.InputJsonValue)
+            : Prisma.DbNull;
+        }
+
         const updated = await this.prisma.nutritionLog.update({
           where: { id: existing.id },
           data: {
@@ -87,12 +122,15 @@ export class NutritionLogsService {
             recipeId: dto.recipeId ?? existing.recipeId,
             customFoodName: dto.customFoodName ?? existing.customFoodName,
             recipeNameSnapshot: dto.recipeNameSnapshot ?? existing.recipeNameSnapshot,
-            quantityG: dto.quantityG ?? existing.quantityG,
+            quantityG: nextQuantityG,
             caloriesConsumed: dto.caloriesConsumed ?? existing.caloriesConsumed,
             proteinConsumed: dto.proteinConsumed ?? existing.proteinConsumed,
             carbsConsumed: dto.carbsConsumed ?? existing.carbsConsumed,
             fatConsumed: dto.fatConsumed ?? existing.fatConsumed,
             fiberConsumed: dto.fiberConsumed !== undefined ? dto.fiberConsumed : existing.fiberConsumed,
+            ...(updateMicronutrients !== undefined && {
+              micronutrientsConsumed: updateMicronutrients,
+            }),
             loggedAt: new Date(dto.loggedAt),
             deletedAt: null,
             clientUpdatedAt: safeTime,
@@ -109,6 +147,7 @@ export class NutritionLogsService {
     let fiber: number | null = dto.fiberConsumed ?? null;
     let quantityG = dto.quantityG ?? 100;
     let customFoodName = dto.customFoodName;
+    let micronutrientsConsumed: MicronutrientMap | null = null;
 
     if (entryType === 'FOOD_ITEM' && resolvedFood) {
       const food = resolvedFood;
@@ -123,15 +162,28 @@ export class NutritionLogsService {
         ? Math.round(food.fiber100g * ratio * 10) / 10
         : null;
       customFoodName = customFoodName || food.name;
+
+      micronutrientsConsumed = hasNonEmptyExplicitMicros
+        ? normalizedExplicitMicros
+        : scaleMicronutrientsForGrams(
+            normalizeMicronutrients(food.micronutrients),
+            quantityG,
+          );
     } else if (entryType === 'QUICK_ADD') {
       if (calories === undefined || calories === null) {
         throw new BadRequestException('Per una registrazione rapida (Quick Add) le calorie sono obbligatorie.');
       }
       customFoodName = customFoodName?.trim() || 'Registrazione Rapida';
       quantityG = quantityG || 1;
+      if (hasNonEmptyExplicitMicros) {
+        micronutrientsConsumed = normalizedExplicitMicros;
+      }
     } else if (entryType === 'RECIPE') {
       if (!dto.recipeId && !customFoodName) {
         throw new BadRequestException('Specificare recipeId o il nome della ricetta.');
+      }
+      if (hasNonEmptyExplicitMicros) {
+        micronutrientsConsumed = normalizedExplicitMicros;
       }
     }
 
@@ -153,6 +205,9 @@ export class NutritionLogsService {
         carbsConsumed: carbs ?? 0,
         fatConsumed: fat ?? 0,
         fiberConsumed: fiber,
+        ...(micronutrientsConsumed !== null && {
+          micronutrientsConsumed: micronutrientsConsumed as Prisma.InputJsonValue,
+        }),
         clientUpdatedAt: safeTime,
       },
       include: { foodItem: true, mealSlot: true, recipe: true },
@@ -226,41 +281,56 @@ export class NutritionLogsService {
       totalEntries: logs.length,
     };
 
-    // 3. Calcolo calorie bruciate dai workout del giorno
+    // 3. Calcolo calorie bruciate e durata dai workout del giorno
     const workoutLogs = await this.prisma.workoutLog.findMany({
       where: {
         userId,
         deletedAt: null,
         date: { gte: start, lte: end },
       },
-      select: { caloriesBurned: true, manualCaloriesBurned: true },
+      select: { caloriesBurned: true, manualCaloriesBurned: true, durationMinutes: true },
     });
 
     let burnedCalories = 0;
+    let workoutMinutesToday = 0;
     for (const w of workoutLogs) {
       // Priorità a manualCaloriesBurned se presente, altrimenti caloriesBurned
       const burned = w.manualCaloriesBurned ?? w.caloriesBurned ?? 0;
       burnedCalories += burned;
+      workoutMinutesToday += Math.max(0, Number(w.durationMinutes) || 0);
     }
     burnedCalories = Math.round(burnedCalories);
 
-    // 4. Profilo utente, impostazioni e misurazione storica
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        userSettings: true,
-        measurements: {
-          where: {
-            deletedAt: null,
-            recordedAt: { lte: end },
+    // 4. Profilo utente, impostazioni, misurazione storica e idratazione giornaliera
+    const [user, hydrationEntries] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        include: {
+          userSettings: true,
+          measurements: {
+            where: {
+              deletedAt: null,
+              recordedAt: { lte: end },
+            },
+            orderBy: { recordedAt: 'desc' },
+            take: 1,
           },
-          orderBy: { recordedAt: 'desc' },
-          take: 1,
         },
-      },
-    });
+      }),
+      this.prisma.hydrationLog
+        ? this.prisma.hydrationLog.findMany({
+            where: {
+              userId,
+              deletedAt: null,
+              loggedAt: { gte: start, lte: end },
+            },
+            orderBy: { loggedAt: 'asc' },
+          })
+        : Promise.resolve([]),
+    ]);
 
-    const latestWeight = user?.measurements?.[0]?.weightKg ?? 75;
+    const rawWeightKg = user?.measurements?.[0]?.weightKg ?? null;
+    const latestWeight = rawWeightKg ?? 75;
     const settings = user?.userSettings;
     const targetModeSettings = normalizeTargetModeSettings(
       settings?.targetModeSettings,
@@ -316,6 +386,32 @@ export class NutritionLogsService {
       isSpecialGroup: targetEngineResult.isSpecialGroup,
       isAgeKnown: targetEngineResult.isAgeKnown,
     });
+
+    // 6b. Idratazione & Micronutrienti giornalieri (Sprint 5)
+    const customWaterTargetMl = settings?.dailyWaterTargetMl ?? null;
+    const hydrationTargetMl = calculateHydrationTargetMl({
+      weightKg: rawWeightKg,
+      workoutMinutesToday,
+      customTargetMl: customWaterTargetMl,
+    });
+    const hydrationSummary = calculateDailyHydrationSummary(
+      hydrationEntries,
+      hydrationTargetMl,
+    );
+    const hydration = {
+      date: dateStr,
+      ...hydrationSummary,
+      customTargetMl: customWaterTargetMl,
+      entries: hydrationEntries,
+    };
+
+    const userSex: 'M' | 'F' = user?.sex === 'F' ? 'F' : 'M';
+    const micronutrients = aggregateDailyMicronutrients(
+      logs.map((l) => ({
+        micronutrients: (l.micronutrientsConsumed as MicronutrientMap | null) ?? null,
+      })),
+      userSex,
+    );
 
     // 7. Raggruppamento voci per MealSlot
     const userSlots = await this.prisma.mealSlot.findMany({
@@ -381,6 +477,8 @@ export class NutritionLogsService {
       },
       balance: balanceResult,
       fiberSummary,
+      hydration,
+      micronutrients,
       mealSlots: Array.from(slotMap.values()),
       unassignedLogs,
     };
@@ -658,6 +756,11 @@ export class NutritionLogsService {
               ? null
               : src.mealSlotId;
 
+        const copiedMicros: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput =
+          src.micronutrientsConsumed !== null && src.micronutrientsConsumed !== undefined
+            ? (src.micronutrientsConsumed as Prisma.InputJsonValue)
+            : Prisma.DbNull;
+
         const copy = await tx.nutritionLog.create({
           data: {
             userId,
@@ -676,6 +779,7 @@ export class NutritionLogsService {
             carbsConsumed: src.carbsConsumed,
             fatConsumed: src.fatConsumed,
             fiberConsumed: src.fiberConsumed,
+            micronutrientsConsumed: copiedMicros,
             clientUpdatedAt: now,
           },
           include: {
@@ -717,6 +821,11 @@ export class NutritionLogsService {
     const logs = await this.prisma.$transaction(async (tx) => {
       const created = [];
       for (const src of sourceLogs) {
+        const copiedMicros: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput =
+          src.micronutrientsConsumed !== null && src.micronutrientsConsumed !== undefined
+            ? (src.micronutrientsConsumed as Prisma.InputJsonValue)
+            : Prisma.DbNull;
+
         const copy = await tx.nutritionLog.create({
           data: {
             userId,
@@ -735,6 +844,7 @@ export class NutritionLogsService {
             carbsConsumed: src.carbsConsumed,
             fatConsumed: src.fatConsumed,
             fiberConsumed: src.fiberConsumed,
+            micronutrientsConsumed: copiedMicros,
             clientUpdatedAt: now,
           },
           include: {

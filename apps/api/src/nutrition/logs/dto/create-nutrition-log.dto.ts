@@ -5,6 +5,7 @@ import {
   IsDateString,
   Min,
   IsIn,
+  IsObject,
 } from 'class-validator';
 
 export class CreateNutritionLogDto {
@@ -69,6 +70,10 @@ export class CreateNutritionLogDto {
   @IsNumber()
   @Min(0)
   fiberConsumed?: number | null;
+
+  @IsOptional()
+  @IsObject()
+  micronutrientsConsumed?: Record<string, number>;
 
   @IsOptional()
   @IsString()

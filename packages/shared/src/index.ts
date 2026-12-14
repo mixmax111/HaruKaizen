@@ -13,6 +13,9 @@ export * from './nutrition/calorie-balance.js';
 export * from './nutrition/recipe-calculator.js';
 export * from './nutrition/adaptive-tdee.js';
 export * from './nutrition/day-type-targets.js';
+export * from './nutrition/micronutrients.js';
+export * from './nutrition/hydration.js';
+export * from './nutrition/crea-inran-catalog.js';
 
 // Motori Gym / Live Workout
 export * from './workout/eligibility.js';

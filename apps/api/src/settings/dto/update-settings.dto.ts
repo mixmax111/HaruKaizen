@@ -3,6 +3,7 @@ import {
   ValidateIf,
   IsString,
   IsNumber,
+  IsInt,
   IsBoolean,
   IsPositive,
   IsIn,
@@ -11,7 +12,11 @@ import {
   Min,
   Max,
 } from 'class-validator';
-import { EXPERIENCE_MODE_VALUES, ExperienceMode } from '@harukaizen/shared';
+import {
+  EXPERIENCE_MODE_VALUES,
+  ExperienceMode,
+  HYDRATION_LIMITS,
+} from '@harukaizen/shared';
 
 export class UpdateSettingsDto {
   @IsOptional()
@@ -140,6 +145,12 @@ export class UpdateSettingsDto {
   @ValidateIf((_o, v) => v !== undefined)
   @IsObject()
   targetModeSettings?: Record<string, unknown>;
+
+  @ValidateIf((_o, v) => v !== undefined && v !== null)
+  @IsInt()
+  @Min(HYDRATION_LIMITS.MIN_TARGET_ML)
+  @Max(HYDRATION_LIMITS.MAX_TARGET_ML)
+  dailyWaterTargetMl?: number | null;
 
   @ValidateIf((_o, v) => v !== undefined)
   @IsDateString()

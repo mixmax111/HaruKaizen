@@ -14,10 +14,15 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import {
+  MICRONUTRIENT_DEFINITIONS,
+  normalizeMicronutrients,
+} from '@harukaizen/shared';
 import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
 import type {
   FavoriteFoodEntry,
   FoodSearchItem,
+  MicronutrientMap,
   RecentFoodEntry,
   RecipeItem,
 } from '../../lib/nutrition-types';
@@ -45,6 +50,40 @@ function resolveLoggedAt(targetDate?: string): string {
 
 function getFoodCalories100g(food: FoodSearchItem): number {
   return Math.round(food.calories100g ?? food.kcalPer100g ?? 0);
+}
+
+function getFoodMicronutrientPreview(micronutrients?: MicronutrientMap | null): {
+  count: number;
+  chips: Array<{ key: string; label: string; valueText: string }>;
+} {
+  const clean = normalizeMicronutrients(micronutrients);
+  const count = Object.keys(clean).length;
+  if (count === 0) {
+    return { count: 0, chips: [] };
+  }
+
+  const entries: Array<{ key: string; label: string; valueText: string; ratio: number }> = [];
+  for (const def of MICRONUTRIENT_DEFINITIONS) {
+    const val = clean[def.key];
+    if (val !== undefined && val > 0) {
+      entries.push({
+        key: def.key,
+        label: def.labelIt.replace(/\s*\([^)]*\)/g, ''),
+        valueText: `${val} ${def.unit}`,
+        ratio: def.rdiMale > 0 ? val / def.rdiMale : 0,
+      });
+    }
+  }
+  entries.sort((a, b) => b.ratio - a.ratio);
+
+  return {
+    count,
+    chips: entries.slice(0, 5).map(({ key, label, valueText }) => ({
+      key,
+      label,
+      valueText,
+    })),
+  };
 }
 
 function LogFoodDialog({
@@ -464,6 +503,10 @@ function LogFoodDialog({
   const isQueryActive = query.trim().length >= 2;
   const showFavoritesSection = fastLogFilter === 'ALL' || fastLogFilter === 'FAVORITES';
   const showRecentsSection = fastLogFilter === 'ALL' || fastLogFilter === 'RECENTS';
+  const selectedMicroPreview =
+    isAdvanced && selectedFood
+      ? getFoodMicronutrientPreview(selectedFood.micronutrients)
+      : null;
 
   return (
     <div
@@ -644,6 +687,9 @@ function LogFoodDialog({
                           const logKey = `fav-${fav.id}`;
                           const isBusy = quickLoggingKey === logKey;
                           const isFavBusy = togglingFavId === fav.foodItemId;
+                          const microPreview = isAdvanced
+                            ? getFoodMicronutrientPreview(food.micronutrients)
+                            : null;
                           return (
                             <div
                               key={fav.id}
@@ -651,7 +697,21 @@ function LogFoodDialog({
                               className="p-2.5 text-xs flex items-center justify-between gap-2 cursor-pointer hover:bg-surface-container-high/50 transition-colors"
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="font-medium text-on-surface truncate">{food.name}</div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-medium text-on-surface truncate">
+                                    {food.name}
+                                  </span>
+                                  {food.source === 'CREA_INRAN' && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-primary/10 text-primary border border-primary/25 font-semibold shrink-0">
+                                      CREA Italia
+                                    </span>
+                                  )}
+                                  {isAdvanced && microPreview && microPreview.count > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-surface-container text-on-surface-variant border border-outline-variant font-medium tabular-nums shrink-0">
+                                      {microPreview.count} micro
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[11px] text-on-surface-variant truncate tabular-nums">
                                   {getFoodCalories100g(food)} kcal/100g
                                   {food.brand ? ` • ${food.brand}` : ''}
@@ -722,6 +782,10 @@ function LogFoodDialog({
                             rec.isFavorite || (favId && favoriteFoodIds.has(favId)),
                           );
                           const isFavBusy = favId !== null && togglingFavId === favId;
+                          const microPreview =
+                            isAdvanced && rec.foodItem
+                              ? getFoodMicronutrientPreview(rec.foodItem.micronutrients)
+                              : null;
 
                           return (
                             <div
@@ -744,10 +808,20 @@ function LogFoodDialog({
                               }`}
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="font-medium text-on-surface truncate">
                                     {rec.name}
                                   </span>
+                                  {rec.foodItem?.source === 'CREA_INRAN' && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-primary/10 text-primary border border-primary/25 font-semibold shrink-0">
+                                      CREA Italia
+                                    </span>
+                                  )}
+                                  {isAdvanced && microPreview && microPreview.count > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-surface-container text-on-surface-variant border border-outline-variant font-medium tabular-nums shrink-0">
+                                      {microPreview.count} micro
+                                    </span>
+                                  )}
                                   {rec.logCount > 1 && (
                                     <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-surface-container text-on-surface-variant tabular-nums shrink-0">
                                       {rec.logCount}x
@@ -840,6 +914,11 @@ function LogFoodDialog({
                 const isFavBusy = Boolean(foodId && togglingFavId === foodId);
                 const logKey = `search-${foodId ?? food.barcode ?? food.name}`;
                 const isBusy = quickLoggingKey === logKey;
+                const microPreview = isAdvanced
+                  ? getFoodMicronutrientPreview(food.micronutrients)
+                  : null;
+                const sourceLabel =
+                  food.source === 'CREA_INRAN' ? 'CREA / INRAN (100g)' : food.source;
 
                 return (
                   <div
@@ -850,14 +929,24 @@ function LogFoodDialog({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium text-on-surface">{food.name}</span>
+                        {food.source === 'CREA_INRAN' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] bg-primary/10 text-primary border border-primary/25 font-semibold shrink-0">
+                            CREA Italia
+                          </span>
+                        )}
                         {food.isUserEdited && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] bg-tertiary-container text-on-tertiary-container font-medium">
                             Modificato
                           </span>
                         )}
+                        {isAdvanced && microPreview && microPreview.count > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] bg-surface-container text-on-surface-variant border border-outline-variant font-medium tabular-nums shrink-0">
+                            {microPreview.count} micro
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-on-surface-variant mt-0.5 truncate">
-                        {food.brand || food.source || 'Catalogo'}
+                        {food.brand || sourceLabel || 'Catalogo'}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -969,7 +1058,14 @@ function LogFoodDialog({
           <div className="bg-surface-container-low border border-primary/30 p-4 rounded-xl flex flex-col gap-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <h4 className="text-sm font-semibold text-primary">{selectedFood.name}</h4>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="text-sm font-semibold text-primary">{selectedFood.name}</h4>
+                  {selectedFood.source === 'CREA_INRAN' && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-primary/10 text-primary border border-primary/25 font-semibold shrink-0">
+                      CREA Italia
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums">
                   P: {selectedFood.protein100g ?? selectedFood.proteinPer100g ?? 0}g • C:{' '}
                   {selectedFood.carbs100g ?? selectedFood.carbsPer100g ?? 0}g • G:{' '}
@@ -1012,6 +1108,31 @@ function LogFoodDialog({
                 </button>
               </div>
             </div>
+
+            {isAdvanced && selectedMicroPreview && selectedMicroPreview.count > 0 && (
+              <div className="rounded-xl bg-surface-container border border-outline-variant/80 p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-medium text-on-surface-variant">
+                    Micronutrienti rilevati (per 100g)
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/10 text-primary border border-primary/25 tabular-nums">
+                    {selectedMicroPreview.count} micro
+                  </span>
+                </div>
+                {selectedMicroPreview.chips.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedMicroPreview.chips.map((chip) => (
+                      <span
+                        key={chip.key}
+                        className="px-2 py-0.5 rounded-lg bg-surface-container-low border border-outline-variant text-[10px] text-on-surface tabular-nums"
+                      >
+                        {chip.label}: <b className="font-semibold">{chip.valueText}</b>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Inline Editor Copy-on-Write */}
             {isEditingCow && (

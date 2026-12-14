@@ -70,6 +70,7 @@ model User {
   documents          UserDocument[]
   favoriteFoods      UserFavoriteFood[]
   adaptiveCheckIns   AdaptiveTdeeCheckIn[]
+  hydrationLogs      HydrationLog[]
 
   @@map("users")
 }
@@ -109,6 +110,7 @@ model UserSettings {
   aiDailyRequestLimit       Int       @default(20) @map("ai_daily_request_limit")
   experienceMode            String    @default("SIMPLE") @map("experience_mode")
   targetModeSettings        Json?     @map("target_mode_settings")
+  dailyWaterTargetMl        Int?      @map("daily_water_target_ml")
   clientUpdatedAt           DateTime? @map("client_updated_at")
 
   updatedAt            DateTime @updatedAt @map("updated_at")
@@ -343,11 +345,12 @@ model FoodItem {
   fat100g        Float     @map("fat_100g")
   fiber100g      Float?    @map("fiber_100g")
   sodium100g     Float?    @map("sodium_100g")
+  micronutrients Json?     @map("micronutrients")
   servingSizeG   Float?    @map("serving_size_g") // Peso in grammi di 1 porzione (serving)
   isVerified     Boolean   @default(false) @map("is_verified")
   isUserEdited   Boolean   @default(false) @map("is_user_edited") // True per copie CoW o correzioni utente
   basedOnId      String?   @map("based_on_id")                   // ID dell'alimento globale originale per CoW
-  source         String    @default("LOCAL") @map("source")      // "LOCAL" | "OPEN_FOOD_FACTS" | "USDA" | "MANUAL_QUICK"
+  source         String    @default("LOCAL") @map("source")      // "LOCAL" | "CREA_INRAN" | "OPEN_FOOD_FACTS" | "USDA" | "MANUAL_QUICK"
   fetchedAt      DateTime? @map("fetched_at")
   externalId     String?   @map("external_id")
 
@@ -364,6 +367,7 @@ model FoodItem {
 
   @@unique([userId, clientSideId])
   @@index([barcode])
+  @@index([source, externalId])
   @@index([userId, deletedAt])
   @@index([basedOnId])
   @@map("food_items")
@@ -499,8 +503,9 @@ model NutritionLog {
   caloriesConsumed    Float     @map("calories_consumed")
   proteinConsumed     Float?    @map("protein_consumed")
   carbsConsumed       Float?    @map("carbs_consumed")
-  fatConsumed         Float?    @map("fat_consumed")
-  fiberConsumed       Float?    @map("fiber_consumed")
+  fatConsumed             Float?    @map("fat_consumed")
+  fiberConsumed           Float?    @map("fiber_consumed")
+  micronutrientsConsumed  Json?     @map("micronutrients_consumed")
 
   clientUpdatedAt     DateTime? @map("client_updated_at")
   createdAt           DateTime  @default(now()) @map("created_at")
@@ -603,4 +608,28 @@ model AdaptiveTdeeCheckIn {
   @@index([userId, createdAt])
   @@index([userId, deletedAt])
   @@map("adaptive_tdee_check_ins")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HYDRATION TRACKING (SPRINT 5)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model HydrationLog {
+  id              String    @id @default(uuid())
+  clientSideId    String?   @map("client_side_id")
+  userId          String    @map("user_id")
+  amountMl        Int       @map("amount_ml")
+  loggedAt        DateTime  @map("logged_at")
+  notes           String?
+  clientUpdatedAt DateTime? @map("client_updated_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clientSideId])
+  @@index([userId, loggedAt])
+  @@index([userId, deletedAt])
+  @@map("hydration_logs")
 }

@@ -211,7 +211,7 @@ export function buildFavoriteFoodSyncPayload(
     if (food.client_side_id) {
       payload.foodItemClientSideId = food.client_side_id;
     }
-  } else if (food && !food.id.startsWith('seed-food-')) {
+  } else if (food && !food.id.startsWith('seed-food-') && !food.id.startsWith('crea-')) {
     payload.foodItemClientSideId = food.client_side_id || food.id;
   } else if (food) {
     if (food.barcode) payload.barcode = food.barcode;
@@ -243,7 +243,7 @@ export function resolveFavoriteFoodSyncPayload(
       if (food.client_side_id) {
         next.foodItemClientSideId = food.client_side_id;
       }
-    } else if (!food.id.startsWith('seed-food-')) {
+    } else if (!food.id.startsWith('seed-food-') && !food.id.startsWith('crea-')) {
       delete next.foodItemId;
       next.foodItemClientSideId = food.client_side_id || food.id;
     } else {

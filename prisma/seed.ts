@@ -1,7 +1,8 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, Prisma } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcrypt';
 import { config } from 'dotenv';
+import { CREA_INRAN_FOODS } from '@harukaizen/shared';
 
 config();
 
@@ -295,32 +296,108 @@ async function main() {
     },
   ];
 
+  const certifiedMicronutrientsByBarcode: Record<string, Record<string, number>> = {
+    '8001234000010': { vitaminEMg: 0.7, vitaminB1Mg: 0.52, vitaminB2Mg: 0.14, vitaminB6Mg: 0.12, folateMcg: 32, calciumMg: 52, ironMg: 4.2, magnesiumMg: 148, potassiumMg: 362, sodiumMg: 5, zincMg: 3.6, phosphorusMg: 410, seleniumMcg: 29 },
+    '8001234000027': { vitaminB1Mg: 0.09, vitaminB2Mg: 0.14, vitaminB6Mg: 0.6, vitaminB12Mcg: 0.4, folateMcg: 4, calciumMg: 12, ironMg: 0.7, magnesiumMg: 28, potassiumMg: 330, sodiumMg: 65, zincMg: 0.9, phosphorusMg: 225, seleniumMcg: 24 },
+    '8001234000034': { vitaminB1Mg: 0.07, vitaminB2Mg: 0.02, vitaminB6Mg: 0.16, folateMcg: 8, calciumMg: 28, ironMg: 0.8, magnesiumMg: 25, potassiumMg: 115, sodiumMg: 2, zincMg: 1.1, phosphorusMg: 115, seleniumMcg: 15 },
+    '8001234000041': { vitaminAMcg: 160, vitaminDMcg: 2.0, vitaminEMg: 1.1, vitaminB1Mg: 0.07, vitaminB2Mg: 0.45, vitaminB6Mg: 0.14, vitaminB12Mcg: 1.1, folateMcg: 47, calciumMg: 53, ironMg: 1.7, magnesiumMg: 12, potassiumMg: 135, sodiumMg: 142, zincMg: 1.3, phosphorusMg: 195, seleniumMcg: 30 },
+    '8001234000058': { vitaminEMg: 22.4, vitaminKMcg: 60.2, ironMg: 0.4, potassiumMg: 1, sodiumMg: 0 },
+    '8001234000065': { vitaminB2Mg: 0.35, vitaminB12Mcg: 1.2, calciumMg: 420, magnesiumMg: 65, potassiumMg: 510, sodiumMg: 120, zincMg: 1.4, phosphorusMg: 350 },
+    '8001234000072': { vitaminDMcg: 2.0, vitaminB6Mg: 0.35, vitaminB12Mcg: 2.5, calciumMg: 14, ironMg: 1.3, magnesiumMg: 30, potassiumMg: 230, sodiumMg: 350, zincMg: 0.8, phosphorusMg: 195, seleniumMcg: 75 },
+    '8001234000089': { vitaminAMcg: 15, vitaminDMcg: 11.0, vitaminEMg: 1.8, vitaminB1Mg: 0.22, vitaminB2Mg: 0.16, vitaminB6Mg: 0.65, vitaminB12Mcg: 3.2, folateMcg: 25, calciumMg: 14, ironMg: 0.5, magnesiumMg: 29, potassiumMg: 390, sodiumMg: 55, zincMg: 0.6, phosphorusMg: 250, seleniumMcg: 38 },
+    '8001234000096': { vitaminEMg: 25.6, vitaminB1Mg: 0.21, vitaminB2Mg: 1.14, vitaminB6Mg: 0.14, folateMcg: 44, calciumMg: 269, ironMg: 3.7, magnesiumMg: 270, potassiumMg: 733, sodiumMg: 1, zincMg: 3.1, phosphorusMg: 481, seleniumMcg: 4.1 },
+    '8001234000102': { vitaminB2Mg: 0.24, vitaminB6Mg: 0.06, vitaminB12Mcg: 0.75, folateMcg: 12, calciumMg: 112, magnesiumMg: 11, potassiumMg: 141, sodiumMg: 40, zincMg: 0.5, phosphorusMg: 135, seleniumMcg: 10 },
+  };
+
   let foodCount = 0;
   for (const food of certifiedFoods) {
+    const micros = certifiedMicronutrientsByBarcode[food.barcode] ?? {};
     const existing = await prisma.foodItem.findFirst({
       where: { barcode: food.barcode, userId: null, deletedAt: null },
+      select: { id: true, micronutrients: true },
     });
     if (!existing) {
       await prisma.foodItem.create({
         data: {
-          barcode:      food.barcode,
-          name:         food.name,
-          calories100g: food.calories100g,
-          protein100g:  food.protein100g,
-          carbs100g:    food.carbs100g,
-          fat100g:      food.fat100g,
-          fiber100g:    food.fiber100g,
-          sodium100g:   food.sodium100g,
-          isVerified:   true,
-          source:       'CERTIFIED_SEED',
+          barcode:        food.barcode,
+          name:           food.name,
+          calories100g:   food.calories100g,
+          protein100g:    food.protein100g,
+          carbs100g:      food.carbs100g,
+          fat100g:        food.fat100g,
+          fiber100g:      food.fiber100g,
+          sodium100g:     food.sodium100g,
+          micronutrients: micros as Prisma.InputJsonValue,
+          isVerified:     true,
+          source:         'CERTIFIED_SEED',
         },
+      });
+    } else if (existing.micronutrients === null && Object.keys(micros).length > 0) {
+      await prisma.foodItem.update({
+        where: { id: existing.id },
+        data: { micronutrients: micros as Prisma.InputJsonValue },
       });
     }
     foodCount++;
   }
   console.log(`✅ [Seed] Cibi certificati verificati idempotentemente: ${foodCount}`);
 
-  console.log('\n🌸 [Seed] Mega-Sprint 13 Data Seeding completato con successo!');
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 4. CATALOGO ITALIANO CREA / INRAN (100 Alimenti con Micronutrienti JSONB)
+  // ─────────────────────────────────────────────────────────────────────────────
+  const existingCreaRows = await prisma.foodItem.findMany({
+    where: { userId: null, source: 'CREA_INRAN', deletedAt: null },
+    select: { id: true, externalId: true, name: true, micronutrients: true },
+  });
+
+  const existingByExternalId = new Map(
+    existingCreaRows
+      .filter((row) => typeof row.externalId === 'string')
+      .map((row) => [row.externalId!, row]),
+  );
+
+  const missingCrea = CREA_INRAN_FOODS.filter(
+    (item) => !existingByExternalId.has(item.externalId),
+  );
+
+  if (missingCrea.length > 0) {
+    await prisma.foodItem.createMany({
+      data: missingCrea.map((item) => ({
+        userId: null,
+        name: item.name,
+        barcode: null,
+        calories100g: item.calories100g,
+        protein100g: item.protein100g,
+        carbs100g: item.carbs100g,
+        fat100g: item.fat100g,
+        fiber100g: item.fiber100g,
+        sodium100g: item.sodium100g,
+        servingSizeG: item.servingSizeG,
+        micronutrients: item.micronutrients as Prisma.InputJsonValue,
+        isVerified: true,
+        source: 'CREA_INRAN',
+        externalId: item.externalId,
+      })),
+    });
+  }
+
+  let creaBackfilled = 0;
+  for (const item of CREA_INRAN_FOODS) {
+    const existing = existingByExternalId.get(item.externalId);
+    if (existing && existing.micronutrients === null) {
+      await prisma.foodItem.update({
+        where: { id: existing.id },
+        data: { micronutrients: item.micronutrients as Prisma.InputJsonValue },
+      });
+      creaBackfilled++;
+    }
+  }
+
+  console.log(
+    `✅ [Seed] Catalogo CREA/INRAN verificato (${CREA_INRAN_FOODS.length} totali, ${missingCrea.length} inseriti, ${creaBackfilled} backfill micronutrienti).`,
+  );
+
+  console.log('\n🌸 [Seed] Data Seeding HaruKaizen completato con successo!');
 }
 
 main()

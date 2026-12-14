@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Sliders, Check, Loader2, Dumbbell, RotateCcw } from 'lucide-react';
 import {
   DEFAULT_TARGET_MODE_SETTINGS,
+  HYDRATION_LIMITS,
   normalizeTargetModeSettings,
   type TargetModeSettings,
 } from '@harukaizen/shared';
@@ -42,6 +43,7 @@ export function NutritionSettingsModal({
   const [burnedCalorieRecoveryPct, setBurnedCalorieRecoveryPct] = useState<number>(50);
   const [isPregnant, setIsPregnant] = useState<boolean>(false);
   const [isLactating, setIsLactating] = useState<boolean>(false);
+  const [dailyWaterTargetMl, setDailyWaterTargetMl] = useState<string>('');
   const [targetModeSettings, setTargetModeSettings] = useState<TargetModeSettings>(
     DEFAULT_TARGET_MODE_SETTINGS,
   );
@@ -86,6 +88,9 @@ export function NutritionSettingsModal({
           }
           if (s.isPregnant !== undefined) setIsPregnant(Boolean(s.isPregnant));
           if (s.isLactating !== undefined) setIsLactating(Boolean(s.isLactating));
+          setDailyWaterTargetMl(
+            s.dailyWaterTargetMl != null ? String(s.dailyWaterTargetMl) : '',
+          );
           setTargetModeSettings(normalizeTargetModeSettings(s.targetModeSettings));
           setTargetCalories(
             s.targetCalories !== undefined && s.targetCalories !== null
@@ -155,11 +160,27 @@ export function NutritionSettingsModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const rawWater = dailyWaterTargetMl.trim();
+    if (rawWater) {
+      const numericWater = Number(rawWater);
+      if (
+        !Number.isFinite(numericWater) ||
+        numericWater < HYDRATION_LIMITS.MIN_TARGET_ML ||
+        numericWater > HYDRATION_LIMITS.MAX_TARGET_ML
+      ) {
+        setError(
+          `L'obiettivo acqua deve essere compreso tra ${HYDRATION_LIMITS.MIN_TARGET_ML} e ${HYDRATION_LIMITS.MAX_TARGET_ML} ml, oppure lasciato vuoto per il calcolo automatico.`,
+        );
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setError(null);
 
     try {
       const normalizedCycling = normalizeTargetModeSettings(targetModeSettings);
+      const waterTargetPayload = rawWater ? Number(rawWater) : null;
       const payload: Record<string, unknown> = isAdvanced
         ? {
             targetMode,
@@ -172,12 +193,14 @@ export function NutritionSettingsModal({
             burnedCalorieRecoveryPct: Number(burnedCalorieRecoveryPct),
             isPregnant,
             isLactating,
+            dailyWaterTargetMl: waterTargetPayload,
             targetModeSettings: normalizedCycling,
           }
         : {
             goalType,
             isPregnant,
             isLactating,
+            dailyWaterTargetMl: waterTargetPayload,
             targetModeSettings: normalizedCycling,
           };
 
@@ -641,6 +664,34 @@ export function NutritionSettingsModal({
                   TDEE adattivo rimosso: salva le impostazioni per tornare al calcolo standard.
                 </p>
               )}
+            </div>
+
+            {/* Obiettivo Idratazione Giornaliero */}
+            <div className="space-y-2 bg-surface-container-low border border-outline-variant p-3.5 rounded-xl">
+              <label
+                htmlFor="daily-water-target-ml"
+                className="block text-on-surface font-medium"
+              >
+                Obiettivo acqua giornaliero (ml, opzionale)
+              </label>
+              <input
+                id="daily-water-target-ml"
+                type="number"
+                min={HYDRATION_LIMITS.MIN_TARGET_ML}
+                max={HYDRATION_LIMITS.MAX_TARGET_ML}
+                step={1}
+                placeholder="Auto (~35 ml/kg + allenamento)"
+                value={dailyWaterTargetMl}
+                onChange={(e) => setDailyWaterTargetMl(e.target.value)}
+                className="w-full bg-surface-container border border-outline-variant rounded-xl px-3 py-2 text-on-surface tabular-nums placeholder:text-outline focus:outline-none focus:border-primary"
+              />
+              <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                Lascia vuoto per il calcolo automatico oppure inserisci un valore tra{' '}
+                <span className="tabular-nums">
+                  {HYDRATION_LIMITS.MIN_TARGET_ML} e {HYDRATION_LIMITS.MAX_TARGET_ML} ml
+                </span>
+                .
+              </p>
             </div>
 
             {/* Condizioni Fisiologiche Speciali */}

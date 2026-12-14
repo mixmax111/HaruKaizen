@@ -42,6 +42,7 @@ export class UsersService {
             aiDailyRequestLimit: true,
             experienceMode: true,
             targetModeSettings: true,
+            dailyWaterTargetMl: true,
           },
         },
       },
@@ -121,6 +122,7 @@ export class UsersService {
       settings,
       measurements,
       nutritionLogs,
+      hydrationLogs,
       mealSlots,
       recipes,
       ownedFoodItems,
@@ -170,6 +172,7 @@ export class UsersService {
           coachTone: true,
           experienceMode: true,
           targetModeSettings: true,
+          dailyWaterTargetMl: true,
         },
       }),
       this.prisma.measurement.findMany({
@@ -177,6 +180,10 @@ export class UsersService {
         orderBy: { recordedAt: 'asc' },
       }),
       this.prisma.nutritionLog.findMany({
+        where: { userId, deletedAt: null },
+        orderBy: { loggedAt: 'asc' },
+      }),
+      this.prisma.hydrationLog.findMany({
         where: { userId, deletedAt: null },
         orderBy: { loggedAt: 'asc' },
       }),
@@ -232,6 +239,7 @@ export class UsersService {
       settings,
       measurements,
       nutritionLogs,
+      hydrationLogs,
       mealSlots,
       recipes,
       ownedFoodItems,
@@ -251,8 +259,9 @@ export class UsersService {
     await this.verifyPasswordOrThrow(userId, confirmPassword);
 
     await this.prisma.$transaction(async (tx) => {
-      // 1. NutritionLogs & UserFavoriteFoods & AdaptiveTdeeCheckIns
+      // 1. NutritionLogs, HydrationLogs, UserFavoriteFoods & AdaptiveTdeeCheckIns
       await tx.nutritionLog.deleteMany({ where: { userId } });
+      await tx.hydrationLog.deleteMany({ where: { userId } });
       await tx.userFavoriteFood.deleteMany({ where: { userId } });
       await tx.adaptiveTdeeCheckIn.deleteMany({ where: { userId } });
 

@@ -16,6 +16,7 @@ interface IngredientRow {
   name: string;
   quantity: number;
   unit: 'g' | 'ml' | 'serving' | 'piece';
+  source?: string;
 }
 
 function CreateRecipeDialog({
@@ -132,6 +133,7 @@ function CreateRecipeDialog({
         name: food.name,
         quantity: 100,
         unit: 'g',
+        source: food.source,
       },
     ]);
     setIsSearching(false);
@@ -307,7 +309,14 @@ function CreateRecipeDialog({
                       onClick={() => addIngredientFromFood(food)}
                       className="p-2.5 hover:bg-surface-container-high/60 cursor-pointer flex justify-between items-center gap-2 text-xs transition-colors"
                     >
-                      <span className="font-medium text-on-surface truncate">{food.name}</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-medium text-on-surface truncate">{food.name}</span>
+                        {food.source === 'CREA_INRAN' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] bg-primary/10 text-primary border border-primary/25 font-semibold shrink-0">
+                            CREA Italia
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[11px] text-on-surface-variant tabular-nums shrink-0">
                         {food.calories100g ?? food.kcalPer100g ?? 0} kcal/100g
                       </span>
@@ -324,9 +333,16 @@ function CreateRecipeDialog({
                   key={`${ing.foodItemId}-${idx}`}
                   className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant"
                 >
-                  <span className="w-full sm:w-auto sm:flex-1 font-medium text-on-surface truncate">
-                    {ing.name}
-                  </span>
+                  <div className="w-full sm:w-auto sm:flex-1 flex items-center gap-1.5 min-w-0">
+                    <span className="font-medium text-on-surface truncate">
+                      {ing.name}
+                    </span>
+                    {ing.source === 'CREA_INRAN' && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-primary/10 text-primary border border-primary/25 font-semibold shrink-0">
+                        CREA Italia
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
                     <input
                       type="number"

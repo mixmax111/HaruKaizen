@@ -5,6 +5,7 @@ import {
   IsNumber,
   Min,
   IsDateString,
+  IsObject,
 } from 'class-validator';
 
 export class CreateFoodItemDto {
@@ -46,6 +47,10 @@ export class CreateFoodItemDto {
   @IsNumber()
   @Min(0)
   servingSizeG?: number;
+
+  @IsOptional()
+  @IsObject()
+  micronutrients?: Record<string, number>;
 
   @IsOptional()
   @IsString()
@@ -100,6 +105,10 @@ export class UpdateFoodItemDto {
   @IsNumber()
   @Min(0)
   servingSizeG?: number;
+
+  @IsOptional()
+  @IsObject()
+  micronutrients?: Record<string, number>;
 
   @IsOptional()
   @IsString()

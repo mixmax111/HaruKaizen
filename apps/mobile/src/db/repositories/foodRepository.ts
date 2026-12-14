@@ -1,7 +1,31 @@
+import { normalizeMicronutrients, type MicronutrientMap } from '@harukaizen/shared';
 import type { SQLiteExecutor } from '../client';
 import { getDatabase } from '../client';
 import { sanitizeFtsQuery } from '../fts';
 import { generateUuid } from '../../utils/uuid';
+
+export function parseMicronutrientsJson(raw: unknown): MicronutrientMap | null {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  let candidate: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      candidate = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  const normalized = normalizeMicronutrients(candidate);
+  return Object.keys(normalized).length > 0 ? normalized : null;
+}
+
+export function serializeMicronutrients(raw: unknown): string | null {
+  const parsed = parseMicronutrientsJson(raw);
+  return parsed ? JSON.stringify(parsed) : null;
+}
 
 export interface LocalFoodItemRecord {
   id: string;
@@ -16,6 +40,7 @@ export interface LocalFoodItemRecord {
   fat100g: number;
   fiber100g: number | null;
   sodium100g: number | null;
+  micronutrients: MicronutrientMap | null;
   servingSizeG: number | null;
   isVerified: boolean;
   isUserEdited: boolean;
@@ -30,6 +55,8 @@ export interface LocalFoodItemRecord {
   deletedAt: string | null;
 }
 
+export type LocalFoodRecord = LocalFoodItemRecord;
+
 interface RawFoodRow {
   id: string;
   client_side_id: string | null;
@@ -43,6 +70,7 @@ interface RawFoodRow {
   fat_100g: number;
   fiber_100g: number | null;
   sodium_100g: number | null;
+  micronutrients_json?: string | null;
   serving_size_g: number | null;
   is_verified: number;
   is_user_edited: number;
@@ -71,6 +99,7 @@ function mapFoodRow(row: RawFoodRow): LocalFoodItemRecord {
     fat100g: row.fat_100g,
     fiber100g: row.fiber_100g,
     sodium100g: row.sodium_100g,
+    micronutrients: parseMicronutrientsJson(row.micronutrients_json),
     servingSizeG: row.serving_size_g,
     isVerified: Boolean(row.is_verified),
     isUserEdited: Boolean(row.is_user_edited),
@@ -102,7 +131,19 @@ export function searchFoods(
      JOIN local_food_items f ON f.rowid = fts.rowid
      WHERE food_search_fts MATCH ?
        AND f.deleted_at IS NULL
-     ORDER BY bm25(food_search_fts), f.is_verified DESC, f.name ASC
+     ORDER BY
+       (bm25(food_search_fts) - CASE
+         WHEN f.source = 'CREA_INRAN' THEN 1.5
+         WHEN f.is_verified = 1 THEN 1.0
+         ELSE 0.0
+       END) ASC,
+       f.is_verified DESC,
+       CASE
+         WHEN f.source = 'CREA_INRAN' THEN 0
+         WHEN f.source = 'CERTIFIED_SEED' THEN 1
+         ELSE 2
+       END ASC,
+       f.name ASC
      LIMIT ?`,
     [ftsQuery, limit],
   );
@@ -128,13 +169,20 @@ export function findFoodByBarcode(
 }
 
 export function listFoods(
-  limit = 100,
+  limit = 200,
   db: SQLiteExecutor = getDatabase(),
 ): LocalFoodItemRecord[] {
   const rows = db.getAllSync<RawFoodRow>(
     `SELECT * FROM local_food_items
      WHERE deleted_at IS NULL
-     ORDER BY is_verified DESC, name ASC
+     ORDER BY
+       is_verified DESC,
+       CASE
+         WHEN source = 'CREA_INRAN' THEN 0
+         WHEN source = 'CERTIFIED_SEED' THEN 1
+         ELSE 2
+       END ASC,
+       name ASC
      LIMIT ?`,
     [limit],
   );
@@ -154,6 +202,7 @@ export interface UpsertFoodInput {
   fat100g: number;
   fiber100g?: number | null;
   sodium100g?: number | null;
+  micronutrients?: MicronutrientMap | null;
   servingSizeG?: number | null;
   isVerified?: boolean;
   isUserEdited?: boolean;
@@ -174,15 +223,17 @@ export function upsertFoodItem(
   const normalizedClientSideId =
     typeof input.clientSideId === 'string' ? input.clientSideId.trim() || null : null;
   const id = input.id || normalizedClientSideId || generateUuid();
+  const hasMicrosPatch = input.micronutrients !== undefined;
+  const serializedMicros = hasMicrosPatch ? serializeMicronutrients(input.micronutrients) : null;
 
   db.runSync(
     `INSERT INTO local_food_items (
       id, client_side_id, server_id, name, brand, barcode,
       calories_100g, protein_100g, carbs_100g, fat_100g, fiber_100g, sodium_100g,
-      serving_size_g, is_verified, is_user_edited, based_on_id, source,
+      micronutrients_json, serving_size_g, is_verified, is_user_edited, based_on_id, source,
       fetched_at, external_id, sync_status, client_updated_at,
       created_at, updated_at, deleted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       client_side_id = COALESCE(excluded.client_side_id, local_food_items.client_side_id),
       server_id = COALESCE(excluded.server_id, local_food_items.server_id),
@@ -195,6 +246,7 @@ export function upsertFoodItem(
       fat_100g = excluded.fat_100g,
       fiber_100g = excluded.fiber_100g,
       sodium_100g = excluded.sodium_100g,
+      micronutrients_json = CASE WHEN ? THEN excluded.micronutrients_json ELSE local_food_items.micronutrients_json END,
       serving_size_g = excluded.serving_size_g,
       is_verified = excluded.is_verified,
       is_user_edited = excluded.is_user_edited,
@@ -219,6 +271,7 @@ export function upsertFoodItem(
       input.fat100g,
       input.fiber100g ?? null,
       input.sodium100g ?? null,
+      serializedMicros,
       input.servingSizeG ?? null,
       input.isVerified ? 1 : 0,
       input.isUserEdited ? 1 : 0,
@@ -231,12 +284,15 @@ export function upsertFoodItem(
       now,
       now,
       input.deletedAt ?? null,
+      hasMicrosPatch ? 1 : 0,
     ],
   );
 
   const row = db.getFirstSync<RawFoodRow>(`SELECT * FROM local_food_items WHERE id = ?`, [id]);
   return mapFoodRow(row!);
 }
+
+export const createLocalFood = upsertFoodItem;
 
 export function softDeleteFoodItem(
   id: string,
@@ -273,6 +329,7 @@ interface RawSyncFoodRow {
   fat_100g: number;
   fiber_100g: number | null;
   sodium_100g: number | null;
+  micronutrients_json?: string | null;
   serving_size_g: number | null;
   is_verified: number;
   is_user_edited: number;
@@ -301,6 +358,7 @@ function mapSyncFoodRow(row: RawSyncFoodRow): LocalFoodItemRecord {
     fat100g: row.fat_100g,
     fiber100g: row.fiber_100g,
     sodium100g: row.sodium_100g,
+    micronutrients: parseMicronutrientsJson(row.micronutrients_json),
     servingSizeG: row.serving_size_g,
     isVerified: Boolean(row.is_verified),
     isUserEdited: Boolean(row.is_user_edited),
@@ -340,7 +398,7 @@ export function listUnsyncedFoods(
      WHERE sync_status IN ('LOCAL_ONLY', 'PENDING')
        AND deleted_at IS NULL
        AND (
-         id NOT LIKE 'seed-food-%'
+         (id NOT LIKE 'seed-food-%' AND id NOT LIKE 'crea-%')
          OR client_updated_at IS NOT NULL
          OR is_user_edited = 1
        )
@@ -438,14 +496,19 @@ export function upsertFoodItemFromServer(
 
   const now = new Date().toISOString();
   const targetId = existing?.id || cid || serverId!;
+  const hasIncomingMicros = serverFood.micronutrients !== undefined;
+  const incomingMicrosJson = hasIncomingMicros
+    ? serializeMicronutrients(serverFood.micronutrients)
+    : null;
 
   db.runSync(
     `INSERT INTO local_food_items (
       id, client_side_id, server_id, name, brand, barcode,
-      calories_100g, protein_100g, carbs_100g, fat_100g, fiber_100g, sodium_100g, serving_size_g,
+      calories_100g, protein_100g, carbs_100g, fat_100g, fiber_100g, sodium_100g,
+      micronutrients_json, serving_size_g,
       is_verified, is_user_edited, based_on_id, source, fetched_at, external_id,
       sync_status, client_updated_at, created_at, updated_at, deleted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, NULL)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?, ?, ?, NULL)
     ON CONFLICT(id) DO UPDATE SET
       client_side_id = COALESCE(excluded.client_side_id, local_food_items.client_side_id),
       server_id = COALESCE(excluded.server_id, local_food_items.server_id),
@@ -458,6 +521,7 @@ export function upsertFoodItemFromServer(
       fat_100g = excluded.fat_100g,
       fiber_100g = excluded.fiber_100g,
       sodium_100g = excluded.sodium_100g,
+      micronutrients_json = CASE WHEN ? THEN excluded.micronutrients_json ELSE local_food_items.micronutrients_json END,
       serving_size_g = excluded.serving_size_g,
       is_verified = excluded.is_verified,
       is_user_edited = excluded.is_user_edited,
@@ -482,6 +546,7 @@ export function upsertFoodItemFromServer(
       toFinite(serverFood.fat100g, 0),
       toOpt(serverFood.fiber100g),
       toOpt(serverFood.sodium100g),
+      incomingMicrosJson,
       toOpt(serverFood.servingSizeG),
       serverFood.isVerified ? 1 : 0,
       serverFood.isUserEdited ? 1 : 0,
@@ -492,6 +557,7 @@ export function upsertFoodItemFromServer(
       incomingTs ?? existing?.client_updated_at ?? null,
       typeof serverFood.createdAt === 'string' ? serverFood.createdAt : existing?.created_at ?? now,
       incomingTs ?? now,
+      hasIncomingMicros ? 1 : 0,
     ],
   );
 
@@ -520,3 +586,5 @@ export function upsertFoodItemFromServer(
   );
   return saved ? mapSyncFoodRow(saved) : null;
 }
+
+export const upsertFoodFromServer = upsertFoodItemFromServer;

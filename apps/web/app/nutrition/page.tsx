@@ -27,6 +27,8 @@ import {
   Loader2,
 } from 'lucide-react';
 import { CalorieBalanceBanner } from '../../components/nutrition/CalorieBalanceBanner';
+import { HydrationCard } from '../../components/nutrition/HydrationCard';
+import { MicronutrientsCard } from '../../components/nutrition/MicronutrientsCard';
 import { AdaptiveTdeeCard } from '../../components/nutrition/AdaptiveTdeeCard';
 import { QuickAddModal } from '../../components/nutrition/QuickAddModal';
 import { CreateRecipeModal } from '../../components/nutrition/CreateRecipeModal';
@@ -395,6 +397,15 @@ export default function NutritionPage() {
         {/* Banner Bilancio Energetico */}
         <CalorieBalanceBanner summary={summary} />
 
+        {/* Idratazione Quotidiana (leggera in SIMPLE, estesa in ADVANCED) */}
+        <HydrationCard
+          hydration={summary?.hydration}
+          selectedDate={selectedDate}
+          onChanged={() => {
+            void fetchNutrition();
+          }}
+        />
+
         {/* Adaptive TDEE V2 & EWMA Weight Trend */}
         <AdaptiveTdeeCard
           refreshKey={adaptiveRefreshKey}
@@ -627,6 +638,9 @@ export default function NutritionPage() {
             </div>
           )}
         </div>
+
+        {/* Micronutrienti Giornalieri (Strict Progressive Disclosure: ADVANCED only) */}
+        <MicronutrientsCard micronutrients={summary?.micronutrients} />
 
         {/* Modali Gestione */}
         <LogFoodModal

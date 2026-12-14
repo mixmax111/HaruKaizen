@@ -4,11 +4,16 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import {
   calculateRecipeNutrition,
   calculatePortionSnapshot,
+  normalizeMicronutrients,
+  scaleMicronutrientsForGrams,
   RecipeIngredientInput,
+  type MicronutrientKey,
+  type MicronutrientMap,
 } from '@harukaizen/shared';
 import {
   CreateRecipeDto,
@@ -363,7 +368,32 @@ export class RecipesService {
       portionValue: dto.portionValue,
     });
 
+    const ingredientMicros = recipe.calculation.ingredients.map((ing, idx) => {
+      const rawIng =
+        recipe.ingredients[idx]?.foodItemId === ing.foodItemId
+          ? recipe.ingredients[idx]
+          : recipe.ingredients.find((item) => item.foodItemId === ing.foodItemId);
+      const per100g = normalizeMicronutrients(rawIng?.foodItem?.micronutrients);
+      return scaleMicronutrientsForGrams(
+        per100g,
+        ing.computedWeightG * portion.portionRatio,
+      );
+    });
+
     if (dto.mode === 'SINGLE_ITEM') {
+      const summedMicros: MicronutrientMap = {};
+      for (const ingMicros of ingredientMicros) {
+        if (!ingMicros) continue;
+        for (const [key, val] of Object.entries(ingMicros)) {
+          if (val !== undefined) {
+            const k = key as MicronutrientKey;
+            summedMicros[k] = (summedMicros[k] ?? 0) + val;
+          }
+        }
+      }
+      const normalizedTotalMicros = normalizeMicronutrients(summedMicros);
+      const hasTotalMicros = Object.keys(normalizedTotalMicros).length > 0;
+
       const log = await this.prisma.nutritionLog.create({
         data: {
           userId,
@@ -381,6 +411,9 @@ export class RecipesService {
           carbsConsumed: portion.snapshot.carbsConsumed,
           fatConsumed: portion.snapshot.fatConsumed,
           fiberConsumed: portion.snapshot.fiberConsumed,
+          ...(hasTotalMicros && {
+            micronutrientsConsumed: normalizedTotalMicros as Prisma.InputJsonValue,
+          }),
         },
         include: { mealSlot: true },
       });
@@ -389,7 +422,7 @@ export class RecipesService {
     } else {
       // Modalità EXPLODED: crea N record separati, uno per ingrediente proporzionato
       const createdLogs = await this.prisma.$transaction(
-        recipe.calculation.ingredients.map((ing) => {
+        recipe.calculation.ingredients.map((ing, idx) => {
           const ingQuantityG = Math.round(ing.computedWeightG * portion.portionRatio * 10) / 10;
           const ingCalories = Math.round(ing.calories * portion.portionRatio);
           const ingProtein = Math.round(ing.protein * portion.portionRatio * 10) / 10;
@@ -397,6 +430,7 @@ export class RecipesService {
           const ingFat = Math.round(ing.fat * portion.portionRatio * 10) / 10;
           const ingFiber =
             ing.fiber !== null ? Math.round(ing.fiber * portion.portionRatio * 10) / 10 : null;
+          const ingMicros = ingredientMicros[idx];
 
           return this.prisma.nutritionLog.create({
             data: {
@@ -415,6 +449,9 @@ export class RecipesService {
               carbsConsumed: ingCarbs,
               fatConsumed: ingFat,
               fiberConsumed: ingFiber,
+              ...(ingMicros && {
+                micronutrientsConsumed: ingMicros as Prisma.InputJsonValue,
+              }),
             },
           });
         })

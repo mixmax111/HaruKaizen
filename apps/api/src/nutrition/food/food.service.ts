@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
+import { Prisma } from '@prisma/client';
+import { CREA_INRAN_FOODS, normalizeMicronutrients } from '@harukaizen/shared';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { FoodAggregatorService } from './food-aggregator.service.js';
 import {
@@ -35,6 +37,13 @@ export class FoodService {
     return parsed.getTime() > maxFuture.getTime() ? maxFuture : parsed;
   }
 
+  private toOptionalMicronutrientsJson(raw: unknown): Prisma.InputJsonValue | undefined {
+    const normalized = normalizeMicronutrients(raw);
+    return Object.keys(normalized).length > 0
+      ? (normalized as Prisma.InputJsonValue)
+      : undefined;
+  }
+
   async findByBarcode(barcode: string, userId?: string) {
     const cacheKey = `food:barcode:${barcode}:${userId || 'anon'}`;
 
@@ -55,8 +64,8 @@ export class FoodService {
     throw new NotFoundException(`Alimento con barcode ${barcode} non trovato.`);
   }
 
-  async search(query: string) {
-    return this.aggregator.search(query);
+  async search(query: string, userId?: string) {
+    return this.aggregator.search(query, userId);
   }
 
   async findById(id: string, userId?: string) {
@@ -73,6 +82,10 @@ export class FoodService {
    */
   async create(userId: string, dto: CreateFoodItemDto) {
     const safeTime = this.clampClientUpdatedAt(dto.clientUpdatedAt);
+    const hasExplicitMicros = dto.micronutrients !== undefined;
+    const normalizedMicros = hasExplicitMicros
+      ? this.toOptionalMicronutrientsJson(dto.micronutrients)
+      : undefined;
 
     // Idempotenza offline via clientSideId
     if (dto.clientSideId) {
@@ -102,6 +115,9 @@ export class FoodService {
             fiber100g: dto.fiber100g,
             sodium100g: dto.sodium100g,
             servingSizeG: dto.servingSizeG,
+            ...(hasExplicitMicros && {
+              micronutrients: normalizedMicros ?? Prisma.DbNull,
+            }),
             deletedAt: null,
             clientUpdatedAt: safeTime,
           },
@@ -122,6 +138,9 @@ export class FoodService {
         fiber100g: dto.fiber100g,
         sodium100g: dto.sodium100g,
         servingSizeG: dto.servingSizeG,
+        ...(normalizedMicros !== undefined && {
+          micronutrients: normalizedMicros,
+        }),
         isVerified: false,
         isUserEdited: true,
         source: dto.source || 'MANUAL_QUICK',
@@ -151,6 +170,10 @@ export class FoodService {
     }
 
     const safeTime = this.clampClientUpdatedAt(dto.clientUpdatedAt);
+    const hasExplicitMicros = dto.micronutrients !== undefined;
+    const explicitMicros = hasExplicitMicros
+      ? this.toOptionalMicronutrientsJson(dto.micronutrients)
+      : undefined;
 
     // Caso A: L'alimento è già una copia privata dell'utente
     if (original.userId === userId) {
@@ -169,6 +192,9 @@ export class FoodService {
           fiber100g: dto.fiber100g !== undefined ? dto.fiber100g : original.fiber100g,
           sodium100g: dto.sodium100g !== undefined ? dto.sodium100g : original.sodium100g,
           servingSizeG: dto.servingSizeG !== undefined ? dto.servingSizeG : original.servingSizeG,
+          ...(hasExplicitMicros && {
+            micronutrients: explicitMicros ?? Prisma.DbNull,
+          }),
           isUserEdited: true,
           clientUpdatedAt: safeTime,
         },
@@ -183,6 +209,10 @@ export class FoodService {
     }
 
     // Caso C: L'alimento è globale (userId === null). Creiamo un clone CoW!
+    const cloneMicros = hasExplicitMicros
+      ? explicitMicros
+      : this.toOptionalMicronutrientsJson(original.micronutrients);
+
     const clone = await this.prisma.foodItem.create({
       data: {
         userId,
@@ -195,6 +225,9 @@ export class FoodService {
         fiber100g: dto.fiber100g !== undefined ? dto.fiber100g : original.fiber100g,
         sodium100g: dto.sodium100g !== undefined ? dto.sodium100g : original.sodium100g,
         servingSizeG: dto.servingSizeG !== undefined ? dto.servingSizeG : original.servingSizeG,
+        ...(cloneMicros !== undefined && {
+          micronutrients: cloneMicros,
+        }),
         isVerified: false,
         isUserEdited: true,
         basedOnId: original.id,
@@ -245,7 +278,7 @@ export class FoodService {
 
   /**
    * Sincronizzazione Riferimento Provider (Client -> Server):
-   * Se il client mobile individua un prodotto OFF, invia solo (source, externalId).
+   * Se il client mobile individua un prodotto OFF o CREA_INRAN, invia solo (source, externalId).
    * Il server crea o ritorna la riga globale userId=null.
    */
   async syncProviderReference(userId: string, dto: SyncProviderReferenceDto) {
@@ -264,14 +297,77 @@ export class FoodService {
     });
 
     if (existing) {
+      if (existing.source === 'CREA_INRAN' && existing.micronutrients === null) {
+        const creaItem = CREA_INRAN_FOODS.find((f) => f.externalId === dto.externalId);
+        const creaMicros = creaItem
+          ? this.toOptionalMicronutrientsJson(creaItem.micronutrients)
+          : undefined;
+        if (creaMicros !== undefined) {
+          return this.prisma.foodItem.update({
+            where: { id: existing.id },
+            data: { micronutrients: creaMicros },
+          });
+        }
+      }
       return existing;
     }
 
-    // 2. Se non esiste, chiama il provider lato server
+    // 2. Se non esiste, risolvi catalogo CREA_INRAN o provider OFF lato server
+    if (dto.source === 'CREA_INRAN') {
+      const creaItem = CREA_INRAN_FOODS.find((f) => f.externalId === dto.externalId);
+      if (creaItem) {
+        const creaMicros = this.toOptionalMicronutrientsJson(creaItem.micronutrients);
+        try {
+          return await this.prisma.foodItem.create({
+            data: {
+              userId: null,
+              name: creaItem.name,
+              barcode: null,
+              calories100g: creaItem.calories100g,
+              protein100g: creaItem.protein100g,
+              carbs100g: creaItem.carbs100g,
+              fat100g: creaItem.fat100g,
+              fiber100g: creaItem.fiber100g,
+              sodium100g: creaItem.sodium100g,
+              servingSizeG: creaItem.servingSizeG,
+              ...(creaMicros !== undefined && { micronutrients: creaMicros }),
+              isVerified: true,
+              isUserEdited: false,
+              source: 'CREA_INRAN',
+              externalId: creaItem.externalId,
+            },
+          });
+        } catch (err: any) {
+          if (err?.code === 'P2002') {
+            const winner = await this.prisma.foodItem.findFirst({
+              where: {
+                source: 'CREA_INRAN',
+                externalId: creaItem.externalId,
+                userId: null,
+                deletedAt: null,
+              },
+            });
+            if (winner) return winner;
+          }
+          throw err;
+        }
+      }
+    }
+
     if (dto.source === 'OPEN_FOOD_FACTS' || dto.source === 'OPENFOODFACTS_V3') {
       const offItem = await this.aggregator.findByBarcode(dto.externalId);
       if (offItem?.id) {
-        return this.prisma.foodItem.findUnique({ where: { id: offItem.id } });
+        const persisted = await this.prisma.foodItem.findUnique({ where: { id: offItem.id } });
+        if (persisted && persisted.micronutrients === null && offItem.micronutrients) {
+          const normalized = this.toOptionalMicronutrientsJson(offItem.micronutrients);
+          if (normalized !== undefined) {
+            return this.prisma.foodItem.update({
+              where: { id: persisted.id },
+              data: { micronutrients: normalized },
+            });
+          }
+        }
+        return persisted;
       }
     }
 

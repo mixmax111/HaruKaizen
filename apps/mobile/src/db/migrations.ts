@@ -1,6 +1,6 @@
 import type { SQLiteExecutor } from './client';
 
-export const CURRENT_DB_VERSION = 3;
+export const CURRENT_DB_VERSION = 4;
 
 export const CORE_TABLE_NAMES = [
   'local_profile',
@@ -10,6 +10,7 @@ export const CORE_TABLE_NAMES = [
   'local_recipes',
   'local_recipe_ingredients',
   'local_nutrition_logs',
+  'local_hydration_logs',
   'local_measurements',
   'local_exercises',
   'local_workout_plans',
@@ -453,6 +454,24 @@ CREATE INDEX IF NOT EXISTS idx_adaptive_check_ins_created_deleted ON local_adapt
 CREATE INDEX IF NOT EXISTS idx_adaptive_check_ins_decision_deleted ON local_adaptive_check_ins(decision, deleted_at);
 `;
 
+const V4_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS local_hydration_logs (
+  id TEXT PRIMARY KEY,
+  client_side_id TEXT UNIQUE,
+  server_id TEXT UNIQUE,
+  amount_ml INTEGER NOT NULL,
+  logged_at TEXT NOT NULL,
+  notes TEXT,
+  sync_status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+  client_updated_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_hydration_logs_logged_at ON local_hydration_logs(logged_at, deleted_at);
+`;
+
 function ensureColumnExists(
   db: SQLiteExecutor,
   tableName: string,
@@ -500,6 +519,13 @@ export function runMigrations(db: SQLiteExecutor): number {
       ensureColumnExists(db, 'local_settings', 'target_mode_settings_json', 'TEXT');
       db.execSync(V3_MIGRATION_SQL);
       db.execSync('PRAGMA user_version = 3;');
+    }
+    if (versionInTxn < 4) {
+      ensureColumnExists(db, 'local_settings', 'daily_water_target_ml', 'INTEGER');
+      ensureColumnExists(db, 'local_food_items', 'micronutrients_json', 'TEXT');
+      ensureColumnExists(db, 'local_nutrition_logs', 'micronutrients_consumed_json', 'TEXT');
+      db.execSync(V4_MIGRATION_SQL);
+      db.execSync('PRAGMA user_version = 4;');
     }
   });
 

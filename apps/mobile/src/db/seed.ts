@@ -1,3 +1,4 @@
+import { CREA_INRAN_FOODS, type MicronutrientMap } from '@harukaizen/shared';
 import type { SQLiteExecutor } from './client';
 
 export interface SeedExerciseDefinition {
@@ -16,6 +17,7 @@ export interface SeedFoodDefinition {
   fat100g: number;
   fiber100g: number;
   sodium100g: number;
+  micronutrients?: MicronutrientMap;
 }
 
 export interface SeedMealSlotDefinition {
@@ -31,6 +33,23 @@ export function buildSeedExerciseId(name: string): string {
 export function buildSeedFoodId(barcode: string): string {
   return `seed-food-${barcode}`;
 }
+
+export function buildCreaFoodId(externalId: string): string {
+  return `crea-${externalId.toLowerCase()}`;
+}
+
+export const CERTIFIED_MICRONUTRIENTS_BY_BARCODE: Record<string, MicronutrientMap> = {
+  '8001234000010': { vitaminEMg: 0.7, vitaminB1Mg: 0.52, vitaminB2Mg: 0.14, vitaminB6Mg: 0.12, folateMcg: 32, calciumMg: 52, ironMg: 4.2, magnesiumMg: 148, potassiumMg: 362, sodiumMg: 5, zincMg: 3.6, phosphorusMg: 410, seleniumMcg: 29 },
+  '8001234000027': { vitaminB1Mg: 0.09, vitaminB2Mg: 0.14, vitaminB6Mg: 0.6, vitaminB12Mcg: 0.4, folateMcg: 4, calciumMg: 12, ironMg: 0.7, magnesiumMg: 28, potassiumMg: 330, sodiumMg: 65, zincMg: 0.9, phosphorusMg: 225, seleniumMcg: 24 },
+  '8001234000034': { vitaminB1Mg: 0.07, vitaminB2Mg: 0.02, vitaminB6Mg: 0.16, folateMcg: 8, calciumMg: 28, ironMg: 0.8, magnesiumMg: 25, potassiumMg: 115, sodiumMg: 2, zincMg: 1.1, phosphorusMg: 115, seleniumMcg: 15 },
+  '8001234000041': { vitaminAMcg: 160, vitaminDMcg: 2.0, vitaminEMg: 1.1, vitaminB1Mg: 0.07, vitaminB2Mg: 0.45, vitaminB6Mg: 0.14, vitaminB12Mcg: 1.1, folateMcg: 47, calciumMg: 53, ironMg: 1.7, magnesiumMg: 12, potassiumMg: 135, sodiumMg: 142, zincMg: 1.3, phosphorusMg: 195, seleniumMcg: 30 },
+  '8001234000058': { vitaminEMg: 22.4, vitaminKMcg: 60.2, ironMg: 0.4, potassiumMg: 1, sodiumMg: 0 },
+  '8001234000065': { vitaminB2Mg: 0.35, vitaminB12Mcg: 1.2, calciumMg: 420, magnesiumMg: 65, potassiumMg: 510, sodiumMg: 120, zincMg: 1.4, phosphorusMg: 350 },
+  '8001234000072': { vitaminDMcg: 2.0, vitaminB6Mg: 0.35, vitaminB12Mcg: 2.5, calciumMg: 14, ironMg: 1.3, magnesiumMg: 30, potassiumMg: 230, sodiumMg: 350, zincMg: 0.8, phosphorusMg: 195, seleniumMcg: 75 },
+  '8001234000089': { vitaminAMcg: 15, vitaminDMcg: 11.0, vitaminEMg: 1.8, vitaminB1Mg: 0.22, vitaminB2Mg: 0.16, vitaminB6Mg: 0.65, vitaminB12Mcg: 3.2, folateMcg: 25, calciumMg: 14, ironMg: 0.5, magnesiumMg: 29, potassiumMg: 390, sodiumMg: 55, zincMg: 0.6, phosphorusMg: 250, seleniumMcg: 38 },
+  '8001234000096': { vitaminEMg: 25.6, vitaminB1Mg: 0.21, vitaminB2Mg: 1.14, vitaminB6Mg: 0.14, folateMcg: 44, calciumMg: 269, ironMg: 3.7, magnesiumMg: 270, potassiumMg: 733, sodiumMg: 1, zincMg: 3.1, phosphorusMg: 481, seleniumMcg: 4.1 },
+  '8001234000102': { vitaminB2Mg: 0.24, vitaminB6Mg: 0.06, vitaminB12Mcg: 0.75, folateMcg: 12, calciumMg: 112, magnesiumMg: 11, potassiumMg: 141, sodiumMg: 40, zincMg: 0.5, phosphorusMg: 135, seleniumMcg: 10 },
+};
 
 /**
  * Exact 58 exercises mirrored verbatim from prisma/seed.ts:99-171.
@@ -227,11 +246,14 @@ export const SEED_MEAL_SLOTS: readonly SeedMealSlotDefinition[] = [
 
 /**
  * Idempotently populates local SQLite with the 58 verified exercises, 10 certified foods,
- * 4 default meal slots (when no active meal slots exist), and default settings row.
+ * 100 CREA/INRAN Italian foods with micronutrients, 4 default meal slots (when no active meal slots exist),
+ * and default settings row.
  */
 export function seedDatabase(db: SQLiteExecutor): {
   exercisesCount: number;
   foodsCount: number;
+  certifiedFoodsCount: number;
+  creaFoodsCount: number;
   mealSlotsInserted: number;
 } {
   const now = new Date().toISOString();
@@ -239,26 +261,57 @@ export function seedDatabase(db: SQLiteExecutor): {
 
   db.withTransactionSync(() => {
     // 1. Default local settings row (idempotent)
-    db.runSync(
-      `INSERT OR IGNORE INTO local_settings (
-        id, experience_mode, is_dark_mode, timezone, locale, coach_tone,
-        target_mode, goal_type, deficit_pct, surplus_pct, protein_per_kg,
-        fat_pct, calorie_balance_mode, burned_calorie_recovery_pct,
-        is_pregnant, is_lactating, ai_daily_request_limit, has_api_key,
-        sync_status, updated_at
-      ) VALUES (
-        'local-default', 'SIMPLE', 0, 'Europe/Rome', 'it-IT', 'KAIZEN',
-        'AUTO', 'MAINTENANCE', 15.0, 10.0, 2.0,
-        25.0, 'SIMPLE', 50.0,
-        0, 0, 20, 0,
-        'LOCAL_ONLY', ?
-      )`,
-      [now],
+    const hasSettingsRow = db.getFirstSync<{ id: string }>(
+      `SELECT id FROM local_settings LIMIT 1`,
     );
+    if (!hasSettingsRow) {
+      db.runSync(
+        `INSERT OR IGNORE INTO local_settings (
+          id, experience_mode, is_dark_mode, timezone, locale, coach_tone,
+          target_mode, goal_type, deficit_pct, surplus_pct, protein_per_kg,
+          fat_pct, calorie_balance_mode, burned_calorie_recovery_pct,
+          is_pregnant, is_lactating, ai_daily_request_limit, has_api_key,
+          sync_status, updated_at
+        ) VALUES (
+          'local-default', 'SIMPLE', 0, 'Europe/Rome', 'it-IT', 'KAIZEN',
+          'AUTO', 'MAINTENANCE', 15.0, 10.0, 2.0,
+          25.0, 'SIMPLE', 50.0,
+          0, 0, 20, 0,
+          'LOCAL_ONLY', ?
+        )`,
+        [now],
+      );
+    }
 
-    // 2. 58 verified exercises
+    // 2. 58 verified exercises (fast map pre-check to skip per-row writes on repeated boots)
+    const existingExRows = db.getAllSync<{
+      id: string;
+      name: string;
+      category: string;
+      equipment: string | null;
+      default_met_value: number;
+      is_verified: number;
+    }>(
+      `SELECT id, name, category, equipment, default_met_value, is_verified
+       FROM local_exercises
+       WHERE id LIKE 'seed-%'`,
+    );
+    const existingExById = new Map(existingExRows.map((row) => [row.id, row]));
+
     for (const ex of SEED_EXERCISES) {
       const id = buildSeedExerciseId(ex.name);
+      const existing = existingExById.get(id);
+      if (
+        existing &&
+        existing.is_verified === 1 &&
+        existing.name === ex.name &&
+        existing.category === ex.category &&
+        (existing.equipment ?? '') === (ex.equipment ?? '') &&
+        existing.default_met_value === ex.defaultMetValue
+      ) {
+        continue;
+      }
+
       db.runSync(
         `INSERT INTO local_exercises (
           id, client_side_id, server_id, name, category, equipment,
@@ -282,24 +335,41 @@ export function seedDatabase(db: SQLiteExecutor): {
       );
     }
 
-    // 3. 10 certified foods
+    // 3. 10 certified foods with micronutrients backfill
+    const existingCertRows = db.getAllSync<{
+      id: string;
+      barcode: string | null;
+      source: string;
+      micronutrients_json: string | null;
+      deleted_at: string | null;
+    }>(
+      `SELECT id, barcode, source, micronutrients_json, deleted_at
+       FROM local_food_items
+       WHERE id LIKE 'seed-food-%' OR source = 'CERTIFIED_SEED'`,
+    );
+    const existingCertById = new Map(existingCertRows.map((row) => [row.id, row]));
+    const existingCertByBarcode = new Map(
+      existingCertRows
+        .filter((row) => row.barcode && row.source === 'CERTIFIED_SEED' && row.deleted_at === null)
+        .map((row) => [row.barcode!, row]),
+    );
+
     for (const food of SEED_CERTIFIED_FOODS) {
       const id = buildSeedFoodId(food.barcode);
-      const existing = db.getFirstSync<{ id: string }>(
-        `SELECT id FROM local_food_items
-         WHERE id = ? OR (barcode = ? AND source = 'CERTIFIED_SEED' AND deleted_at IS NULL)
-         LIMIT 1`,
-        [id, food.barcode],
-      );
+      const micros = CERTIFIED_MICRONUTRIENTS_BY_BARCODE[food.barcode] ?? food.micronutrients;
+      const microsJson =
+        micros && Object.keys(micros).length > 0 ? JSON.stringify(micros) : null;
+      const existing = existingCertById.get(id) ?? existingCertByBarcode.get(food.barcode);
+
       if (!existing) {
         db.runSync(
           `INSERT INTO local_food_items (
             id, client_side_id, server_id, name, brand, barcode,
             calories_100g, protein_100g, carbs_100g, fat_100g, fiber_100g, sodium_100g,
-            serving_size_g, is_verified, is_user_edited, based_on_id, source,
+            micronutrients_json, serving_size_g, is_verified, is_user_edited, based_on_id, source,
             fetched_at, external_id, sync_status, client_updated_at,
             created_at, updated_at, deleted_at
-          ) VALUES (?, NULL, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 0, NULL, 'CERTIFIED_SEED', NULL, NULL, 'SYNCED', NULL, ?, ?, NULL)`,
+          ) VALUES (?, NULL, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 0, NULL, 'CERTIFIED_SEED', NULL, NULL, 'SYNCED', NULL, ?, ?, NULL)`,
           [
             id,
             food.name,
@@ -310,14 +380,93 @@ export function seedDatabase(db: SQLiteExecutor): {
             food.fat100g,
             food.fiber100g,
             food.sodium100g,
+            microsJson,
             now,
             now,
           ],
         );
+      } else if (
+        existing.deleted_at === null &&
+        microsJson &&
+        (!existing.micronutrients_json || !existing.micronutrients_json.trim())
+      ) {
+        db.runSync(
+          `UPDATE local_food_items
+           SET micronutrients_json = ?,
+               updated_at = ?
+           WHERE id = ?`,
+          [microsJson, now, existing.id],
+        );
       }
     }
 
-    // 4. 4 default meal slots (only when no active non-deleted meal slots exist)
+    // 4. 100 CREA/INRAN Italian foods (fast map check + single-txn insert + FTS5 auto-trigger)
+    const existingCreaRows = db.getAllSync<{
+      id: string;
+      external_id: string | null;
+      micronutrients_json: string | null;
+      deleted_at: string | null;
+    }>(
+      `SELECT id, external_id, micronutrients_json, deleted_at
+       FROM local_food_items
+       WHERE id LIKE 'crea-%' OR source = 'CREA_INRAN'`,
+    );
+    const existingCreaById = new Map(existingCreaRows.map((row) => [row.id, row]));
+    const existingCreaByExternalId = new Map(
+      existingCreaRows
+        .filter((row) => typeof row.external_id === 'string' && row.deleted_at === null)
+        .map((row) => [row.external_id!, row]),
+    );
+
+    for (const item of CREA_INRAN_FOODS) {
+      const id = buildCreaFoodId(item.externalId);
+      const microsJson = JSON.stringify(item.micronutrients);
+      const existing =
+        existingCreaById.get(id) ?? existingCreaByExternalId.get(item.externalId);
+
+      if (!existing) {
+        db.runSync(
+          `INSERT OR IGNORE INTO local_food_items (
+            id, client_side_id, server_id, name, brand, barcode,
+            calories_100g, protein_100g, carbs_100g, fat_100g, fiber_100g, sodium_100g,
+            micronutrients_json, serving_size_g, is_verified, is_user_edited, based_on_id, source,
+            fetched_at, external_id, sync_status, client_updated_at,
+            created_at, updated_at, deleted_at
+          ) VALUES (?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, NULL, 'CREA_INRAN', NULL, ?, 'SYNCED', NULL, ?, ?, NULL)`,
+          [
+            id,
+            id,
+            item.name.normalize('NFC'),
+            item.calories100g,
+            item.protein100g,
+            item.carbs100g,
+            item.fat100g,
+            item.fiber100g,
+            item.sodium100g,
+            microsJson,
+            item.servingSizeG,
+            item.externalId,
+            now,
+            now,
+          ],
+        );
+      } else if (
+        existing.deleted_at === null &&
+        (!existing.micronutrients_json || !existing.micronutrients_json.trim())
+      ) {
+        db.runSync(
+          `UPDATE local_food_items
+           SET micronutrients_json = ?,
+               serving_size_g = COALESCE(serving_size_g, ?),
+               is_verified = 1,
+               updated_at = ?
+           WHERE id = ?`,
+          [microsJson, item.servingSizeG, now, existing.id],
+        );
+      }
+    }
+
+    // 5. 4 default meal slots (only when no active non-deleted meal slots exist)
     const slotCountRow = db.getFirstSync<{ count: number }>(
       `SELECT COUNT(*) AS count FROM local_meal_slots WHERE deleted_at IS NULL`,
     );
@@ -341,7 +490,9 @@ export function seedDatabase(db: SQLiteExecutor): {
 
   return {
     exercisesCount: SEED_EXERCISES.length,
-    foodsCount: SEED_CERTIFIED_FOODS.length,
+    foodsCount: SEED_CERTIFIED_FOODS.length + CREA_INRAN_FOODS.length,
+    certifiedFoodsCount: SEED_CERTIFIED_FOODS.length,
+    creaFoodsCount: CREA_INRAN_FOODS.length,
     mealSlotsInserted,
   };
 }

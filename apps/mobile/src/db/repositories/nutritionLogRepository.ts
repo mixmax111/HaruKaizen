@@ -1,18 +1,27 @@
 import {
+  aggregateDailyMicronutrients,
   applyDayTypeTargetModulation,
   calculateDailyCalorieBalance,
   calculateDailyFiberSummary,
   calculateNutritionalTargets,
   resolveDayType,
+  scaleMicronutrientsForGrams,
   type DailyCalorieBalanceResult,
   type DailyFiberSummaryResult,
+  type DailyMicronutrientSummary,
   type DayType,
   type DayTypeSource,
+  type MicronutrientMap,
   type TdeeEngineResult,
 } from '@harukaizen/shared';
 import type { SQLiteExecutor } from '../client';
 import { getDatabase } from '../client';
 import { generateUuid } from '../../utils/uuid';
+import { parseMicronutrientsJson, serializeMicronutrients } from './foodRepository';
+import {
+  getDailyHydrationSummary,
+  type DailyHydrationSummaryResult,
+} from './hydrationRepository';
 import { getLatestMeasurement } from './measurementRepository';
 import { listMealSlots } from './mealSlotRepository';
 import { getProfile } from './profileRepository';
@@ -41,6 +50,7 @@ export interface LocalNutritionLogRecord {
   carbsConsumed: number;
   fatConsumed: number;
   fiberConsumed: number | null;
+  micronutrientsConsumed: MicronutrientMap | null;
   syncStatus: string;
   clientUpdatedAt: string | null;
   createdAt: string;
@@ -70,6 +80,7 @@ interface RawNutritionLogRow {
   carbs_consumed: number | null;
   fat_consumed: number | null;
   fiber_consumed: number | null;
+  micronutrients_consumed_json?: string | null;
   sync_status: string;
   client_updated_at: string | null;
   created_at: string;
@@ -106,6 +117,7 @@ function mapNutritionLogRow(row: RawNutritionLogRow): LocalNutritionLogRecord {
     carbsConsumed: row.carbs_consumed ?? 0,
     fatConsumed: row.fat_consumed ?? 0,
     fiberConsumed: row.fiber_consumed,
+    micronutrientsConsumed: parseMicronutrientsJson(row.micronutrients_consumed_json),
     syncStatus: row.sync_status,
     clientUpdatedAt: row.client_updated_at,
     createdAt: row.created_at,
@@ -222,6 +234,7 @@ export interface CreateNutritionLogInput {
   carbsConsumed?: number | null;
   fatConsumed?: number | null;
   fiberConsumed?: number | null;
+  micronutrientsConsumed?: MicronutrientMap | null;
   syncStatus?: 'LOCAL_ONLY' | 'PENDING' | 'SYNCED';
 }
 
@@ -267,6 +280,19 @@ export function createNutritionLog(
       ? null
       : Math.max(0, Number(input.fiberConsumed) || 0);
 
+  let micronutrientsConsumedJson: string | null = null;
+  if (input.micronutrientsConsumed !== undefined) {
+    micronutrientsConsumedJson = serializeMicronutrients(input.micronutrientsConsumed);
+  } else if (entryType === 'FOOD_ITEM' && resolvedFoodId) {
+    const foodRow = db.getFirstSync<{ micronutrients_json: string | null }>(
+      `SELECT micronutrients_json FROM local_food_items WHERE id = ? LIMIT 1`,
+      [resolvedFoodId],
+    );
+    const foodMicros = parseMicronutrientsJson(foodRow?.micronutrients_json);
+    const scaled = scaleMicronutrientsForGrams(foodMicros, quantityG);
+    micronutrientsConsumedJson = serializeMicronutrients(scaled);
+  }
+
   const syncStatus = input.syncStatus ?? 'LOCAL_ONLY';
 
   db.runSync(
@@ -274,8 +300,9 @@ export function createNutritionLog(
       id, client_side_id, server_id, food_item_id, meal_slot_id, recipe_id,
       logged_at, meal_type, entry_type, custom_food_name, recipe_name_snapshot,
       quantity_g, calories_consumed, protein_consumed, carbs_consumed, fat_consumed, fiber_consumed,
+      micronutrients_consumed_json,
       sync_status, client_updated_at, created_at, updated_at, deleted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
     ON CONFLICT(id) DO UPDATE SET
       food_item_id = excluded.food_item_id,
       meal_slot_id = excluded.meal_slot_id,
@@ -291,6 +318,7 @@ export function createNutritionLog(
       carbs_consumed = excluded.carbs_consumed,
       fat_consumed = excluded.fat_consumed,
       fiber_consumed = excluded.fiber_consumed,
+      micronutrients_consumed_json = excluded.micronutrients_consumed_json,
       sync_status = excluded.sync_status,
       client_updated_at = excluded.client_updated_at,
       updated_at = excluded.updated_at,
@@ -313,6 +341,7 @@ export function createNutritionLog(
       carbsConsumed !== null ? Math.round(carbsConsumed * 10) / 10 : null,
       fatConsumed !== null ? Math.round(fatConsumed * 10) / 10 : null,
       fiberConsumed !== null ? Math.round(fiberConsumed * 10) / 10 : null,
+      micronutrientsConsumedJson,
       syncStatus,
       now,
       now,

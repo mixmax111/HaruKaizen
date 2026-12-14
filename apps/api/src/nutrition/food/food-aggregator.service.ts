@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { normalizeMicronutrients } from '@harukaizen/shared';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { OpenFoodFactsService } from './openfoodfacts.service.js';
 import { UsdaFallbackService } from './usda-fallback.service.js';
@@ -8,6 +10,8 @@ export interface AggregatedFoodResult extends StandardizedFoodItem {
   id?: string;
   calories100g: number;
   isVerified?: boolean;
+  isUserEdited?: boolean;
+  basedOnId?: string | null;
 }
 
 @Injectable()
@@ -19,6 +23,20 @@ export class FoodAggregatorService {
     private readonly offService: OpenFoodFactsService,
     private readonly usdaFallbackService: UsdaFallbackService,
   ) {}
+
+  private getSearchPriority(
+    item: {
+      userId?: string | null;
+      source?: string | null;
+      isVerified?: boolean | null;
+    },
+    currentUserId?: string,
+  ): number {
+    if (currentUserId && item.userId === currentUserId) return 0;
+    if (item.source === 'CREA_INRAN') return 1;
+    if (item.isVerified) return 2;
+    return 3;
+  }
 
   /**
    * 3-Tier Barcode Lookup Pipeline:
@@ -94,7 +112,7 @@ export class FoodAggregatorService {
 
   /**
    * 3-Tier Text Search Pipeline:
-   * 1. Query Local PostgreSQL FoodItems
+   * 1. Query Local PostgreSQL FoodItems (prioritising CoW user items -> CREA_INRAN -> verified)
    * 2. If results < 5, query Tier 2 (OFF v3) and Tier 3 (USDA / Sovereign Staples)
    * 3. Merge, deduplicate, and persist new items
    */
@@ -117,13 +135,17 @@ export class FoodAggregatorService {
       take: 20,
     });
 
-    const results: AggregatedFoodResult[] = localItems.map((item) =>
+    const rankedLocalItems = [...localItems].sort(
+      (a, b) => this.getSearchPriority(a, userId) - this.getSearchPriority(b, userId),
+    );
+
+    const results: AggregatedFoodResult[] = rankedLocalItems.map((item) =>
       this.mapLocalToAggregated(item, 'LOCAL_DB'),
     );
 
     // If local results are sufficient (>= 5), return immediately
     if (results.length >= 5) {
-      return results;
+      return results.slice(0, 20);
     }
 
     // 2. Query Tier 2 & Tier 3 in parallel or sequential fallback
@@ -157,8 +179,13 @@ export class FoodAggregatorService {
           );
         } catch {
           // If upsert fails (e.g. concurrent conflict), still include in response
+          const normalizedExtMicros = normalizeMicronutrients(extItem.micronutrients);
           results.push({
             ...extItem,
+            micronutrients:
+              Object.keys(normalizedExtMicros).length > 0 ? normalizedExtMicros : null,
+            servingSizeG: extItem.servingSizeG ?? null,
+            externalId: extItem.externalId ?? extItem.barcode ?? null,
             calories100g: extItem.kcalPer100g,
           });
         }
@@ -175,6 +202,11 @@ export class FoodAggregatorService {
   async upsertFoodItem(item: StandardizedFoodItem) {
     const now = new Date();
     const source = item.source || 'OPEN_FOOD_FACTS';
+    const normalizedMicros = normalizeMicronutrients(item.micronutrients);
+    const micronutrientsData =
+      Object.keys(normalizedMicros).length > 0
+        ? (normalizedMicros as Prisma.InputJsonValue)
+        : undefined;
 
     if (item.barcode) {
       // Cerca riga globale per barcode (userId null)
@@ -202,8 +234,14 @@ export class FoodAggregatorService {
             fat100g: item.fatPer100g,
             fiber100g: item.fiberPer100g ?? null,
             sodium100g: item.sodium100g ?? null,
+            ...(item.servingSizeG !== undefined && {
+              servingSizeG: item.servingSizeG,
+            }),
+            ...(micronutrientsData !== undefined && {
+              micronutrients: micronutrientsData,
+            }),
             source,
-            externalId: item.barcode,
+            externalId: item.externalId ?? item.barcode,
             fetchedAt: now,
           },
         });
@@ -221,10 +259,14 @@ export class FoodAggregatorService {
             fat100g: item.fatPer100g,
             fiber100g: item.fiberPer100g ?? null,
             sodium100g: item.sodium100g ?? null,
+            servingSizeG: item.servingSizeG ?? null,
+            ...(micronutrientsData !== undefined && {
+              micronutrients: micronutrientsData,
+            }),
             isVerified: false,
             isUserEdited: false,
             source,
-            externalId: item.barcode,
+            externalId: item.externalId ?? item.barcode,
             fetchedAt: now,
           },
         });
@@ -235,7 +277,7 @@ export class FoodAggregatorService {
           const winner = await this.prisma.foodItem.findFirst({
             where: {
               source,
-              externalId: item.barcode,
+              externalId: item.externalId ?? item.barcode,
               userId: null,
               deletedAt: null,
             },
@@ -269,9 +311,14 @@ export class FoodAggregatorService {
         fat100g: item.fatPer100g,
         fiber100g: item.fiberPer100g ?? null,
         sodium100g: item.sodium100g ?? null,
+        servingSizeG: item.servingSizeG ?? null,
+        ...(micronutrientsData !== undefined && {
+          micronutrients: micronutrientsData,
+        }),
         isVerified: false,
         isUserEdited: false,
         source,
+        externalId: item.externalId ?? null,
         fetchedAt: now,
       },
     });
@@ -279,9 +326,20 @@ export class FoodAggregatorService {
 
   private mapLocalToAggregated(
     item: any,
-    source: 'LOCAL_DB' | 'OPENFOODFACTS_V3' | 'USDA_FALLBACK',
+    fallbackSource: 'LOCAL_DB' | 'OPENFOODFACTS_V3' | 'USDA_FALLBACK' | string,
     imageUrl?: string,
   ): AggregatedFoodResult {
+    const normalizedMicros = normalizeMicronutrients(item.micronutrients);
+    const micronutrients =
+      Object.keys(normalizedMicros).length > 0 ? normalizedMicros : null;
+    const resolvedSource =
+      fallbackSource === 'LOCAL_DB' &&
+      typeof item.source === 'string' &&
+      item.source.trim().length > 0 &&
+      item.source !== 'LOCAL'
+        ? item.source
+        : fallbackSource;
+
     return {
       id: item.id,
       barcode: item.barcode ?? undefined,
@@ -289,13 +347,18 @@ export class FoodAggregatorService {
       kcalPer100g: item.calories100g,
       calories100g: item.calories100g,
       proteinPer100g: item.protein100g,
-      carbsPer100g: item.carbsPer100g,
+      carbsPer100g: item.carbs100g,
       fatPer100g: item.fat100g,
       fiberPer100g: item.fiber100g ?? undefined,
       sodium100g: item.sodium100g ?? undefined,
+      servingSizeG: item.servingSizeG ?? null,
+      micronutrients,
+      externalId: item.externalId ?? null,
       isVerified: item.isVerified,
+      isUserEdited: item.isUserEdited,
+      basedOnId: item.basedOnId ?? null,
       imageUrl,
-      source,
+      source: resolvedSource,
     };
   }
 }

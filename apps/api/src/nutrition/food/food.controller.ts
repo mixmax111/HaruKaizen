@@ -32,8 +32,8 @@ export class FoodController {
   }
 
   @Get('search')
-  search(@Query('q') query: string) {
-    return this.foodService.search(query || '');
+  search(@Query('q') query: string, @CurrentUser() user?: JwtPayload) {
+    return this.foodService.search(query || '', user?.sub);
   }
 
   @Post()
