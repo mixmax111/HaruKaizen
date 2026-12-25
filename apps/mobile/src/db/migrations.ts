@@ -1,7 +1,7 @@
 import { SEED_EXERCISE_MUSCLE_MAP } from '@harukaizen/shared';
 import type { SQLiteExecutor } from './client';
 
-export const CURRENT_DB_VERSION = 6;
+export const CURRENT_DB_VERSION = 7;
 
 export const CORE_TABLE_NAMES = [
   'local_profile',
@@ -21,6 +21,9 @@ export const CORE_TABLE_NAMES = [
   'local_workout_log_exercises',
   'local_workout_log_sets',
   'local_muscle_volume_thresholds',
+  'local_daily_biometrics',
+  'local_biometric_samples',
+  'local_health_sync_state',
   'local_progress_media',
   'local_favorite_foods',
   'local_adaptive_check_ins',
@@ -599,6 +602,78 @@ export function migrateToV6(db: SQLiteExecutor): void {
   }
 }
 
+const V7_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS local_daily_biometrics (
+  id TEXT PRIMARY KEY,
+  date_key TEXT NOT NULL,
+  source TEXT NOT NULL,
+  steps INTEGER,
+  sleep_minutes INTEGER,
+  resting_heart_rate_bpm INTEGER,
+  hrv_ms REAL,
+  hrv_type TEXT,
+  weight_kg REAL,
+  active_calories_kcal INTEGER,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  UNIQUE(date_key, source)
+);
+
+CREATE TABLE IF NOT EXISTS local_biometric_samples (
+  id TEXT PRIMARY KEY,
+  date_key TEXT NOT NULL,
+  source TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  source_app TEXT,
+  steps INTEGER,
+  sleep_minutes INTEGER,
+  resting_heart_rate_bpm INTEGER,
+  hrv_ms REAL,
+  hrv_type TEXT,
+  weight_kg REAL,
+  active_calories_kcal INTEGER,
+  recorded_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  UNIQUE(source, external_id)
+);
+
+CREATE TABLE IF NOT EXISTS local_health_sync_state (
+  provider TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  change_token TEXT,
+  read_permissions_json TEXT,
+  write_permissions_json TEXT,
+  last_sync_at TEXT,
+  last_status TEXT,
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_daily_biometrics_date_deleted
+  ON local_daily_biometrics(date_key, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_local_biometric_samples_date_deleted
+  ON local_biometric_samples(date_key, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_local_biometric_samples_source_ext
+  ON local_biometric_samples(source, external_id);
+CREATE INDEX IF NOT EXISTS idx_local_measurements_source_ext
+  ON local_measurements(source, external_id);
+`;
+
+export function migrateToV7(db: SQLiteExecutor): void {
+  ensureColumnExists(db, 'local_measurements', 'source', "TEXT NOT NULL DEFAULT 'MANUAL'");
+  ensureColumnExists(db, 'local_measurements', 'external_id', 'TEXT');
+  ensureColumnExists(db, 'local_measurements', 'source_app', 'TEXT');
+  ensureColumnExists(db, 'local_measurements', 'measured_at', 'TEXT');
+
+  ensureColumnExists(db, 'local_settings', 'sync_write_workouts', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumnExists(db, 'local_settings', 'sync_write_weight', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumnExists(db, 'local_settings', 'health_connect_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumnExists(db, 'local_settings', 'apple_health_enabled', 'INTEGER NOT NULL DEFAULT 0');
+
+  db.execSync(V7_MIGRATION_SQL);
+}
+
 export function getUserVersion(db: SQLiteExecutor): number {
   const row = db.getFirstSync<{ user_version: number }>('PRAGMA user_version;');
   return Number(row?.user_version ?? 0);
@@ -649,6 +724,10 @@ export function runMigrations(db: SQLiteExecutor): number {
     if (versionInTxn < 6) {
       migrateToV6(db);
       db.execSync('PRAGMA user_version = 6;');
+    }
+    if (versionInTxn < 7) {
+      migrateToV7(db);
+      db.execSync('PRAGMA user_version = 7;');
     }
   });
 

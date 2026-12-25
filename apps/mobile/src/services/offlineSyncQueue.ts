@@ -1681,6 +1681,9 @@ export async function clearUserOwnedLocalData(dbOverride?: SQLiteExecutor): Prom
       db.runSync(`DELETE FROM local_adaptive_check_ins`);
       db.runSync(`DELETE FROM local_favorite_foods`);
       db.runSync(`DELETE FROM local_muscle_volume_thresholds`);
+      db.runSync(`DELETE FROM local_biometric_samples`);
+      db.runSync(`DELETE FROM local_daily_biometrics`);
+      db.runSync(`DELETE FROM local_health_sync_state`);
       db.runSync(`DELETE FROM local_workout_log_sets`);
       db.runSync(`DELETE FROM local_workout_log_exercises`);
       db.runSync(`DELETE FROM local_workout_logs`);

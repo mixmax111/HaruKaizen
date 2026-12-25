@@ -72,6 +72,9 @@ model User {
   adaptiveCheckIns       AdaptiveTdeeCheckIn[]
   hydrationLogs          HydrationLog[]
   muscleVolumeThresholds MuscleVolumeThreshold[]
+  wearableConnection     WearableConnection?
+  dailyBiometrics        DailyBiometric[]
+  biometricSamples       BiometricSample[]
 
   @@map("users")
 }
@@ -113,6 +116,10 @@ model UserSettings {
   targetModeSettings        Json?     @map("target_mode_settings")
   dailyWaterTargetMl        Int?      @map("daily_water_target_ml")
   gymPlatePreferences       Json?     @map("gym_plate_preferences")
+  syncWriteWorkouts         Boolean   @default(false) @map("sync_write_workouts")
+  syncWriteWeight           Boolean   @default(false) @map("sync_write_weight")
+  healthConnectEnabled      Boolean   @default(false) @map("health_connect_enabled")
+  appleHealthEnabled        Boolean   @default(false) @map("apple_health_enabled")
   clientUpdatedAt           DateTime? @map("client_updated_at")
 
   updatedAt            DateTime @updatedAt @map("updated_at")
@@ -137,6 +144,10 @@ model Measurement {
   armsCm            Float?    @map("arms_cm")
   waistCm           Float?    @map("waist_cm")
   legsCm            Float?    @map("legs_cm")
+  source            String    @default("MANUAL")
+  externalId        String?   @map("external_id")
+  sourceApp         String?   @map("source_app")
+  measuredAt        DateTime? @map("measured_at")
 
   recordedAt        DateTime  @map("recorded_at") @db.Date
   createdAt         DateTime  @default(now()) @map("created_at")
@@ -146,6 +157,7 @@ model Measurement {
   user              User      @relation(fields: [userId], references: [id])
 
   @@unique([userId, clientSideId])
+  @@unique([userId, source, externalId])
   @@map("measurements")
 }
 
@@ -681,3 +693,76 @@ model MuscleVolumeThreshold {
   @@index([userId, deletedAt])
   @@map("muscle_volume_thresholds")
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WEARABLES BRIDGE & BIOMETRIA (SPRINT 10)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model WearableConnection {
+  id                     String    @id @default(uuid())
+  userId                 String    @unique @map("user_id")
+  userToken              String    @unique @map("user_token")
+  encryptedWebhookSecret String    @map("encrypted_webhook_secret")
+  enabled                Boolean   @default(true)
+  lastWebhookAt          DateTime? @map("last_webhook_at")
+  lastImportAt           DateTime? @map("last_import_at")
+  secretRotatedAt        DateTime  @default(now()) @map("secret_rotated_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("wearable_connections")
+}
+
+model DailyBiometric {
+  id                  String    @id @default(uuid())
+  userId              String    @map("user_id")
+  dateKey             String    @map("date_key")
+  source              String
+  steps               Int?
+  sleepMinutes        Int?      @map("sleep_minutes")
+  restingHeartRateBpm Int?      @map("resting_heart_rate_bpm")
+  hrvMs               Float?    @map("hrv_ms")
+  hrvType             String?   @map("hrv_type")
+  weightKg            Float?    @map("weight_kg")
+  activeCaloriesKcal  Int?      @map("active_calories_kcal")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
+
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dateKey, source])
+  @@index([userId, dateKey, deletedAt])
+  @@index([userId, updatedAt])
+  @@map("daily_biometrics")
+}
+
+model BiometricSample {
+  id                  String    @id @default(uuid())
+  userId              String    @map("user_id")
+  dateKey             String    @map("date_key")
+  source              String
+  externalId          String    @map("external_id")
+  sourceApp           String?   @map("source_app")
+  steps               Int?
+  sleepMinutes        Int?      @map("sleep_minutes")
+  restingHeartRateBpm Int?      @map("resting_heart_rate_bpm")
+  hrvMs               Float?    @map("hrv_ms")
+  hrvType             String?   @map("hrv_type")
+  weightKg            Float?    @map("weight_kg")
+  activeCaloriesKcal  Int?      @map("active_calories_kcal")
+  recordedAt          DateTime  @map("recorded_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
+
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, source, externalId])
+  @@index([userId, dateKey, deletedAt])
+  @@index([userId, updatedAt])
+  @@map("biometric_samples")
+}
+

@@ -26,3 +26,6 @@ export * from './workout/progression.js';
 export * from './workout/plate-calculator.js';
 export * from './workout/muscle-volume.js';
 export * from './workout/superset-blocks.js';
+
+// Wearables Bridge (Sprint 10)
+export * from './wearables/wearables.js';

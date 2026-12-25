@@ -54,6 +54,18 @@ describe('UsersService', () => {
         findMany: vi.fn().mockResolvedValue([]),
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
+      wearableConnection: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      dailyBiometric: {
+        findMany: vi.fn().mockResolvedValue([]),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      biometricSample: {
+        findMany: vi.fn().mockResolvedValue([]),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
       $transaction: vi.fn(),
     };
     mockPrisma.$transaction.mockImplementation(async (cb: (tx: any) => Promise<any>) => cb(mockPrisma));
@@ -83,6 +95,10 @@ describe('UsersService', () => {
             targetModeSettings: true,
             dailyWaterTargetMl: true,
             gymPlatePreferences: true,
+            syncWriteWorkouts: true,
+            syncWriteWeight: true,
+            healthConnectEnabled: true,
+            appleHealthEnabled: true,
           }),
         },
       },
@@ -91,7 +107,7 @@ describe('UsersService', () => {
     expect(result.userSettings?.experienceMode).toBe(ExperienceMode.SIMPLE);
   });
 
-  it('exportData explicitly selects experienceMode and includes favoriteFoods, adaptiveCheckIns, hydrationLogs, and muscleVolumeThresholds', async () => {
+  it('exportData explicitly selects experienceMode and includes favoriteFoods, adaptiveCheckIns, hydrationLogs, muscleVolumeThresholds, and wearables (without encrypted secret)', async () => {
     // First call from verifyPasswordOrThrow (no passwordHash => OAuth/local skip)
     mockPrisma.user.findUnique
       .mockResolvedValueOnce({ passwordHash: null, authProvider: 'google' })
@@ -108,6 +124,10 @@ describe('UsersService', () => {
       targetModeSettings: { dayTypeCyclingEnabled: true },
       dailyWaterTargetMl: 3000,
       gymPlatePreferences: { barbellWeightKg: 15, availablePlatesKg: [20, 10, 5] },
+      syncWriteWorkouts: false,
+      syncWriteWeight: false,
+      healthConnectEnabled: true,
+      appleHealthEnabled: false,
     });
     mockPrisma.hydrationLog.findMany.mockResolvedValueOnce([
       { id: 'hyd-1', amountMl: 500 },
@@ -130,6 +150,17 @@ describe('UsersService', () => {
         mrv: 24,
       },
     ]);
+    mockPrisma.wearableConnection.findUnique.mockResolvedValueOnce({
+      id: 'wc-1',
+      userToken: 'tok-123',
+      enabled: true,
+    });
+    mockPrisma.dailyBiometric.findMany.mockResolvedValueOnce([
+      { id: 'db-1', dateKey: '2026-12-25', source: 'GARMIN_CSV', steps: 9500 },
+    ]);
+    mockPrisma.biometricSample.findMany.mockResolvedValueOnce([
+      { id: 'bs-1', dateKey: '2026-12-25', source: 'GARMIN_CSV', externalId: 'ext-1' },
+    ]);
 
     const exported = await service.exportData('user-1');
 
@@ -140,7 +171,24 @@ describe('UsersService', () => {
         targetModeSettings: true,
         dailyWaterTargetMl: true,
         gymPlatePreferences: true,
+        syncWriteWorkouts: true,
+        syncWriteWeight: true,
+        healthConnectEnabled: true,
+        appleHealthEnabled: true,
       }),
+    });
+    expect(mockPrisma.wearableConnection.findUnique).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+      select: {
+        id: true,
+        userToken: true,
+        enabled: true,
+        lastWebhookAt: true,
+        lastImportAt: true,
+        secretRotatedAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
     });
     expect(mockPrisma.muscleVolumeThreshold.findMany).toHaveBeenCalledWith({
       where: { userId: 'user-1', deletedAt: null },
@@ -157,9 +205,12 @@ describe('UsersService', () => {
     expect(exported.adaptiveCheckIns).toHaveLength(1);
     expect(exported.muscleVolumeThresholds).toHaveLength(1);
     expect(exported.muscleVolumeThresholds[0].muscleGroup).toBe('CHEST');
+    expect(exported.wearableConnection?.userToken).toBe('tok-123');
+    expect(exported.dailyBiometrics).toHaveLength(1);
+    expect(exported.biometricSamples).toHaveLength(1);
   });
 
-  it('deleteAccount deletes muscleVolumeThresholds inside the atomic transaction before deleting the user', async () => {
+  it('deleteAccount deletes muscleVolumeThresholds and wearable records inside the atomic transaction before deleting the user', async () => {
     const deletionOrder: string[] = [];
     const txMock: any = {
       nutritionLog: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
@@ -179,6 +230,24 @@ describe('UsersService', () => {
         deleteMany: vi.fn().mockImplementation(async () => {
           deletionOrder.push('muscleVolumeThreshold');
           return { count: 2 };
+        }),
+      },
+      biometricSample: {
+        deleteMany: vi.fn().mockImplementation(async () => {
+          deletionOrder.push('biometricSample');
+          return { count: 1 };
+        }),
+      },
+      dailyBiometric: {
+        deleteMany: vi.fn().mockImplementation(async () => {
+          deletionOrder.push('dailyBiometric');
+          return { count: 1 };
+        }),
+      },
+      wearableConnection: {
+        deleteMany: vi.fn().mockImplementation(async () => {
+          deletionOrder.push('wearableConnection');
+          return { count: 1 };
         }),
       },
       dietDayItem: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
@@ -210,9 +279,24 @@ describe('UsersService', () => {
     expect(txMock.muscleVolumeThreshold.deleteMany).toHaveBeenCalledWith({
       where: { userId: 'user-1' },
     });
+    expect(txMock.biometricSample.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+    });
+    expect(txMock.dailyBiometric.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+    });
+    expect(txMock.wearableConnection.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+    });
     expect(txMock.user.delete).toHaveBeenCalledWith({
       where: { id: 'user-1' },
     });
-    expect(deletionOrder).toEqual(['muscleVolumeThreshold', 'user']);
+    expect(deletionOrder).toEqual([
+      'muscleVolumeThreshold',
+      'biometricSample',
+      'dailyBiometric',
+      'wearableConnection',
+      'user',
+    ]);
   });
 });

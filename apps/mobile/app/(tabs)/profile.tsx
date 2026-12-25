@@ -58,6 +58,7 @@ import {
 import { ThemeColors, useThemeColors, useThemeStore } from '../../src/stores/themeStore';
 import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
 import { QrPairingModal } from '../../src/components/pairing/QrPairingModal';
+import { WearablesSettingsModal } from '../../src/components/biometrics/WearablesSettingsModal';
 import {
   LeafIcon,
   MoonIcon,
@@ -146,6 +147,7 @@ export default function MobileProfileScreen() {
   const [pingResult, setPingResult] = useState<string | null>(null);
   const [isTestingPing, setIsTestingPing] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [isWearablesModalOpen, setIsWearablesModalOpen] = useState(false);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
   const [syncBannerMessage, setSyncBannerMessage] = useState<string | null>(null);
 
@@ -1435,6 +1437,34 @@ export default function MobileProfileScreen() {
           </View>
         )}
 
+        {/* Wearables & Biometria */}
+        <TouchableOpacity
+          testID="profile-open-wearables-btn"
+          style={[styles.coachShortcutCard, { marginTop: 16 }]}
+          onPress={() => {
+            void hapticFeedback.light();
+            setIsWearablesModalOpen(true);
+          }}
+          activeOpacity={0.85}
+        >
+          <View style={styles.coachShortcutLeft}>
+            <View style={styles.coachShortcutIconWrap}>
+              <ShieldCheckIcon size={18} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.coachShortcutTitle}>
+                {Platform.OS === 'ios' ? 'Apple Salute & Wearables' : 'Health Connect & Wearables'}
+              </Text>
+              <Text style={styles.coachShortcutSub}>
+                Passi, sonno, FC, HRV, peso e calorie informative
+              </Text>
+            </View>
+          </View>
+          <View style={styles.coachShortcutPill}>
+            <Text style={styles.coachShortcutPillText}>Configura</Text>
+          </View>
+        </TouchableOpacity>
+
         {/* Sicurezza & Sessione */}
         <View style={[styles.card, { marginTop: 16 }]}>
           <Text style={styles.cardHeader}>Sicurezza e dati locali</Text>
@@ -1484,6 +1514,14 @@ export default function MobileProfileScreen() {
             `Collegato a ${serverUrl}! Uniti ${merge.pushed} dati locali, ${merge.mediaUploaded} foto e ${merge.pulled.updated + merge.pulled.deleted} aggiornamenti dal server.`,
           );
           await loadProfileData();
+        }}
+      />
+
+      <WearablesSettingsModal
+        visible={isWearablesModalOpen}
+        onClose={() => setIsWearablesModalOpen(false)}
+        onSynced={() => {
+          void loadProfileData();
         }}
       />
     </KeyboardAvoidingView>

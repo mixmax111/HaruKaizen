@@ -5,7 +5,7 @@ import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common
 import request from 'supertest';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { ExperienceMode, MutationType } from '@harukaizen/shared';
 import { AppModule } from '../src/app.module.js';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter.js';
@@ -102,7 +102,7 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication({ rawBody: true });
     app.use(helmet());
     app.use(cookieParser());
     app.setGlobalPrefix('api');
@@ -1260,6 +1260,216 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     ).toBe(true);
   });
 
+  it('Flow 10: Wearables Bridge (HMAC webhook, replay/invalid 401, CSV/JSON/TCX/XXE import, weight dedup, sync pagination, Anti-Double-Counting)', async () => {
+    const todayDate = new Date().toISOString().slice(0, 10);
+
+    // 1. Connection creation exposes initial secret once, second GET hides it
+    const conn1 = await request(app.getHttpServer())
+      .get('/api/v1/wearables/connection')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    const userToken = conn1.body.data.userToken as string;
+    const initialSecret = conn1.body.data.webhookSecret as string;
+    expect(userToken).toBeTruthy();
+    expect(initialSecret).toMatch(/^[a-f0-9]{64}$/);
+
+    const conn2 = await request(app.getHttpServer())
+      .get('/api/v1/wearables/connection')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(conn2.body.data.hasSecret).toBe(true);
+    expect(conn2.body.data.webhookSecret).toBeNull();
+
+    // 2. Rotate secret
+    const rot = await request(app.getHttpServer())
+      .post('/api/v1/wearables/connection/rotate')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(201);
+    const rotatedSecret = rot.body.data.webhookSecret as string;
+    expect(rotatedSecret).toMatch(/^[a-f0-9]{64}$/);
+    expect(rotatedSecret).not.toBe(initialSecret);
+
+    // 3. Switch user to ACTIVE calorie mode & snapshot nutrition summary BEFORE wearable activeCalories
+    await request(app.getHttpServer())
+      .patch('/api/v1/settings')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ calorieBalanceMode: 'ACTIVE', burnedCalorieRecoveryPct: 100 })
+      .expect(200);
+
+    const summaryBefore = await request(app.getHttpServer())
+      .get(`/api/v1/nutrition/summary?date=${todayDate}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+
+    const webhookPayload = JSON.stringify({
+      date: todayDate,
+      externalId: `${runPrefix}_wh_1`,
+      steps: 10420,
+      sleepMinutes: 455,
+      restingHeartRateBpm: 52,
+      hrvMs: 68.5,
+      hrvType: 'RMSSD',
+      activeCaloriesKcal: 650,
+    });
+    const freshTs = String(Math.floor(Date.now() / 1000));
+    const staleTs = String(Math.floor((Date.now() - 10 * 60 * 1000) / 1000));
+    const validSig = `sha256=${createHmac('sha256', rotatedSecret).update(webhookPayload).digest('hex')}`;
+    const staleSig = `sha256=${createHmac('sha256', rotatedSecret).update(webhookPayload).digest('hex')}`;
+
+    // Missing headers -> 401
+    await request(app.getHttpServer())
+      .post(`/api/v1/wearables/webhook/${userToken}`)
+      .set('Content-Type', 'application/json')
+      .send(webhookPayload)
+      .expect(401);
+
+    // Invalid signature -> 401
+    await request(app.getHttpServer())
+      .post(`/api/v1/wearables/webhook/${userToken}`)
+      .set('Content-Type', 'application/json')
+      .set('X-Timestamp', freshTs)
+      .set('X-Signature-256', `sha256=${'0'.repeat(64)}`)
+      .send(webhookPayload)
+      .expect(401);
+
+    // Expired timestamp -> 401
+    await request(app.getHttpServer())
+      .post(`/api/v1/wearables/webhook/${userToken}`)
+      .set('Content-Type', 'application/json')
+      .set('X-Timestamp', staleTs)
+      .set('X-Signature-256', staleSig)
+      .send(webhookPayload)
+      .expect(401);
+
+    // Valid webhook -> 202 imported
+    const whOk = await request(app.getHttpServer())
+      .post(`/api/v1/wearables/webhook/${userToken}`)
+      .set('Content-Type', 'application/json')
+      .set('X-Timestamp', freshTs)
+      .set('X-Signature-256', validSig)
+      .send(webhookPayload)
+      .expect(202);
+    expect(whOk.body.data.accepted).toBe(true);
+    expect(whOk.body.data.imported).toBe(1);
+    expect(whOk.body.data.skipped_duplicates).toBe(0);
+
+    // Replay same payload -> 202 skipped duplicate
+    const whReplay = await request(app.getHttpServer())
+      .post(`/api/v1/wearables/webhook/${userToken}`)
+      .set('Content-Type', 'application/json')
+      .set('X-Timestamp', freshTs)
+      .set('X-Signature-256', validSig)
+      .send(webhookPayload)
+      .expect(202);
+    expect(whReplay.body.data.imported).toBe(0);
+    expect(whReplay.body.data.skipped_duplicates).toBe(1);
+
+    // Anti-Double-Counting: wearable activeCaloriesKcal MUST NOT change nutrition summary budget
+    const summaryAfter = await request(app.getHttpServer())
+      .get(`/api/v1/nutrition/summary?date=${todayDate}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(summaryAfter.body.data.burnedCalories).toEqual(summaryBefore.body.data.burnedCalories);
+    expect(summaryAfter.body.data.targets.calories).toEqual(summaryBefore.body.data.targets.calories);
+
+    // 4. Import Garmin CSV + duplicate re-import
+    const csvContent = [
+      'date,steps,sleep,resting_hr,hrv_rmssd,active_calories,external_id',
+      `2026-08-10,8500,420,54,61,${320},${runPrefix}_csv_1`,
+      'bad-date,1000,400,55,60,200,bad_row',
+    ].join('\n');
+
+    const csvImport1 = await request(app.getHttpServer())
+      .post('/api/v1/wearables/import')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .attach('file', Buffer.from(csvContent, 'utf8'), { filename: 'garmin.csv', contentType: 'text/csv' })
+      .expect(201);
+    expect(csvImport1.body.data.imported).toBe(1);
+    expect(csvImport1.body.data.failed).toBe(1);
+    expect(csvImport1.body.data.errors.length).toBeGreaterThanOrEqual(1);
+
+    const csvImport2 = await request(app.getHttpServer())
+      .post('/api/v1/wearables/import')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .attach('file', Buffer.from(csvContent, 'utf8'), { filename: 'garmin.csv', contentType: 'text/csv' })
+      .expect(201);
+    expect(csvImport2.body.data.imported).toBe(0);
+    expect(csvImport2.body.data.skipped_duplicates).toBe(1);
+
+    // 5. XXE-safe TCX XML import (rejects DOCTYPE, accepts clean TCX)
+    const xxeTcx = `<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><TrainingCenterDatabase/>`;
+    await request(app.getHttpServer())
+      .post('/api/v1/wearables/import')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ filename: 'evil.tcx', format: 'tcx', content: xxeTcx })
+      .expect(400);
+
+    const cleanTcx = `<?xml version="1.0"?><TrainingCenterDatabase><Activities><Activity Sport="Running"><Id>2026-08-11T07:00:00Z</Id><Lap StartTime="2026-08-11T07:00:00Z"><Calories>410</Calories></Lap></Activity></Activities></TrainingCenterDatabase>`;
+    const tcxOk = await request(app.getHttpServer())
+      .post('/api/v1/wearables/import')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ filename: 'run.tcx', format: 'tcx', content: cleanTcx })
+      .expect(201);
+    expect(tcxOk.body.data.imported).toBe(1);
+
+    // 6. Temporal weight dedup: MANUAL measurement wins within ±15 min & <0.1 kg
+    await prisma.measurement.create({
+      data: {
+        userId: userAId,
+        weightKg: 79.2,
+        source: 'MANUAL',
+        recordedAt: new Date('2026-08-15T00:00:00.000Z'),
+        measuredAt: new Date('2026-08-15T07:05:00.000Z'),
+      },
+    });
+    const dupWeightJson = JSON.stringify([
+      {
+        date: '2026-08-15',
+        externalId: `${runPrefix}_wdup_1`,
+        weightKg: 79.24,
+        measuredAt: '2026-08-15T07:10:00.000Z',
+      },
+    ]);
+    const wDupRes = await request(app.getHttpServer())
+      .post('/api/v1/wearables/import')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ filename: 'weights.json', format: 'json', content: dupWeightJson })
+      .expect(201);
+    expect(wDupRes.body.data.imported).toBe(0);
+    expect(wDupRes.body.data.skipped_duplicates).toBe(1);
+
+    // 7. Paginated pull sync strictly returns server-side sources
+    const page1 = await request(app.getHttpServer())
+      .get('/api/v1/wearables/sync?limit=1')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(page1.body.data.records).toHaveLength(1);
+    expect(page1.body.data.next_cursor).toBeTruthy();
+    expect(page1.body.data.server_time).toBeTruthy();
+    const rec1 = page1.body.data.records[0] as { id: string; source: string };
+    expect(['GARMIN_WEBHOOK', 'GARMIN_CSV', 'GARMIN_JSON', 'GARMIN_TCX', 'OPEN_WEARABLES']).toContain(rec1.source);
+
+    const page2 = await request(app.getHttpServer())
+      .get(`/api/v1/wearables/sync?limit=1&cursor=${encodeURIComponent(page1.body.data.next_cursor as string)}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(page2.body.data.records).toHaveLength(1);
+    expect(page2.body.data.records[0].id).not.toBe(rec1.id);
+
+    // 8. Daily endpoint returns mandatory Anti-Double-Counting disclaimer
+    const dailyRes = await request(app.getHttpServer())
+      .get(`/api/v1/wearables/daily?from=2026-08-01&to=${todayDate}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(dailyRes.body.data.activeCaloriesDisclaimer).toContain(
+      'Solo informativo — non sommato al bilancio calorico',
+    );
+    expect(dailyRes.body.data.latest.steps).toBe(10420);
+    expect(dailyRes.body.data.latest.hrv.type).toBe('RMSSD');
+    expect(dailyRes.body.data.latest.hrv.ms).toBe(68.5);
+    expect(dailyRes.body.data.latest.activeCalories.includedInCalorieBalance).toBe(false);
+  });
+
   it('Flow 8: GDPR Export & Account Delete (export-data -> delete account -> subsequent /users/me rejected)', async () => {
     const exportRes = await request(app.getHttpServer())
       .post('/api/v1/users/export-data')
@@ -1276,6 +1486,9 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     expect(exportRes.body.data.hydrationLogs.length).toBeGreaterThanOrEqual(1);
     expect(exportRes.body.data.favoriteFoods.length).toBeGreaterThanOrEqual(1);
     expect(exportRes.body.data.adaptiveCheckIns.length).toBeGreaterThanOrEqual(1);
+    expect(exportRes.body.data.dailyBiometrics.length).toBeGreaterThanOrEqual(1);
+    expect(exportRes.body.data.biometricSamples.length).toBeGreaterThanOrEqual(1);
+    expect(exportRes.body.data.wearableConnection.encryptedWebhookSecret).toBeUndefined();
 
     const deleteRes = await request(app.getHttpServer())
       .delete('/api/v1/users/account')

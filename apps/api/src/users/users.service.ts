@@ -44,6 +44,10 @@ export class UsersService {
             targetModeSettings: true,
             dailyWaterTargetMl: true,
             gymPlatePreferences: true,
+            syncWriteWorkouts: true,
+            syncWriteWeight: true,
+            healthConnectEnabled: true,
+            appleHealthEnabled: true,
           },
         },
       },
@@ -133,6 +137,9 @@ export class UsersService {
       workoutLogs,
       documents,
       muscleVolumeThresholds,
+      wearableConnection,
+      dailyBiometrics,
+      biometricSamples,
     ] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: userId },
@@ -176,6 +183,10 @@ export class UsersService {
           targetModeSettings: true,
           dailyWaterTargetMl: true,
           gymPlatePreferences: true,
+          syncWriteWorkouts: true,
+          syncWriteWeight: true,
+          healthConnectEnabled: true,
+          appleHealthEnabled: true,
         },
       }),
       this.prisma.measurement.findMany({
@@ -234,6 +245,27 @@ export class UsersService {
         where: { userId, deletedAt: null },
         orderBy: [{ mesocycleKey: 'asc' }, { muscleGroup: 'asc' }],
       }),
+      this.prisma.wearableConnection.findUnique({
+        where: { userId },
+        select: {
+          id: true,
+          userToken: true,
+          enabled: true,
+          lastWebhookAt: true,
+          lastImportAt: true,
+          secretRotatedAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      this.prisma.dailyBiometric.findMany({
+        where: { userId, deletedAt: null },
+        orderBy: [{ dateKey: 'asc' }, { source: 'asc' }],
+      }),
+      this.prisma.biometricSample.findMany({
+        where: { userId, deletedAt: null },
+        orderBy: { recordedAt: 'asc' },
+      }),
     ]);
 
     return {
@@ -256,6 +288,9 @@ export class UsersService {
       workoutLogs,
       documents,
       muscleVolumeThresholds,
+      wearableConnection,
+      dailyBiometrics,
+      biometricSamples,
     };
   }
 
@@ -298,6 +333,11 @@ export class UsersService {
       });
       await tx.workoutPlan.deleteMany({ where: { userId } });
       await tx.muscleVolumeThreshold.deleteMany({ where: { userId } });
+
+      // 5b. WearableConnection, DailyBiometrics & BiometricSamples
+      await tx.biometricSample.deleteMany({ where: { userId } });
+      await tx.dailyBiometric.deleteMany({ where: { userId } });
+      await tx.wearableConnection.deleteMany({ where: { userId } });
 
       // 6. DietPlans, Days, Items
       await tx.dietDayItem.deleteMany({

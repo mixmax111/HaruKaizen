@@ -13,6 +13,7 @@ import {
   X,
   Smartphone,
   QrCode,
+  Watch,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { ThemeToggle } from './theme-toggle';
@@ -47,6 +48,12 @@ const NAV_ITEMS = [
     label: 'Progressi',
     href: '/progress',
     icon: TrendingUp,
+    badge: null,
+  },
+  {
+    label: 'Wearables',
+    href: '/wearables',
+    icon: Watch,
     badge: null,
   },
   {

@@ -11,6 +11,7 @@ async function bootstrap() {
   const logger = new StructuredLogger();
   const app = await NestFactory.create(AppModule, {
     logger,
+    rawBody: true,
   });
 
   app.use(helmet());

@@ -157,6 +157,22 @@ export class UpdateSettingsDto {
   gymPlatePreferences?: Record<string, unknown>;
 
   @ValidateIf((_o, v) => v !== undefined)
+  @IsBoolean()
+  syncWriteWorkouts?: boolean;
+
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsBoolean()
+  syncWriteWeight?: boolean;
+
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsBoolean()
+  healthConnectEnabled?: boolean;
+
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsBoolean()
+  appleHealthEnabled?: boolean;
+
+  @ValidateIf((_o, v) => v !== undefined)
   @IsDateString()
   clientUpdatedAt?: string;
 }

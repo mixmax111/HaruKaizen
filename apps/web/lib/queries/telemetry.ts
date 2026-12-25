@@ -147,3 +147,41 @@ export function useTelemetryAiInsights() {
     staleTime: 60 * 1000,
   });
 }
+
+export interface DailyBiometricSnapshotItem {
+  dateKey: string;
+  steps: number | null;
+  sleepMinutes: number | null;
+  restingHeartRateBpm: number | null;
+  hrv: {
+    ms: number | null;
+    type: 'RMSSD' | 'SDNN' | null;
+  };
+  weightKg: number | null;
+  activeCalories: {
+    kcal: number | null;
+    includedInCalorieBalance: false;
+    disclaimer: string;
+  };
+  sources: string[];
+}
+
+export interface DailyBiometricsResponse {
+  range: { from: string; to: string };
+  latest: DailyBiometricSnapshotItem;
+  days: DailyBiometricSnapshotItem[];
+  activeCaloriesDisclaimer: string;
+}
+
+export function useDailyBiometrics() {
+  const { user } = useAuth();
+  return useQuery<DailyBiometricsResponse>({
+    queryKey: ['telemetry', 'wearables', 'daily'],
+    queryFn: async () => {
+      const res = await apiClient.get('/wearables/daily');
+      return res.data?.data || res.data;
+    },
+    enabled: Boolean(user),
+    staleTime: 60 * 1000,
+  });
+}

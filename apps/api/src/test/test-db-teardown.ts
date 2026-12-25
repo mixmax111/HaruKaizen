@@ -27,6 +27,9 @@ export class TestDbTeardown {
       'ai_insight_reports',
       'measurements',
       'muscle_volume_thresholds',
+      'biometric_samples',
+      'daily_biometrics',
+      'wearable_connections',
       'user_settings',
       'users',
     ];
@@ -59,6 +62,9 @@ export class TestDbTeardown {
         prisma.aiInsightReport.deleteMany(),
         prisma.measurement.deleteMany(),
         prisma.muscleVolumeThreshold.deleteMany(),
+        prisma.biometricSample.deleteMany(),
+        prisma.dailyBiometric.deleteMany(),
+        prisma.wearableConnection.deleteMany(),
         prisma.userSettings.deleteMany(),
         prisma.user.deleteMany(),
       ]);

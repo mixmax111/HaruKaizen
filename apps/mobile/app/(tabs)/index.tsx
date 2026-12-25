@@ -21,6 +21,10 @@ import {
 import { getDailyNutritionSummary } from '../../src/db/repositories/nutritionLogRepository';
 import { getSettings } from '../../src/db/repositories/settingsRepository';
 import { countWorkoutsInLastDays } from '../../src/db/repositories/workoutRepository';
+import { getLatestAvailableBiometricsCard } from '../../src/db/repositories/biometricsRepository';
+import { DailyBiometricsCard } from '../../src/components/biometrics/DailyBiometricsCard';
+import { pullServerWearables } from '../../src/services/wearables/wearablesPullService';
+import type { DailyBiometricCardSnapshot } from '@harukaizen/shared';
 import { QrPairingModal } from '../../src/components/pairing/QrPairingModal';
 import { useAuthStore } from '../../src/stores/authStore';
 import { useSyncStore } from '../../src/stores/syncStore';
@@ -102,6 +106,7 @@ export default function MobileHomeOverviewScreen() {
   const [isLogsModalOpen, setIsLogsModalOpen] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [dashboard, setDashboard] = useState<DashboardMetrics>(INITIAL_DASHBOARD);
+  const [biometricsCard, setBiometricsCard] = useState<DailyBiometricCardSnapshot | null>(null);
 
   const loadLocalDashboard = useCallback(() => {
     if (!isDatabaseInitialized()) return;
@@ -125,6 +130,7 @@ export default function MobileHomeOverviewScreen() {
         workouts7d,
         profileIncomplete: summary.targets.profileIncomplete,
       });
+      setBiometricsCard(getLatestAvailableBiometricsCard());
     } catch (err) {
       console.warn('[Home] Errore lettura dashboard SQLite:', err);
     }
@@ -151,7 +157,10 @@ export default function MobileHomeOverviewScreen() {
       const online = Boolean(net.isConnected && net.isInternetReachable !== false);
       setIsConnected(online);
       if (online) {
-        await syncAll().catch(() => null);
+        await Promise.all([
+          syncAll().catch(() => null),
+          pullServerWearables().catch(() => null),
+        ]);
         if (active) loadLocalDashboard();
       }
     })();
@@ -460,6 +469,9 @@ export default function MobileHomeOverviewScreen() {
             <Text style={styles.kpiFooterText}>Fibre · {dashboard.fiberDisplay}</Text>
           </TouchableOpacity>
         </View>
+
+        {/* 3b. Biometria giornaliera (Wearables Bridge) */}
+        <DailyBiometricsCard snapshot={biometricsCard} />
 
         {/* 4. Scheda Sincronizzazione Offline (solo Cloud Paired) */}
         {!isStandalone && (isAdvanced || totalPending > 0) && (

@@ -19,7 +19,11 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.harukaizen.sovereign"
+      "bundleIdentifier": "com.harukaizen.sovereign",
+      "infoPlist": {
+        "NSHealthShareUsageDescription": "HaruKaizen legge passi, sonno, frequenza cardiaca a riposo, HRV (SDNN), peso e calorie attive (solo a scopo informativo) da Apple Salute.",
+        "NSHealthUpdateUsageDescription": "HaruKaizen scrive facoltativamente allenamenti completati e peso corporeo su Apple Salute solo quando attivi esplicitamente le relative opzioni."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -33,7 +37,15 @@
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.WAKE_LOCK"
+        "android.permission.WAKE_LOCK",
+        "android.permission.health.READ_STEPS",
+        "android.permission.health.READ_SLEEP",
+        "android.permission.health.READ_RESTING_HEART_RATE",
+        "android.permission.health.READ_HEART_RATE_VARIABILITY",
+        "android.permission.health.READ_WEIGHT",
+        "android.permission.health.READ_ACTIVE_CALORIES_BURNED",
+        "android.permission.health.WRITE_WEIGHT",
+        "android.permission.health.WRITE_EXERCISE"
       ]
     },
     "plugins": [

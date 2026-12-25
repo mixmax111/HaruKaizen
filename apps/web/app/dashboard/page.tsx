@@ -10,6 +10,7 @@ import {
   useTelemetryMeasurements,
   useTelemetryWorkouts,
   useTelemetryAiInsights,
+  useDailyBiometrics,
 } from '../../lib/queries/telemetry';
 import { StatCard } from '../../components/telemetry/stat-card';
 import { ChartWidget } from '../../components/telemetry/chart-widget';
@@ -23,6 +24,7 @@ import { FastCaptureCard } from '../../components/telemetry/fast-capture-card';
 import { CsvPortabilityModal } from '../../components/portability/CsvPortabilityModal';
 import { ProfileSettingsModal } from '../../components/profile/ProfileSettingsModal';
 import { AdvancedFastCaptureModal } from '../../components/nutrition/AdvancedFastCaptureModal';
+import { DailyBiometricsSummaryCard } from '../../components/wearables/DailyBiometricsSummaryCard';
 import {
   Flame,
   TrendingUp,
@@ -69,6 +71,7 @@ export default function DashboardPage() {
   const { data: measurementsData } = useTelemetryMeasurements();
   const { data: workoutsData } = useTelemetryWorkouts();
   const { data: insightsData } = useTelemetryAiInsights();
+  const { data: biometricsData, isLoading: biometricsLoading } = useDailyBiometrics();
 
   const showTransientBanner = (message: string) => {
     setStatusMessage(message);
@@ -468,6 +471,13 @@ export default function DashboardPage() {
             />
           </div>
         </div>
+
+        {/* Daily Biometrics Summary (Wearables Bridge — display-only) */}
+        <DailyBiometricsSummaryCard
+          data={biometricsData}
+          isLoading={biometricsLoading}
+          showConfigureLink
+        />
 
         {/* Quiet Data Portability Access (Avanzata) */}
         {isAdvanced && (

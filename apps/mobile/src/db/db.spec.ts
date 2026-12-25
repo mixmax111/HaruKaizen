@@ -79,7 +79,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('applies WAL, foreign_keys = ON, busy_timeout = 5000, user_version = 6 and creates all 22 core tables + FTS5 tables', async () => {
+  it('applies WAL, foreign_keys = ON, busy_timeout = 5000, user_version = 7 and creates all 25 core tables + FTS5 tables', async () => {
     await initializeDatabase(adapter, { skipLegacyMigration: true });
 
     const journalMode = adapter.getFirstSync<{ journal_mode: string }>('PRAGMA journal_mode;');
@@ -89,13 +89,16 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(journalMode?.journal_mode).toBe('wal');
     expect(foreignKeys?.foreign_keys).toBe(1);
     expect(busyTimeout?.timeout).toBe(5000);
-    expect(CURRENT_DB_VERSION).toBe(6);
-    expect(CORE_TABLE_NAMES).toHaveLength(22);
+    expect(CURRENT_DB_VERSION).toBe(7);
+    expect(CORE_TABLE_NAMES).toHaveLength(25);
     expect(CORE_TABLE_NAMES).toContain('local_favorite_foods');
     expect(CORE_TABLE_NAMES).toContain('local_adaptive_check_ins');
     expect(CORE_TABLE_NAMES).toContain('local_hydration_logs');
     expect(CORE_TABLE_NAMES).toContain('local_muscle_volume_thresholds');
-    expect(getUserVersion(adapter)).toBe(6);
+    expect(CORE_TABLE_NAMES).toContain('local_daily_biometrics');
+    expect(CORE_TABLE_NAMES).toContain('local_biometric_samples');
+    expect(CORE_TABLE_NAMES).toContain('local_health_sync_state');
+    expect(getUserVersion(adapter)).toBe(7);
 
     const tables = adapter
       .getAllSync<{ name: string }>(
@@ -1170,6 +1173,9 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     );
 
     // Simulate pre-v2 / v1 database schema state before running migration
+    adapter.runSync(`DROP TABLE IF EXISTS local_biometric_samples;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_daily_biometrics;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_health_sync_state;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_favorite_foods;`);
@@ -1187,7 +1193,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(getUserVersion(adapter)).toBe(1);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(6);
+    expect(getUserVersion(adapter)).toBe(7);
 
     const tables = adapter
       .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
@@ -1244,7 +1250,10 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       [now, now],
     );
 
-    // Simulate v2 schema right before v3->v6 migration runs
+    // Simulate v2 schema right before v3->v7 migration runs
+    adapter.runSync(`DROP TABLE IF EXISTS local_biometric_samples;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_daily_biometrics;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_health_sync_state;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_favorite_foods;`);
@@ -1258,7 +1267,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(getUserVersion(adapter)).toBe(2);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(6);
+    expect(getUserVersion(adapter)).toBe(7);
 
     const tables = adapter
       .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
@@ -1267,6 +1276,9 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(tables).toContain('local_adaptive_check_ins');
     expect(tables).toContain('local_hydration_logs');
     expect(tables).toContain('local_muscle_volume_thresholds');
+    expect(tables).toContain('local_daily_biometrics');
+    expect(tables).toContain('local_biometric_samples');
+    expect(tables).toContain('local_health_sync_state');
 
     const preservedSettings = getSettings(adapter);
     expect(preservedSettings.appMode).toBe('STANDALONE');
@@ -1331,7 +1343,10 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       [now, now],
     );
 
-    // Simulate v3 schema right before v4->v6 migration runs
+    // Simulate v3 schema right before v4->v7 migration runs
+    adapter.runSync(`DROP TABLE IF EXISTS local_biometric_samples;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_daily_biometrics;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_health_sync_state;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
     adapter.runSync(`ALTER TABLE local_food_items DROP COLUMN micronutrients_json;`);
@@ -1342,13 +1357,16 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(getUserVersion(adapter)).toBe(3);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(6);
+    expect(getUserVersion(adapter)).toBe(7);
 
     const tables = adapter
       .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
       .map((r) => r.name);
     expect(tables).toContain('local_hydration_logs');
     expect(tables).toContain('local_muscle_volume_thresholds');
+    expect(tables).toContain('local_daily_biometrics');
+    expect(tables).toContain('local_biometric_samples');
+    expect(tables).toContain('local_health_sync_state');
 
     const preservedSettings = getSettings(adapter);
     expect(preservedSettings.appMode).toBe('CLOUD_PAIRED');
@@ -1368,7 +1386,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     ).toBe(170);
   });
 
-  it('upgrades a real v4 database non-destructively to v6 preserving workout rows and adding gym_plate_preferences_json + progression + v6 indexes', () => {
+  it('upgrades a real v4 database non-destructively to v7 preserving workout rows and adding gym_plate_preferences_json + progression + v6/v7 indexes', () => {
     applyPragmas(adapter);
     runMigrations(adapter);
     seedDatabase(adapter);
@@ -1381,20 +1399,23 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       [now, now, now, now],
     );
 
-    // Roll back v5/v6 additions to simulate v4 DB
+    // Roll back v5/v6/v7 additions to simulate v4 DB
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_logs_history;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_log_ex_lookup;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_log_sets_order;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_day_exercises_block;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_log_exercises_order;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_muscle_volume_thresholds_deleted;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_biometric_samples;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_daily_biometrics;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_health_sync_state;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
     adapter.runSync(`ALTER TABLE local_settings DROP COLUMN gym_plate_preferences_json;`);
     adapter.runSync(`PRAGMA user_version = 4;`);
     expect(getUserVersion(adapter)).toBe(4);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(6);
+    expect(getUserVersion(adapter)).toBe(7);
 
     const settingsColumns = adapter
       .getAllSync<{ name: string }>(`PRAGMA table_info(local_settings);`)
@@ -1452,10 +1473,13 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
        VALUES ('v5-wls-1', 'v5-wls-csid', 'v5-wle-1', 1, 1, 'WORKING', 8, 90, 8.5);`,
     );
 
-    // Roll back v6 schema elements to simulate an authentic v5 database before upgrade
+    // Roll back v6/v7 schema elements to simulate an authentic v5 database before upgrade
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_day_exercises_block;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_log_exercises_order;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_muscle_volume_thresholds_deleted;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_biometric_samples;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_daily_biometrics;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_health_sync_state;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
 
     adapter.runSync(`ALTER TABLE local_workout_day_exercises DROP COLUMN block_id;`);
@@ -1478,10 +1502,10 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     adapter.runSync(`PRAGMA user_version = 5;`);
     expect(getUserVersion(adapter)).toBe(5);
 
-    // Run v5 -> v6 non-destructive upgrade
+    // Run v5 -> v7 non-destructive upgrade
     const upgradedVersion = runMigrations(adapter);
-    expect(upgradedVersion).toBe(6);
-    expect(getUserVersion(adapter)).toBe(6);
+    expect(upgradedVersion).toBe(7);
+    expect(getUserVersion(adapter)).toBe(7);
 
     // Existing v5 rows survived intact with expected defaults
     const planRow = adapter.getFirstSync<{ name: string }>(
@@ -1895,5 +1919,67 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       `[FTS5 CREA Benchmark] queries=${totalQueries} totalMs=${elapsedMs.toFixed(2)} avgMs=${avgMs.toFixed(3)}`,
     );
     expect(avgMs).toBeLessThan(5);
+  });
+
+  it('upgrades a real v6 database non-destructively to v7 preserving measurements/settings and creating biometrics tables with safe defaults', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+    const now = '2026-12-20T08:00:00.000Z';
+    adapter.runSync(
+      `INSERT INTO local_measurements (id, client_side_id, weight_kg, recorded_at, created_at, updated_at)
+       VALUES ('v6-meas-1', 'v6-meas-csid', 77.3, '2026-12-20', ?, ?);`,
+      [now, now],
+    );
+
+    // Roll back v7 schema additions to simulate a real v6 database
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_daily_biometrics_date_deleted;`);
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_biometric_samples_date_deleted;`);
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_biometric_samples_source_ext;`);
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_measurements_source_ext;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_biometric_samples;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_daily_biometrics;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_health_sync_state;`);
+    adapter.runSync(`ALTER TABLE local_measurements DROP COLUMN source;`);
+    adapter.runSync(`ALTER TABLE local_measurements DROP COLUMN external_id;`);
+    adapter.runSync(`ALTER TABLE local_measurements DROP COLUMN source_app;`);
+    adapter.runSync(`ALTER TABLE local_measurements DROP COLUMN measured_at;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN sync_write_workouts;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN sync_write_weight;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN health_connect_enabled;`);
+    adapter.runSync(`ALTER TABLE local_settings DROP COLUMN apple_health_enabled;`);
+    adapter.runSync(`PRAGMA user_version = 6;`);
+    expect(getUserVersion(adapter)).toBe(6);
+
+    const upgraded = runMigrations(adapter);
+    expect(upgraded).toBe(7);
+
+    const meas = adapter.getFirstSync<{ weight_kg: number; source: string; external_id: string | null }>(
+      `SELECT weight_kg, source, external_id FROM local_measurements WHERE id = 'v6-meas-1';`,
+    );
+    expect(meas).toEqual({ weight_kg: 77.3, source: 'MANUAL', external_id: null });
+
+    const flags = adapter.getFirstSync<{
+      sync_write_workouts: number;
+      sync_write_weight: number;
+      health_connect_enabled: number;
+      apple_health_enabled: number;
+    }>(
+      `SELECT sync_write_workouts, sync_write_weight, health_connect_enabled, apple_health_enabled
+       FROM local_settings LIMIT 1;`,
+    );
+    expect(flags).toEqual({
+      sync_write_workouts: 0,
+      sync_write_weight: 0,
+      health_connect_enabled: 0,
+      apple_health_enabled: 0,
+    });
+
+    const tables = adapter
+      .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
+      .map((r) => r.name);
+    expect(tables).toContain('local_daily_biometrics');
+    expect(tables).toContain('local_biometric_samples');
+    expect(tables).toContain('local_health_sync_state');
   });
 });
