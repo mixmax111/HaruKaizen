@@ -18,7 +18,20 @@ interface ExerciseCardProps {
   exercise: LocalWorkoutExercise;
   exerciseIndex: number;
   isAdvanced?: boolean;
+  blockLabel?: string | null;
+  blockSlotLabel?: string | null;
+  focusedSetId?: string | null;
+  canMergeWithNext?: boolean;
+  canMoveDown?: boolean;
   ghostInfo?: GhostAndOverloadResult | null;
+  onMergeWithNext?: (exerciseIndex: number) => void;
+  onRemoveFromBlock?: (exerciseIndex: number) => void;
+  onToggleSkip?: (exerciseIndex: number) => void;
+  onMoveUp?: (exerciseIndex: number) => void;
+  onMoveDown?: (exerciseIndex: number) => void;
+  onToggleAutoAdvance?: (blockId: string) => void;
+  onAdjustRoundRest?: (blockId: string, delta: number) => void;
+  onAdjustIntraRest?: (blockId: string, delta: number) => void;
   onOpenPlateCalculator?: (exerciseIndex: number, suggestedWeightKg?: number) => void;
   onOpenProgression?: (exerciseIndex: number) => void;
   onApplyOverload?: (exerciseIndex: number, weightKg: number, reps: number) => void;
@@ -70,7 +83,20 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
   exercise,
   exerciseIndex,
   isAdvanced = false,
+  blockLabel = null,
+  blockSlotLabel = null,
+  focusedSetId = null,
+  canMergeWithNext = false,
+  canMoveDown = false,
   ghostInfo = null,
+  onMergeWithNext,
+  onRemoveFromBlock,
+  onToggleSkip,
+  onMoveUp,
+  onMoveDown,
+  onToggleAutoAdvance,
+  onAdjustRoundRest,
+  onAdjustIntraRest,
   onOpenPlateCalculator,
   onOpenProgression,
   onApplyOverload,
@@ -94,10 +120,17 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
   );
   const defaultPlateWeight = workingSetsForPlateHint?.weightKg ?? exercise.sets[0]?.weightKg ?? 60;
 
+  const isBlockMember = Boolean(blockSlotLabel && exercise.blockId);
+
   if (isCollapsed) {
     return (
       <TouchableOpacity
-        style={styles.cardCollapsed}
+        testID={`exercise-card-${exerciseIndex}`}
+        style={[
+          styles.cardCollapsed,
+          isBlockMember && styles.cardInBlock,
+          exercise.isSkipped && styles.cardSkipped,
+        ]}
         activeOpacity={0.75}
         onPress={() => {
           hapticFeedback.light();
@@ -109,7 +142,14 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
             <CheckMarkIcon color={colors.primary} size={14} />
           </View>
           <View style={{ flex: 1, marginLeft: 12 }}>
-            <Text style={styles.exerciseNameCollapsed}>{exercise.exerciseName}</Text>
+            <View style={styles.headerTitleRow}>
+              {isBlockMember && blockSlotLabel ? (
+                <View testID={`superset-badge-${blockSlotLabel}`} style={styles.slotBadge}>
+                  <Text style={styles.slotBadgeText}>{blockSlotLabel}</Text>
+                </View>
+              ) : null}
+              <Text style={styles.exerciseNameCollapsed}>{exercise.exerciseName}</Text>
+            </View>
             <Text style={styles.exerciseSummaryText}>
               {exercise.sets.length} serie completate · Tocca per espandere
             </Text>
@@ -121,7 +161,15 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
   }
 
   return (
-    <View style={[styles.card, allCompleted && styles.cardAllDone]}>
+    <View
+      testID={`exercise-card-${exerciseIndex}`}
+      style={[
+        styles.card,
+        allCompleted && styles.cardAllDone,
+        isBlockMember && styles.cardInBlock,
+        exercise.isSkipped && styles.cardSkipped,
+      ]}
+    >
       <TouchableOpacity
         style={styles.cardHeaderTouch}
         activeOpacity={0.8}
@@ -133,7 +181,19 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
         }}
       >
         <View style={{ flex: 1, paddingRight: 8 }}>
-          <Text style={styles.exerciseName}>{exercise.exerciseName}</Text>
+          <View style={styles.headerTitleRow}>
+            {isBlockMember && blockSlotLabel ? (
+              <View testID={`superset-badge-${blockSlotLabel}`} style={styles.slotBadge}>
+                <Text style={styles.slotBadgeText}>{blockSlotLabel}</Text>
+              </View>
+            ) : null}
+            <Text style={styles.exerciseName}>{exercise.exerciseName}</Text>
+            {exercise.isSkipped ? (
+              <View style={styles.skippedTag}>
+                <Text style={styles.skippedTagText}>Saltato</Text>
+              </View>
+            ) : null}
+          </View>
           {exercise.notes ? <Text style={styles.exerciseNotes}>{exercise.notes}</Text> : null}
         </View>
         {allCompleted && (
@@ -143,8 +203,70 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
         )}
       </TouchableOpacity>
 
-      {(onOpenPlateCalculator || onOpenProgression) && (
+      {(onOpenPlateCalculator ||
+        onOpenProgression ||
+        onMergeWithNext ||
+        onRemoveFromBlock ||
+        onToggleSkip) && (
         <View style={styles.toolsRow}>
+          {isBlockMember && onRemoveFromBlock ? (
+            <TouchableOpacity
+              style={styles.toolPill}
+              onPress={() => {
+                hapticFeedback.light();
+                onRemoveFromBlock(exerciseIndex);
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.toolPillText}>Separa</Text>
+            </TouchableOpacity>
+          ) : canMergeWithNext && onMergeWithNext ? (
+            <TouchableOpacity
+              testID={
+                exerciseIndex === 0
+                  ? 'workout-merge-superset-btn'
+                  : `workout-merge-superset-btn-${exerciseIndex}`
+              }
+              style={styles.toolPill}
+              onPress={() => {
+                hapticFeedback.light();
+                onMergeWithNext(exerciseIndex);
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.toolPillText}>+ Superset</Text>
+            </TouchableOpacity>
+          ) : null}
+          {onToggleSkip && (
+            <TouchableOpacity
+              style={styles.toolPill}
+              onPress={() => {
+                hapticFeedback.light();
+                onToggleSkip(exerciseIndex);
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.toolPillText}>{exercise.isSkipped ? 'Riprendi' : 'Salta'}</Text>
+            </TouchableOpacity>
+          )}
+          {isAdvanced && onMoveUp && exerciseIndex > 0 && (
+            <TouchableOpacity
+              style={styles.toolPill}
+              onPress={() => onMoveUp(exerciseIndex)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.toolPillText}>↑</Text>
+            </TouchableOpacity>
+          )}
+          {isAdvanced && onMoveDown && canMoveDown && (
+            <TouchableOpacity
+              style={styles.toolPill}
+              onPress={() => onMoveDown(exerciseIndex)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.toolPillText}>↓</Text>
+            </TouchableOpacity>
+          )}
           {onOpenPlateCalculator && (
             <TouchableOpacity
               style={styles.toolPill}
@@ -171,6 +293,64 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
                 {ghostInfo && ghostInfo.personalRecords.best1RmKg > 0
                   ? ` (${ghostInfo.personalRecords.best1RmKg} kg)`
                   : ''}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
+      {isBlockMember && exercise.blockId && (
+        <View style={styles.blockControlsBar}>
+          <Text style={styles.blockControlChipText}>
+            {exercise.blockType === 'CIRCUIT' ? 'Circuito' : 'Superset'} {blockLabel ?? ''} · Giro{' '}
+            {exercise.roundRestSeconds ?? 90}s
+          </Text>
+          {onAdjustRoundRest && (
+            <>
+              <TouchableOpacity
+                style={styles.blockControlChip}
+                onPress={() => onAdjustRoundRest(exercise.blockId!, -15)}
+              >
+                <Text style={styles.blockControlChipText}>-15s</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.blockControlChip}
+                onPress={() => onAdjustRoundRest(exercise.blockId!, 15)}
+              >
+                <Text style={styles.blockControlChipText}>+15s</Text>
+              </TouchableOpacity>
+            </>
+          )}
+          {isAdvanced && onAdjustIntraRest && (
+            <TouchableOpacity
+              style={styles.blockControlChip}
+              onPress={() => onAdjustIntraRest(exercise.blockId!, 5)}
+            >
+              <Text style={styles.blockControlChipText}>
+                Intra {exercise.intraBlockRestSeconds ?? 0}s +5s
+              </Text>
+            </TouchableOpacity>
+          )}
+          {isAdvanced && onToggleAutoAdvance && (
+            <TouchableOpacity
+              testID={
+                blockSlotLabel && blockSlotLabel.endsWith('1')
+                  ? 'superset-auto-advance-toggle'
+                  : undefined
+              }
+              style={[
+                styles.blockControlChip,
+                (exercise.autoAdvanceEnabled ?? true) && styles.blockControlChipActive,
+              ]}
+              onPress={() => onToggleAutoAdvance(exercise.blockId!)}
+            >
+              <Text
+                style={[
+                  styles.blockControlChipText,
+                  (exercise.autoAdvanceEnabled ?? true) && styles.blockControlChipTextActive,
+                ]}
+              >
+                Auto-avanza: {(exercise.autoAdvanceEnabled ?? true) ? 'ON' : 'OFF'}
               </Text>
             </TouchableOpacity>
           )}
@@ -271,15 +451,26 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
           ((bestWeight > 0 && set.weightKg > bestWeight) ||
             (best1Rm > 0 && setE1rm > best1Rm));
 
+        const isFocusedSet = !set.completed && focusedSetId === set.id;
+
         return (
           <View
             key={set.id}
-            style={[styles.setRowWrapper, set.completed && styles.setRowCompleted]}
+            style={[
+              styles.setRowWrapper,
+              set.completed && styles.setRowCompleted,
+              isFocusedSet && styles.setRowFocused,
+            ]}
           >
             <View style={styles.setRow}>
-              {/* Col 1: Set Number + PR badge */}
+              {/* Col 1: Set Number + PR / Focus badge */}
               <View style={{ flex: 0.55, alignItems: 'flex-start' }}>
                 <Text style={styles.setNumber}>{set.setNumber}</Text>
+                {isFocusedSet && (
+                  <View testID="set-row-active-indicator" style={styles.focusPill}>
+                    <Text style={styles.focusPillText}>NEXT</Text>
+                  </View>
+                )}
                 {isLivePr && (
                   <View style={styles.prPill}>
                     <Text style={styles.prPillText}>PR!</Text>
@@ -364,6 +555,7 @@ export const CollapsibleExerciseCard: React.FC<ExerciseCardProps> = ({
               {/* Col 6: Checkbox Serie Completata */}
               <View style={{ flex: 0.85, alignItems: 'center' }}>
                 <TouchableOpacity
+                  testID={`set-toggle-${exerciseIndex}-${sIdx}`}
                   style={[styles.checkBtn, set.completed && styles.checkBtnActive]}
                   onPress={() => onToggleSet(exerciseIndex, sIdx)}
                   activeOpacity={0.8}
@@ -744,6 +936,96 @@ const createStyles = (colors: ThemeColors) =>
       marginBottom: 4,
       paddingLeft: 2,
       fontVariant: ['tabular-nums'],
+    },
+    cardInBlock: {
+      borderLeftWidth: 4,
+      borderLeftColor: colors.primary,
+    },
+    cardSkipped: {
+      opacity: 0.65,
+    },
+    headerTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexWrap: 'wrap',
+    },
+    slotBadge: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.primary,
+      borderWidth: 1,
+      borderRadius: 8,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+    },
+    slotBadgeText: {
+      color: colors.primary,
+      fontSize: 11,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    skippedTag: {
+      backgroundColor: colors.secondaryContainer,
+      borderRadius: 8,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+    },
+    skippedTagText: {
+      color: colors.secondary,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    blockControlsBar: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.primarySoft,
+      borderRadius: 10,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      marginBottom: 10,
+    },
+    blockControlChip: {
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.cardBorder,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+    },
+    blockControlChipActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    blockControlChipText: {
+      color: colors.text,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    blockControlChipTextActive: {
+      color: colors.onPrimary,
+    },
+    setRowFocused: {
+      borderColor: colors.primary,
+      borderWidth: 1.5,
+      borderRadius: 10,
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 4,
+      marginHorizontal: -4,
+    },
+    focusPill: {
+      marginTop: 2,
+      backgroundColor: colors.primary,
+      borderRadius: 6,
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+    },
+    focusPillText: {
+      color: colors.onPrimary,
+      fontSize: 8,
+      fontWeight: '800',
+      letterSpacing: 0.4,
     },
   });
 

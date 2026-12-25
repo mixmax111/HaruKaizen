@@ -52,6 +52,8 @@ describe('Bidirectional Sync & Scoped clientSideId — PG17 Integration Spec', (
         where: { workoutPlan: { userId } },
       });
       await prisma.workoutPlan.deleteMany({ where: { userId } });
+      await prisma.muscleVolumeThreshold.deleteMany({ where: { userId } });
+      await prisma.exercise.deleteMany({ where: { createdByUserId: userId } });
       await prisma.measurement.deleteMany({ where: { userId } });
       await prisma.progressMedia.deleteMany({ where: { userId } });
       await prisma.userDocument.deleteMany({ where: { userId } });
@@ -221,5 +223,256 @@ describe('Bidirectional Sync & Scoped clientSideId — PG17 Integration Spec', (
     expect(pullA.changes.progressMedia[0].category).toBe('FRONT');
     expect((pullA.changes.progressMedia[0] as any).filePath).toBeUndefined();
     expect(pullA.changes.measurements).toHaveLength(0); // soft-deleted!
+  });
+
+  it('persists Sprint 8 workout log/plan superset blocks, exerciseId resolution, muscle inference, and UPSERT_MUSCLE_THRESHOLD lifecycle on PG17', async () => {
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const user = await prisma.user.create({
+      data: {
+        email: `sync_s8_${suffix}@test.local`,
+        authProvider: 'local',
+        birthDate: new Date('1992-01-01'),
+      },
+    });
+    createdUserIds.push(user.id);
+
+    const exChest = await prisma.exercise.create({
+      data: {
+        name: `S8Chest_${suffix}`,
+        category: 'CHEST',
+        primaryMuscleGroup: 'CHEST',
+        secondaryMuscleGroups: ['FRONT_DELT', 'TRICEPS'],
+        isUnilateral: false,
+        defaultMetValue: 6.0,
+        createdByUserId: null,
+        isVerified: true,
+      },
+    });
+    const exBack = await prisma.exercise.create({
+      data: {
+        name: `S8Back_${suffix}`,
+        category: 'BACK',
+        primaryMuscleGroup: 'UPPER_BACK',
+        secondaryMuscleGroups: ['LATS', 'BICEPS'],
+        isUnilateral: false,
+        defaultMetValue: 6.0,
+        createdByUserId: null,
+        isVerified: true,
+      },
+    });
+    createdExerciseIds.push(exChest.id, exBack.id);
+
+    const t1 = new Date(Date.now() - 20_000).toISOString();
+    const t2 = new Date(Date.now() - 10_000).toISOString();
+    const tStale = new Date(Date.now() - 15_000).toISOString();
+
+    const batchRes = await syncService.processBatchSync(user.id, [
+      {
+        id: `s8_plan_${suffix}`,
+        type: MutationType.CREATE_WORKOUT_PLAN,
+        timestamp: t1,
+        payload: {
+          name: 'S8 Block Plan',
+          isActive: true,
+          workoutDays: [
+            {
+              name: 'Day 1',
+              orderIndex: 1,
+              exercises: [
+                {
+                  exerciseId: exChest.id,
+                  orderIndex: 1,
+                  sets: 3,
+                  repsTarget: '8-10',
+                  restSeconds: 90,
+                  blockId: 'blk-s8-plan',
+                  blockType: 'SUPERSET',
+                  blockPosition: 1,
+                  roundRestSeconds: 120,
+                  intraBlockRestSeconds: 15,
+                },
+                {
+                  exerciseId: exBack.id,
+                  orderIndex: 2,
+                  sets: 3,
+                  repsTarget: '8-10',
+                  restSeconds: 90,
+                  blockId: 'blk-s8-plan',
+                  blockType: 'SUPERSET',
+                  blockPosition: 2,
+                  roundRestSeconds: 120,
+                  intraBlockRestSeconds: 15,
+                },
+                {
+                  exerciseName: `Custom Alzate Laterali ${suffix}`,
+                  category: 'SHOULDERS',
+                  orderIndex: 3,
+                  sets: 3,
+                  repsTarget: '12-15',
+                  restSeconds: 60,
+                  blockId: 'blk-single-dissolve',
+                  blockType: 'SUPERSET',
+                  blockPosition: 1,
+                  roundRestSeconds: 90,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        id: `s8_log_${suffix}`,
+        type: MutationType.CREATE_WORKOUT_LOG,
+        timestamp: t1,
+        payload: {
+          dayNameSnapshot: 'S8 Live Session',
+          exercises: [
+            {
+              exerciseId: 'unknown-local-id',
+              exerciseNameSnapshot: `S8Back_${suffix}`,
+              orderIndex: 2,
+              notes: 'Second in orderIndex',
+              blockId: 'blk-s8-log',
+              blockType: 'SUPERSET',
+              blockPosition: 2,
+              roundRestSeconds: 100,
+              intraBlockRestSeconds: 10,
+              sets: [{ orderIndex: 1, setType: 'WORKING', repsCompleted: 10, weightKg: 60 }],
+            },
+            {
+              exerciseId: exChest.id,
+              exerciseNameSnapshot: `S8Chest_${suffix}`,
+              orderIndex: 1,
+              notes: 'First in orderIndex',
+              blockId: 'blk-s8-log',
+              blockType: 'SUPERSET',
+              blockPosition: 1,
+              roundRestSeconds: 100,
+              intraBlockRestSeconds: 10,
+              sets: [{ orderIndex: 1, setType: 'WORKING', repsCompleted: 8, weightKg: 80 }],
+            },
+          ],
+        },
+      },
+      {
+        id: `s8_thr_valid_${suffix}`,
+        type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+        timestamp: t1,
+        payload: {
+          muscleGroup: 'CHEST',
+          mesocycleKey: '',
+          mev: 10,
+          mavMin: 14,
+          mavMax: 20,
+          mrv: 24,
+        },
+      },
+      {
+        id: `s8_thr_invalid_${suffix}`,
+        type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+        timestamp: t1,
+        payload: {
+          muscleGroup: 'LATS',
+          mesocycleKey: '',
+          mev: 20,
+          mavMin: 12,
+          mavMax: 18,
+          mrv: 22,
+        },
+      },
+    ]);
+
+    const resultById = new Map(batchRes.results.map((r) => [r.id, r]));
+    expect(resultById.get(`s8_plan_${suffix}`)?.status).toBe('SYNCED');
+    expect(resultById.get(`s8_log_${suffix}`)?.status).toBe('SYNCED');
+    expect(resultById.get(`s8_thr_valid_${suffix}`)?.status).toBe('SYNCED');
+    expect(resultById.get(`s8_thr_invalid_${suffix}`)?.status).toBe('FAILED');
+
+    // Verify auto-created custom exercise inferred SIDE_DELT and plan dissolved <2 block
+    const createdPlan = await prisma.workoutPlan.findUnique({
+      where: { id: resultById.get(`s8_plan_${suffix}`)!.serverId! },
+      include: {
+        workoutDays: {
+          include: {
+            exercises: { orderBy: { orderIndex: 'asc' }, include: { exercise: true } },
+          },
+        },
+      },
+    });
+    const planExercises = createdPlan!.workoutDays[0].exercises;
+    expect(planExercises[0].blockType).toBe('SUPERSET');
+    expect(planExercises[1].blockType).toBe('SUPERSET');
+    expect(planExercises[2].blockType).toBe('STRAIGHT');
+    expect(planExercises[2].blockId).toBeNull();
+    expect(planExercises[2].exercise.primaryMuscleGroup).toBe('SIDE_DELT');
+
+    // Verify WorkoutLog preserved exerciseId (both direct and by-name fallback), orderIndex, and blocks
+    const pull1 = await syncService.pullChanges(user.id);
+    expect(pull1.changes.workoutLogs).toHaveLength(1);
+    const pulledLogExs = pull1.changes.workoutLogs[0].logExercises;
+    expect(pulledLogExs.map((e: any) => e.orderIndex)).toEqual([1, 2]);
+    expect(pulledLogExs[0].exerciseId).toBe(exChest.id);
+    expect(pulledLogExs[0].exerciseNameSnapshot).toBe(`S8Chest_${suffix}`);
+    expect(pulledLogExs[0].blockType).toBe('SUPERSET');
+    expect(pulledLogExs[1].exerciseId).toBe(exBack.id);
+    expect(pulledLogExs[1].exerciseNameSnapshot).toBe(`S8Back_${suffix}`);
+    expect(pull1.changes.muscleVolumeThresholds).toHaveLength(1);
+    expect(pull1.changes.muscleVolumeThresholds[0].mev).toBe(10);
+
+    // Update threshold with newer timestamp, reject stale update, then soft-delete and verify delta tombstone
+    const updateRes = await syncService.processBatchSync(user.id, [
+      {
+        id: `s8_thr_valid_${suffix}`,
+        type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+        timestamp: t2,
+        payload: {
+          clientSideId: `s8_thr_valid_${suffix}`,
+          muscleGroup: 'CHEST',
+          mesocycleKey: '',
+          mev: 11,
+          mavMin: 14,
+          mavMax: 20,
+          mrv: 24,
+        },
+      },
+    ]);
+    expect(updateRes.results[0].status).toBe('SYNCED');
+
+    const staleRes = await syncService.processBatchSync(user.id, [
+      {
+        id: `s8_thr_valid_${suffix}`,
+        type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+        timestamp: tStale,
+        payload: {
+          clientSideId: `s8_thr_valid_${suffix}`,
+          muscleGroup: 'CHEST',
+          mesocycleKey: '',
+          mev: 6,
+          mavMin: 12,
+          mavMax: 20,
+          mrv: 22,
+        },
+      },
+    ]);
+    expect(staleRes.results[0].status).toBe('REJECTED_STALE');
+    expect(staleRes.results[0].winner.mev).toBe(11);
+
+    const beforeDelete = new Date().toISOString();
+    const delRes = await syncService.processBatchSync(user.id, [
+      {
+        id: `s8_thr_del_${suffix}`,
+        type: MutationType.DELETE_RECORD,
+        timestamp: new Date(Date.now() + 2000).toISOString(),
+        payload: {
+          entityType: 'MUSCLE_VOLUME_THRESHOLD',
+          clientSideId: `s8_thr_valid_${suffix}`,
+        },
+      },
+    ]);
+    expect(delRes.results[0].status).toBe('SYNCED');
+
+    const deltaPull = await syncService.pullChanges(user.id, beforeDelete);
+    expect(deltaPull.changes.muscleVolumeThresholds).toHaveLength(1);
+    expect(deltaPull.changes.muscleVolumeThresholds[0].deletedAt).not.toBeNull();
   });
 });

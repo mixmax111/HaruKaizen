@@ -1,12 +1,32 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { normalizeExerciseBlocks } from '@harukaizen/shared';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { CreateWorkoutPlanDto } from './dto/create-workout-plan.dto.js';
+import { CreateWorkoutDayExerciseDto, CreateWorkoutPlanDto } from './dto/create-workout-plan.dto.js';
 import { UpdateWorkoutPlanDto } from './dto/update-workout-plan.dto.js';
 import { mapPublicWorkoutPlan } from './dto/public-workout-plan.dto.js';
 
 @Injectable()
 export class WorkoutPlansService {
   constructor(private readonly prisma: PrismaService) {}
+
+  private normalizeDayExercisesForPersistence(exercises: CreateWorkoutDayExerciseDto[]) {
+    const ordered = [...exercises].sort((a, b) => a.orderIndex - b.orderIndex);
+    const normalized = normalizeExerciseBlocks(ordered);
+    return normalized.map((ex) => ({
+      exerciseId: ex.exerciseId,
+      orderIndex: ex.orderIndex,
+      sets: ex.sets,
+      repsTarget: ex.repsTarget,
+      weightTarget: ex.weightTarget,
+      restSeconds: ex.restSeconds,
+      notes: ex.notes,
+      blockId: ex.blockId,
+      blockType: ex.blockType,
+      blockPosition: ex.blockPosition,
+      roundRestSeconds: ex.roundRestSeconds,
+      intraBlockRestSeconds: ex.intraBlockRestSeconds,
+    }));
+  }
 
   async create(userId: string, dto: CreateWorkoutPlanDto) {
     const isActive = dto.isActive ?? true;
@@ -31,23 +51,17 @@ export class WorkoutPlansService {
               name: day.name,
               orderIndex: day.orderIndex,
               exercises: {
-                create: day.exercises.map((ex) => ({
-                  exerciseId: ex.exerciseId,
-                  orderIndex: ex.orderIndex,
-                  sets: ex.sets,
-                  repsTarget: ex.repsTarget,
-                  weightTarget: ex.weightTarget,
-                  restSeconds: ex.restSeconds,
-                  notes: ex.notes,
-                })),
+                create: this.normalizeDayExercisesForPersistence(day.exercises),
               },
             })),
           },
         },
         include: {
           workoutDays: {
+            orderBy: { orderIndex: 'asc' },
             include: {
               exercises: {
+                orderBy: { orderIndex: 'asc' },
                 include: { exercise: true },
               },
             },
@@ -65,8 +79,10 @@ export class WorkoutPlansService {
       },
       include: {
         workoutDays: {
+          orderBy: { orderIndex: 'asc' },
           include: {
             exercises: {
+              orderBy: { orderIndex: 'asc' },
               include: { exercise: true },
             },
           },
@@ -83,8 +99,10 @@ export class WorkoutPlansService {
       where: { id },
       include: {
         workoutDays: {
+          orderBy: { orderIndex: 'asc' },
           include: {
             exercises: {
+              orderBy: { orderIndex: 'asc' },
               include: { exercise: true },
             },
           },
@@ -142,15 +160,7 @@ export class WorkoutPlansService {
                 name: day.name,
                 orderIndex: day.orderIndex,
                 exercises: {
-                  create: day.exercises.map((ex) => ({
-                    exerciseId: ex.exerciseId,
-                    orderIndex: ex.orderIndex,
-                    sets: ex.sets,
-                    repsTarget: ex.repsTarget,
-                    weightTarget: ex.weightTarget,
-                    restSeconds: ex.restSeconds,
-                    notes: ex.notes,
-                  })),
+                  create: this.normalizeDayExercisesForPersistence(day.exercises),
                 },
               })),
             },

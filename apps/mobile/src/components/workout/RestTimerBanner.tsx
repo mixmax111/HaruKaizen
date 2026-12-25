@@ -5,6 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
 } from 'react-native';
+import type { RestTimerKind } from '@harukaizen/shared';
 import { hapticFeedback } from '../../utils/haptics';
 import { ThemeColors, useThemeColors } from '../../stores/themeStore';
 
@@ -14,6 +15,8 @@ interface RestTimerBannerProps {
   progress: number;
   secondsRemaining: number;
   exerciseName?: string;
+  restKind?: RestTimerKind;
+  contextLabel?: string | null;
   onAddSeconds: (seconds: number) => void;
   onSubtractSeconds: (seconds: number) => void;
   onSkip: () => void;
@@ -25,6 +28,8 @@ export function RestTimerBanner({
   progress,
   secondsRemaining,
   exerciseName,
+  restKind = 'STANDARD',
+  contextLabel = null,
   onAddSeconds,
   onSubtractSeconds,
   onSkip,
@@ -50,9 +55,16 @@ export function RestTimerBanner({
   };
 
   const progressPercent = Math.min(100, Math.max(0, Math.round(progress * 100)));
+  const phaseLabel =
+    restKind === 'INTRA_BLOCK'
+      ? 'Micro-pausa blocco'
+      : restKind === 'END_OF_ROUND'
+        ? 'Recupero fine giro'
+        : 'Recupero';
+  const subtitle = contextLabel ?? (exerciseName ? `Prossimo: ${exerciseName}` : null);
 
   return (
-    <View style={styles.bannerContainer}>
+    <View testID="rest-timer-banner" style={styles.bannerContainer}>
       {/* Barra di progresso sottile */}
       <View style={styles.progressBarBackground}>
         <View style={[styles.progressBarFill, { width: `${progressPercent}%` }]} />
@@ -63,27 +75,46 @@ export function RestTimerBanner({
         <View style={styles.timerInfo}>
           <View style={styles.statusIndicator}>
             <View style={styles.pulseDot} />
-            <Text style={styles.hudLabel}>Recupero</Text>
+            <Text testID="rest-timer-phase-label" style={styles.hudLabel}>
+              {phaseLabel}
+            </Text>
           </View>
-          <Text style={styles.timerText}>{formattedTime}</Text>
-          {exerciseName ? (
+          <Text testID="rest-timer-countdown" style={styles.timerText}>
+            {formattedTime}
+          </Text>
+          {subtitle ? (
             <Text style={styles.exerciseText} numberOfLines={1}>
-              Prossimo: {exerciseName}
+              {subtitle}
             </Text>
           ) : null}
         </View>
 
         {/* Controlli rapidi */}
         <View style={styles.controlsRow}>
-          <TouchableOpacity style={styles.btnAdjust} onPress={handleSub} activeOpacity={0.8}>
+          <TouchableOpacity
+            testID="rest-timer-minus-15-btn"
+            style={styles.btnAdjust}
+            onPress={handleSub}
+            activeOpacity={0.8}
+          >
             <Text style={styles.btnAdjustText}>-15s</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.btnAdjust} onPress={handleAdd} activeOpacity={0.8}>
+          <TouchableOpacity
+            testID="rest-timer-plus-15-btn"
+            style={styles.btnAdjust}
+            onPress={handleAdd}
+            activeOpacity={0.8}
+          >
             <Text style={styles.btnAdjustText}>+15s</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.btnSkip} onPress={handleSkip} activeOpacity={0.8}>
+          <TouchableOpacity
+            testID="rest-timer-skip-btn"
+            style={styles.btnSkip}
+            onPress={handleSkip}
+            activeOpacity={0.8}
+          >
             <Text style={styles.btnSkipText}>Salta</Text>
           </TouchableOpacity>
         </View>

@@ -26,6 +26,7 @@ export class TestDbTeardown {
       'progress_media',
       'ai_insight_reports',
       'measurements',
+      'muscle_volume_thresholds',
       'user_settings',
       'users',
     ];
@@ -57,6 +58,7 @@ export class TestDbTeardown {
         prisma.progressMedia.deleteMany(),
         prisma.aiInsightReport.deleteMany(),
         prisma.measurement.deleteMany(),
+        prisma.muscleVolumeThreshold.deleteMany(),
         prisma.userSettings.deleteMany(),
         prisma.user.deleteMany(),
       ]);

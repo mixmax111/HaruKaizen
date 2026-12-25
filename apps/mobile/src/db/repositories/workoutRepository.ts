@@ -1,10 +1,15 @@
 import {
+  AnatomicalMuscleGroup,
+  WorkoutBlockType,
   buildExerciseGhostAndOverload,
   buildExerciseProgressionSeries,
   calculateWorkoutExpenditure,
   detectExercisePRs,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
+  normalizeExerciseBlocks,
+  normalizeSecondaryMuscleGroups,
+  parseAnatomicalMuscleGroup,
   resolveUserWeightKg,
   type ExerciseHistorySession,
   type ExerciseProgressionSeriesResult,
@@ -63,6 +68,37 @@ export function parsePrescribedWeightKg(
   return Math.round(parsed * 100) / 100;
 }
 
+function parseWorkoutBlockType(raw: unknown): WorkoutBlockType {
+  if (raw === WorkoutBlockType.SUPERSET) return WorkoutBlockType.SUPERSET;
+  if (raw === WorkoutBlockType.CIRCUIT) return WorkoutBlockType.CIRCUIT;
+  return WorkoutBlockType.STRAIGHT;
+}
+
+function parseOptionalInt(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+}
+
+function parseSecondaryJson(
+  rawJson: string | null | undefined,
+  primary: AnatomicalMuscleGroup | null,
+): AnatomicalMuscleGroup[] {
+  if (!rawJson || typeof rawJson !== 'string') {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return [];
+    return normalizeSecondaryMuscleGroups(
+      primary,
+      parsed.filter((item): item is string => typeof item === 'string'),
+    );
+  } catch {
+    return [];
+  }
+}
+
 export interface LocalWorkoutDayExerciseRecord {
   id: string;
   workoutDayId: string;
@@ -77,14 +113,24 @@ export interface LocalWorkoutDayExerciseRecord {
   rpeTarget: number | null;
   restSeconds: number;
   notes: string | null;
+  blockId: string | null;
+  blockType: WorkoutBlockType;
+  blockPosition: number | null;
+  roundRestSeconds: number | null;
+  intraBlockRestSeconds: number | null;
   exercise: {
     id: string;
     name: string;
     category: string;
     equipment: string | null;
     defaultMetValue: number;
+    primaryMuscleGroup: AnatomicalMuscleGroup | null;
+    secondaryMuscleGroups: AnatomicalMuscleGroup[];
+    isUnilateral: boolean;
   };
 }
+
+export type LocalWorkoutDayExercise = LocalWorkoutDayExerciseRecord;
 
 export interface LocalWorkoutDayRecord {
   id: string;
@@ -134,13 +180,24 @@ export interface LocalWorkoutLogExerciseRecord {
   workoutLogId: string;
   exerciseId: string | null;
   serverId: string | null;
+  orderIndex: number;
   exerciseNameSnapshot: string;
   notes: string | null;
   isExtraExercise: boolean;
   isSkipped: boolean;
+  blockId: string | null;
+  blockType: WorkoutBlockType;
+  blockPosition: number | null;
+  roundRestSeconds: number | null;
+  intraBlockRestSeconds: number | null;
   defaultMetValue: number;
+  primaryMuscleGroup: AnatomicalMuscleGroup | null;
+  secondaryMuscleGroups: AnatomicalMuscleGroup[];
+  isUnilateral: boolean;
   sets: LocalWorkoutLogSetRecord[];
 }
+
+export type LocalWorkoutLogExercise = LocalWorkoutLogExerciseRecord;
 
 export interface SessionExercisePrSummary {
   exerciseId: string | null;
@@ -219,10 +276,18 @@ interface RawDayExerciseRow {
   rpe_target: number | null;
   rest_seconds: number;
   notes: string | null;
+  block_id: string | null;
+  block_type: string | null;
+  block_position: number | null;
+  round_rest_seconds: number | null;
+  intra_block_rest_seconds: number | null;
   ex_name: string | null;
   ex_category: string | null;
   ex_equipment: string | null;
   ex_met: number | null;
+  ex_primary_muscle_group: string | null;
+  ex_secondary_muscle_groups_json: string | null;
+  ex_is_unilateral: number | null;
 }
 
 interface RawLogRow {
@@ -252,11 +317,20 @@ interface RawLogExerciseRow {
   workout_log_id: string;
   exercise_id: string | null;
   server_id: string | null;
+  order_index: number | null;
   exercise_name_snapshot: string;
   notes: string | null;
   is_extra_exercise: number;
   is_skipped: number;
+  block_id: string | null;
+  block_type: string | null;
+  block_position: number | null;
+  round_rest_seconds: number | null;
+  intra_block_rest_seconds: number | null;
   ex_met: number | null;
+  ex_primary_muscle_group: string | null;
+  ex_secondary_muscle_groups_json: string | null;
+  ex_is_unilateral: number | null;
 }
 
 interface RawLogSetRow {
@@ -288,7 +362,10 @@ function hydratePlan(row: RawPlanRow, db: SQLiteExecutor): LocalWorkoutPlanRecor
          e.name AS ex_name,
          e.category AS ex_category,
          e.equipment AS ex_equipment,
-         e.default_met_value AS ex_met
+         e.default_met_value AS ex_met,
+         e.primary_muscle_group AS ex_primary_muscle_group,
+         e.secondary_muscle_groups_json AS ex_secondary_muscle_groups_json,
+         e.is_unilateral AS ex_is_unilateral
        FROM local_workout_day_exercises de
        LEFT JOIN local_exercises e ON e.id = de.exercise_id
        WHERE de.workout_day_id = ?
@@ -296,28 +373,43 @@ function hydratePlan(row: RawPlanRow, db: SQLiteExecutor): LocalWorkoutPlanRecor
       [d.id],
     );
 
-    const exercises: LocalWorkoutDayExerciseRecord[] = exRows.map((ex) => ({
-      id: ex.id,
-      workoutDayId: ex.workout_day_id,
-      exerciseId: ex.exercise_id,
-      serverId: ex.server_id,
-      orderIndex: ex.order_index,
-      sets: ex.sets,
-      repsTarget: ex.reps_target,
-      weightTarget: ex.weight_target,
-      weightTargetKg: ex.weight_target_kg,
-      parsedWeightTargetKg: parsePrescribedWeightKg(ex.weight_target_kg, ex.weight_target),
-      rpeTarget: ex.rpe_target,
-      restSeconds: ex.rest_seconds,
-      notes: ex.notes,
-      exercise: {
-        id: ex.exercise_id,
-        name: ex.ex_name || 'Esercizio',
-        category: ex.ex_category || 'STRENGTH',
-        equipment: ex.ex_equipment ?? null,
-        defaultMetValue: ex.ex_met ?? 5.5,
-      },
-    }));
+    const exercises: LocalWorkoutDayExerciseRecord[] = exRows.map((ex) => {
+      const primaryMuscleGroup = parseAnatomicalMuscleGroup(ex.ex_primary_muscle_group);
+      const secondaryMuscleGroups = parseSecondaryJson(
+        ex.ex_secondary_muscle_groups_json,
+        primaryMuscleGroup,
+      );
+      return {
+        id: ex.id,
+        workoutDayId: ex.workout_day_id,
+        exerciseId: ex.exercise_id,
+        serverId: ex.server_id,
+        orderIndex: ex.order_index,
+        sets: ex.sets,
+        repsTarget: ex.reps_target,
+        weightTarget: ex.weight_target,
+        weightTargetKg: ex.weight_target_kg,
+        parsedWeightTargetKg: parsePrescribedWeightKg(ex.weight_target_kg, ex.weight_target),
+        rpeTarget: ex.rpe_target,
+        restSeconds: ex.rest_seconds,
+        notes: ex.notes,
+        blockId: ex.block_id ?? null,
+        blockType: parseWorkoutBlockType(ex.block_type),
+        blockPosition: ex.block_position ?? null,
+        roundRestSeconds: ex.round_rest_seconds ?? null,
+        intraBlockRestSeconds: ex.intra_block_rest_seconds ?? null,
+        exercise: {
+          id: ex.exercise_id,
+          name: ex.ex_name || 'Esercizio',
+          category: ex.ex_category || 'STRENGTH',
+          equipment: ex.ex_equipment ?? null,
+          defaultMetValue: ex.ex_met ?? 5.5,
+          primaryMuscleGroup,
+          secondaryMuscleGroups,
+          isUnilateral: Boolean(ex.ex_is_unilateral),
+        },
+      };
+    });
 
     return {
       id: d.id,
@@ -354,15 +446,18 @@ function hydrateLog(row: RawLogRow, db: SQLiteExecutor): LocalWorkoutLogRecord {
   const exRows = db.getAllSync<RawLogExerciseRow>(
     `SELECT
        le.*,
-       e.default_met_value AS ex_met
+       e.default_met_value AS ex_met,
+       e.primary_muscle_group AS ex_primary_muscle_group,
+       e.secondary_muscle_groups_json AS ex_secondary_muscle_groups_json,
+       e.is_unilateral AS ex_is_unilateral
      FROM local_workout_log_exercises le
      LEFT JOIN local_exercises e ON e.id = le.exercise_id
      WHERE le.workout_log_id = ?
-     ORDER BY le.id ASC`,
+     ORDER BY le.order_index ASC, le.id ASC`,
     [row.id],
   );
 
-  const exercises: LocalWorkoutLogExerciseRecord[] = exRows.map((ex) => {
+  const exercises: LocalWorkoutLogExerciseRecord[] = exRows.map((ex, idx) => {
     const setRows = db.getAllSync<RawLogSetRow>(
       `SELECT * FROM local_workout_log_sets
        WHERE workout_log_exercise_id = ?
@@ -370,16 +465,31 @@ function hydrateLog(row: RawLogRow, db: SQLiteExecutor): LocalWorkoutLogRecord {
       [ex.id],
     );
 
+    const primaryMuscleGroup = parseAnatomicalMuscleGroup(ex.ex_primary_muscle_group);
+    const secondaryMuscleGroups = parseSecondaryJson(
+      ex.ex_secondary_muscle_groups_json,
+      primaryMuscleGroup,
+    );
+
     return {
       id: ex.id,
       workoutLogId: ex.workout_log_id,
       exerciseId: ex.exercise_id,
       serverId: ex.server_id,
+      orderIndex: ex.order_index ?? idx + 1,
       exerciseNameSnapshot: ex.exercise_name_snapshot,
       notes: ex.notes,
       isExtraExercise: Boolean(ex.is_extra_exercise),
       isSkipped: Boolean(ex.is_skipped),
+      blockId: ex.block_id ?? null,
+      blockType: parseWorkoutBlockType(ex.block_type),
+      blockPosition: ex.block_position ?? null,
+      roundRestSeconds: ex.round_rest_seconds ?? null,
+      intraBlockRestSeconds: ex.intra_block_rest_seconds ?? null,
       defaultMetValue: ex.ex_met ?? 5.5,
+      primaryMuscleGroup,
+      secondaryMuscleGroups,
+      isUnilateral: Boolean(ex.ex_is_unilateral),
       sets: setRows.map((s) => ({
         id: s.id,
         clientSideId: s.client_side_id,
@@ -547,6 +657,11 @@ export interface CreateWorkoutDayExerciseInput {
   rpeTarget?: number | null;
   restSeconds?: number;
   notes?: string | null;
+  blockId?: string | null;
+  blockType?: WorkoutBlockType | string | null;
+  blockPosition?: number | null;
+  roundRestSeconds?: number | null;
+  intraBlockRestSeconds?: number | null;
 }
 
 export interface CreateWorkoutDayInput {
@@ -570,6 +685,28 @@ export interface CreateWorkoutPlanInput {
   isPublic?: boolean;
   days: CreateWorkoutDayInput[];
   syncStatus?: 'LOCAL_ONLY' | 'PENDING' | 'SYNCED';
+}
+
+function normalizeDayExercisesForInsert(exercises: CreateWorkoutDayExerciseInput[]) {
+  const prepared = exercises
+    .map((ex, eIdx) => ({
+      ...ex,
+      eIdx,
+      orderIndex:
+        ex.orderIndex !== undefined &&
+        ex.orderIndex !== null &&
+        Number.isFinite(Number(ex.orderIndex))
+          ? Math.trunc(Number(ex.orderIndex))
+          : eIdx + 1,
+      blockId: typeof ex.blockId === 'string' ? ex.blockId : null,
+      blockType: ex.blockType ?? null,
+      blockPosition: parseOptionalInt(ex.blockPosition),
+      roundRestSeconds: parseOptionalInt(ex.roundRestSeconds),
+      intraBlockRestSeconds: parseOptionalInt(ex.intraBlockRestSeconds),
+    }))
+    .sort((a, b) => (a.orderIndex !== b.orderIndex ? a.orderIndex - b.orderIndex : a.eIdx - b.eIdx));
+
+  return normalizeExerciseBlocks(prepared);
 }
 
 export function createWorkoutPlan(
@@ -629,7 +766,8 @@ export function createWorkoutPlan(
       [dayId, id, day.name.trim() || `Giorno ${orderIndex}`, orderIndex, dayOrder],
     );
 
-    day.exercises.forEach((ex, eIdx) => {
+    const normalizedExercises = normalizeDayExercisesForInsert(day.exercises);
+    normalizedExercises.forEach((ex) => {
       const resolvedExId = ensureLocalExerciseId(
         ex.exerciseId,
         {
@@ -653,13 +791,14 @@ export function createWorkoutPlan(
       db.runSync(
         `INSERT INTO local_workout_day_exercises (
           id, workout_day_id, exercise_id, server_id, order_index, sets, reps_target,
-          weight_target, weight_target_kg, rpe_target, rest_seconds, notes
-        ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          weight_target, weight_target_kg, rpe_target, rest_seconds, notes,
+          block_id, block_type, block_position, round_rest_seconds, intra_block_rest_seconds
+        ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           exRowId,
           dayId,
           resolvedExId,
-          ex.orderIndex ?? eIdx + 1,
+          ex.orderIndex,
           Math.max(1, Math.trunc(Number(ex.sets) || 3)),
           String(ex.repsTarget || '8-12'),
           ex.weightTarget ?? null,
@@ -667,6 +806,11 @@ export function createWorkoutPlan(
           ex.rpeTarget !== undefined && ex.rpeTarget !== null ? Number(ex.rpeTarget) : null,
           Math.max(0, Math.trunc(Number(ex.restSeconds ?? 90))),
           ex.notes ?? null,
+          ex.blockId,
+          ex.blockType,
+          ex.blockPosition,
+          ex.roundRestSeconds,
+          ex.intraBlockRestSeconds,
         ],
       );
     });
@@ -740,7 +884,8 @@ export function updateWorkoutPlan(
         [dayId, existing.id, day.name.trim() || `Giorno ${orderIndex}`, orderIndex, dayOrder],
       );
 
-      day.exercises.forEach((ex, eIdx) => {
+      const normalizedExercises = normalizeDayExercisesForInsert(day.exercises);
+      normalizedExercises.forEach((ex) => {
         const resolvedExId = ensureLocalExerciseId(
           ex.exerciseId,
           {
@@ -764,13 +909,14 @@ export function updateWorkoutPlan(
         db.runSync(
           `INSERT INTO local_workout_day_exercises (
             id, workout_day_id, exercise_id, server_id, order_index, sets, reps_target,
-            weight_target, weight_target_kg, rpe_target, rest_seconds, notes
-          ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            weight_target, weight_target_kg, rpe_target, rest_seconds, notes,
+            block_id, block_type, block_position, round_rest_seconds, intra_block_rest_seconds
+          ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             exRowId,
             dayId,
             resolvedExId,
-            ex.orderIndex ?? eIdx + 1,
+            ex.orderIndex,
             Math.max(1, Math.trunc(Number(ex.sets) || 3)),
             String(ex.repsTarget || '8-12'),
             ex.weightTarget ?? null,
@@ -778,6 +924,11 @@ export function updateWorkoutPlan(
             ex.rpeTarget !== undefined && ex.rpeTarget !== null ? Number(ex.rpeTarget) : null,
             Math.max(0, Math.trunc(Number(ex.restSeconds ?? 90))),
             ex.notes ?? null,
+            ex.blockId,
+            ex.blockType,
+            ex.blockPosition,
+            ex.roundRestSeconds,
+            ex.intraBlockRestSeconds,
           ],
         );
       });
@@ -860,10 +1011,16 @@ export interface CreateWorkoutLogSetInput {
 export interface CreateWorkoutLogExerciseInput {
   id?: string;
   exerciseId?: string | null;
+  orderIndex?: number;
   exerciseNameSnapshot: string;
   notes?: string | null;
   isExtraExercise?: boolean;
   isSkipped?: boolean;
+  blockId?: string | null;
+  blockType?: WorkoutBlockType | string | null;
+  blockPosition?: number | null;
+  roundRestSeconds?: number | null;
+  intraBlockRestSeconds?: number | null;
   defaultMetValue?: number | null;
   sets: CreateWorkoutLogSetInput[];
 }
@@ -887,6 +1044,28 @@ export interface CreateWorkoutLogInput {
   syncStatus?: 'LOCAL_ONLY' | 'PENDING' | 'SYNCED';
 }
 
+function normalizeLogExercisesForInsert(exercises: CreateWorkoutLogExerciseInput[]) {
+  const prepared = exercises
+    .map((ex, idx) => ({
+      ...ex,
+      idx,
+      orderIndex:
+        ex.orderIndex !== undefined &&
+        ex.orderIndex !== null &&
+        Number.isFinite(Number(ex.orderIndex))
+          ? Math.trunc(Number(ex.orderIndex))
+          : idx + 1,
+      blockId: typeof ex.blockId === 'string' ? ex.blockId : null,
+      blockType: ex.blockType ?? null,
+      blockPosition: parseOptionalInt(ex.blockPosition),
+      roundRestSeconds: parseOptionalInt(ex.roundRestSeconds),
+      intraBlockRestSeconds: parseOptionalInt(ex.intraBlockRestSeconds),
+    }))
+    .sort((a, b) => (a.orderIndex !== b.orderIndex ? a.orderIndex - b.orderIndex : a.idx - b.idx));
+
+  return normalizeExerciseBlocks(prepared);
+}
+
 export function createWorkoutLog(
   input: CreateWorkoutLogInput,
   db: SQLiteExecutor = getDatabase(),
@@ -896,6 +1075,7 @@ export function createWorkoutLog(
   const clientSideId = input.clientSideId?.trim() || id;
   const resolvedPlanId = resolvePlanIdForFk(input.planId, db);
   const date = input.date?.trim() || now;
+  const normalizedExercises = normalizeLogExercisesForInsert(input.exercises);
 
   // Compute expenditure using @harukaizen/shared when eligible and not manually overridden
   let caloriesBurned =
@@ -929,7 +1109,7 @@ export function createWorkoutLog(
     const expenditure = calculateWorkoutExpenditure({
       userWeightKg: weightRes.weightKg ?? 75,
       sessionDurationMinutes: durationMinutes,
-      exercises: input.exercises
+      exercises: normalizedExercises
         .filter((e) => !e.isSkipped)
         .map((e) => {
           const exMeta = findExistingExerciseRow(e.exerciseId, e.exerciseNameSnapshot, db);
@@ -991,22 +1171,29 @@ export function createWorkoutLog(
     ],
   );
 
-  for (const ex of input.exercises) {
+  for (const ex of normalizedExercises) {
     const exMeta = findExistingExerciseRow(ex.exerciseId, ex.exerciseNameSnapshot, db);
     const logExId = ex.id?.trim() || generateUuid();
     db.runSync(
       `INSERT INTO local_workout_log_exercises (
-        id, workout_log_id, exercise_id, server_id, exercise_name_snapshot,
-        notes, is_extra_exercise, is_skipped
-      ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)`,
+        id, workout_log_id, exercise_id, server_id, order_index, exercise_name_snapshot,
+        notes, is_extra_exercise, is_skipped,
+        block_id, block_type, block_position, round_rest_seconds, intra_block_rest_seconds
+      ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         logExId,
         id,
         exMeta?.id ?? null,
+        ex.orderIndex,
         ex.exerciseNameSnapshot.trim() || exMeta?.name || 'Esercizio',
         ex.notes ?? null,
         ex.isExtraExercise ? 1 : 0,
         ex.isSkipped ? 1 : 0,
+        ex.blockId,
+        ex.blockType,
+        ex.blockPosition,
+        ex.roundRestSeconds,
+        ex.intraBlockRestSeconds,
       ],
     );
 
@@ -1046,7 +1233,7 @@ export function createWorkoutLog(
 
   const newPRs =
     finishedAt !== null
-      ? detectSessionPrsFromLocalHistory(input.exercises, id, db)
+      ? detectSessionPrsFromLocalHistory(normalizedExercises, id, db)
       : [];
 
   return {
@@ -1248,9 +1435,15 @@ export function upsertWorkoutPlanFromServer(
     ],
   );
 
-  if (Array.isArray(serverPlan.days)) {
+  const rawDays = Array.isArray(serverPlan.workoutDays)
+    ? serverPlan.workoutDays
+    : Array.isArray(serverPlan.days)
+      ? serverPlan.days
+      : null;
+
+  if (rawDays) {
     db.runSync(`DELETE FROM local_workout_days WHERE workout_plan_id = ?`, [targetId]);
-    serverPlan.days.forEach((rawDay: Record<string, any>, dIdx: number) => {
+    rawDays.forEach((rawDay: Record<string, any>, dIdx: number) => {
       if (!rawDay || typeof rawDay !== 'object') return;
       const dayServerId =
         typeof rawDay.id === 'string' && rawDay.id.trim() ? rawDay.id.trim() : null;
@@ -1276,13 +1469,33 @@ export function upsertWorkoutPlanFromServer(
       );
 
       if (Array.isArray(rawDay.exercises)) {
-        rawDay.exercises.forEach((rawEx: Record<string, any>, eIdx: number) => {
-          if (!rawEx || typeof rawEx !== 'object') return;
+        const preparedDayExercises = rawDay.exercises
+          .filter((rawEx): rawEx is Record<string, any> => Boolean(rawEx && typeof rawEx === 'object'))
+          .map((rawEx, eIdx) => ({
+            rawEx,
+            eIdx,
+            orderIndex: Number.isFinite(Number(rawEx.orderIndex))
+              ? Math.trunc(Number(rawEx.orderIndex))
+              : eIdx + 1,
+            blockId: typeof rawEx.blockId === 'string' ? rawEx.blockId : null,
+            blockType: typeof rawEx.blockType === 'string' ? rawEx.blockType : null,
+            blockPosition: parseOptionalInt(rawEx.blockPosition),
+            roundRestSeconds: parseOptionalInt(rawEx.roundRestSeconds),
+            intraBlockRestSeconds: parseOptionalInt(rawEx.intraBlockRestSeconds),
+          }))
+          .sort((a, b) =>
+            a.orderIndex !== b.orderIndex ? a.orderIndex - b.orderIndex : a.eIdx - b.eIdx,
+          );
+
+        const normalizedDayExercises = normalizeExerciseBlocks(preparedDayExercises);
+
+        normalizedDayExercises.forEach((item) => {
+          const { rawEx } = item;
           const nestedEx = rawEx.exercise && typeof rawEx.exercise === 'object' ? rawEx.exercise : {};
           const resolvedExId = ensureLocalExerciseId(
             typeof rawEx.exerciseId === 'string' ? rawEx.exerciseId : nestedEx.id,
             {
-              name: nestedEx.name ?? rawEx.exerciseName,
+              name: nestedEx.name ?? rawEx.exerciseName ?? rawEx.exerciseNameSnapshot,
               category: nestedEx.category,
               equipment: nestedEx.equipment,
               defaultMetValue: nestedEx.defaultMetValue,
@@ -1297,14 +1510,15 @@ export function upsertWorkoutPlanFromServer(
           db.runSync(
             `INSERT INTO local_workout_day_exercises (
               id, workout_day_id, exercise_id, server_id, order_index, sets, reps_target,
-              weight_target, weight_target_kg, rpe_target, rest_seconds, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              weight_target, weight_target_kg, rpe_target, rest_seconds, notes,
+              block_id, block_type, block_position, round_rest_seconds, intra_block_rest_seconds
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               exId,
               dayId,
               resolvedExId,
               exServerId,
-              Number.isFinite(Number(rawEx.orderIndex)) ? Math.trunc(Number(rawEx.orderIndex)) : eIdx + 1,
+              item.orderIndex,
               Math.max(1, Math.trunc(Number(rawEx.sets) || 3)),
               typeof rawEx.repsTarget === 'string' ? rawEx.repsTarget : String(rawEx.repsTarget ?? '8-12'),
               typeof rawEx.weightTarget === 'string' ? rawEx.weightTarget : null,
@@ -1316,6 +1530,11 @@ export function upsertWorkoutPlanFromServer(
               rawEx.rpeTarget !== undefined && rawEx.rpeTarget !== null ? Number(rawEx.rpeTarget) : null,
               Math.max(0, Math.trunc(Number(rawEx.restSeconds ?? 90))),
               typeof rawEx.notes === 'string' ? rawEx.notes : null,
+              item.blockId,
+              item.blockType,
+              item.blockPosition,
+              item.roundRestSeconds,
+              item.intraBlockRestSeconds,
             ],
           );
         });
@@ -1449,8 +1668,26 @@ export function upsertWorkoutLogFromServer(
 
   if (rawExercises) {
     db.runSync(`DELETE FROM local_workout_log_exercises WHERE workout_log_id = ?`, [targetId]);
-    for (const rawEx of rawExercises) {
-      if (!rawEx || typeof rawEx !== 'object') continue;
+    const preparedLogExercises = rawExercises
+      .filter((rawEx): rawEx is Record<string, any> => Boolean(rawEx && typeof rawEx === 'object'))
+      .map((rawEx, idx) => ({
+        rawEx,
+        idx,
+        orderIndex: Number.isFinite(Number(rawEx.orderIndex))
+          ? Math.trunc(Number(rawEx.orderIndex))
+          : idx + 1,
+        blockId: typeof rawEx.blockId === 'string' ? rawEx.blockId : null,
+        blockType: typeof rawEx.blockType === 'string' ? rawEx.blockType : null,
+        blockPosition: parseOptionalInt(rawEx.blockPosition),
+        roundRestSeconds: parseOptionalInt(rawEx.roundRestSeconds),
+        intraBlockRestSeconds: parseOptionalInt(rawEx.intraBlockRestSeconds),
+      }))
+      .sort((a, b) => (a.orderIndex !== b.orderIndex ? a.orderIndex - b.orderIndex : a.idx - b.idx));
+
+    const normalizedLogExercises = normalizeExerciseBlocks(preparedLogExercises);
+
+    for (const item of normalizedLogExercises) {
+      const { rawEx } = item;
       const exMeta = findExistingExerciseRow(
         typeof rawEx.exerciseId === 'string' ? rawEx.exerciseId : rawEx.exercise?.id,
         typeof rawEx.exerciseNameSnapshot === 'string'
@@ -1464,20 +1701,27 @@ export function upsertWorkoutLogFromServer(
 
       db.runSync(
         `INSERT INTO local_workout_log_exercises (
-          id, workout_log_id, exercise_id, server_id, exercise_name_snapshot,
-          notes, is_extra_exercise, is_skipped
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, workout_log_id, exercise_id, server_id, order_index, exercise_name_snapshot,
+          notes, is_extra_exercise, is_skipped,
+          block_id, block_type, block_position, round_rest_seconds, intra_block_rest_seconds
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           logExId,
           targetId,
           exMeta?.id ?? null,
           exServerId,
+          item.orderIndex,
           typeof rawEx.exerciseNameSnapshot === 'string' && rawEx.exerciseNameSnapshot.trim()
             ? rawEx.exerciseNameSnapshot.trim()
             : exMeta?.name || 'Esercizio',
           typeof rawEx.notes === 'string' ? rawEx.notes : null,
           rawEx.isExtraExercise ? 1 : 0,
           rawEx.isSkipped ? 1 : 0,
+          item.blockId,
+          item.blockType,
+          item.blockPosition,
+          item.roundRestSeconds,
+          item.intraBlockRestSeconds,
         ],
       );
 

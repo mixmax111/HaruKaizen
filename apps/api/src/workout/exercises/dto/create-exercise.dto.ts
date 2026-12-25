@@ -1,5 +1,15 @@
-﻿import { IsString, IsNotEmpty, IsOptional, IsNumber, IsIn, Min } from 'class-validator';
-import { ExerciseCategory } from '@harukaizen/shared';
+import {
+  IsString,
+  IsNotEmpty,
+  IsOptional,
+  IsNumber,
+  IsIn,
+  Min,
+  IsEnum,
+  IsArray,
+  IsBoolean,
+} from 'class-validator';
+import { AnatomicalMuscleGroup, ExerciseCategory } from '@harukaizen/shared';
 
 export class CreateExerciseDto {
   @IsString()
@@ -17,6 +27,19 @@ export class CreateExerciseDto {
     ExerciseCategory.CARDIO,
   ])
   category: string;
+
+  @IsOptional()
+  @IsEnum(AnatomicalMuscleGroup)
+  primaryMuscleGroup?: AnatomicalMuscleGroup;
+
+  @IsOptional()
+  @IsArray()
+  @IsEnum(AnatomicalMuscleGroup, { each: true })
+  secondaryMuscleGroups?: AnatomicalMuscleGroup[];
+
+  @IsOptional()
+  @IsBoolean()
+  isUnilateral?: boolean;
 
   @IsOptional()
   @IsString()

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Body, Param, Query, ParseUUIDPipe } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, ParseUUIDPipe } from '@nestjs/common';
 import { WorkoutLogsService } from './workout-logs.service.js';
 import {
   StartWorkoutLogDto,
@@ -7,6 +7,8 @@ import {
   UpdateLogExerciseNotesDto,
   FinishWorkoutLogDto,
   GhostBatchDto,
+  SkipLogExerciseDto,
+  ReorderLogExercisesDto,
 } from './dto/workout-log.dto.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../../auth/strategies/jwt.strategy.js';
@@ -49,12 +51,22 @@ export class WorkoutLogsController {
     return this.logsService.addSet(user.sub, exerciseId, dto);
   }
 
+  @Delete('exercises/:exerciseId/sets/:setId')
+  removeSet(
+    @CurrentUser() user: JwtPayload,
+    @Param('exerciseId', ParseUUIDPipe) exerciseId: string,
+    @Param('setId') setId: string,
+  ) {
+    return this.logsService.removeSet(user.sub, exerciseId, setId);
+  }
+
   @Patch('exercises/:exerciseId/skip')
   skipExercise(
     @CurrentUser() user: JwtPayload,
     @Param('exerciseId', ParseUUIDPipe) exerciseId: string,
+    @Body() dto?: SkipLogExerciseDto,
   ) {
-    return this.logsService.skipExercise(user.sub, exerciseId);
+    return this.logsService.skipExercise(user.sub, exerciseId, dto?.isSkipped ?? true);
   }
 
   @Patch('exercises/:exerciseId/notes')
@@ -64,6 +76,15 @@ export class WorkoutLogsController {
     @Body() dto: UpdateLogExerciseNotesDto,
   ) {
     return this.logsService.updateExerciseNotes(user.sub, exerciseId, dto.notes);
+  }
+
+  @Patch(':id/exercises/reorder')
+  reorderExercises(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) logId: string,
+    @Body() dto: ReorderLogExercisesDto,
+  ) {
+    return this.logsService.reorderLogExercises(user.sub, logId, dto);
   }
 
   @Post(':id/finish')

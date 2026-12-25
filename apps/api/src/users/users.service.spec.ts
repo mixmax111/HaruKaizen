@@ -48,8 +48,15 @@ describe('UsersService', () => {
       },
       userDocument: {
         findMany: vi.fn().mockResolvedValue([]),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
+      muscleVolumeThreshold: {
+        findMany: vi.fn().mockResolvedValue([]),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      $transaction: vi.fn(),
     };
+    mockPrisma.$transaction.mockImplementation(async (cb: (tx: any) => Promise<any>) => cb(mockPrisma));
     service = new UsersService(mockPrisma as unknown as PrismaService);
   });
 
@@ -84,7 +91,7 @@ describe('UsersService', () => {
     expect(result.userSettings?.experienceMode).toBe(ExperienceMode.SIMPLE);
   });
 
-  it('exportData explicitly selects experienceMode and includes favoriteFoods, adaptiveCheckIns, and hydrationLogs', async () => {
+  it('exportData explicitly selects experienceMode and includes favoriteFoods, adaptiveCheckIns, hydrationLogs, and muscleVolumeThresholds', async () => {
     // First call from verifyPasswordOrThrow (no passwordHash => OAuth/local skip)
     mockPrisma.user.findUnique
       .mockResolvedValueOnce({ passwordHash: null, authProvider: 'google' })
@@ -111,6 +118,18 @@ describe('UsersService', () => {
     mockPrisma.adaptiveTdeeCheckIn.findMany.mockResolvedValueOnce([
       { id: 'chk-1', estimatedTdeeKcal: 2550, decision: 'ACCEPTED' },
     ]);
+    mockPrisma.muscleVolumeThreshold.findMany.mockResolvedValueOnce([
+      {
+        id: 'mvt-1',
+        userId: 'user-1',
+        mesocycleKey: '',
+        muscleGroup: 'CHEST',
+        mev: 10,
+        mavMin: 14,
+        mavMax: 20,
+        mrv: 24,
+      },
+    ]);
 
     const exported = await service.exportData('user-1');
 
@@ -123,6 +142,10 @@ describe('UsersService', () => {
         gymPlatePreferences: true,
       }),
     });
+    expect(mockPrisma.muscleVolumeThreshold.findMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', deletedAt: null },
+      orderBy: [{ mesocycleKey: 'asc' }, { muscleGroup: 'asc' }],
+    });
     expect(exported.settings?.experienceMode).toBe(ExperienceMode.ADVANCED);
     expect(exported.settings?.dailyWaterTargetMl).toBe(3000);
     expect(exported.settings?.gymPlatePreferences).toEqual({
@@ -132,5 +155,64 @@ describe('UsersService', () => {
     expect(exported.hydrationLogs).toHaveLength(1);
     expect(exported.favoriteFoods).toHaveLength(1);
     expect(exported.adaptiveCheckIns).toHaveLength(1);
+    expect(exported.muscleVolumeThresholds).toHaveLength(1);
+    expect(exported.muscleVolumeThresholds[0].muscleGroup).toBe('CHEST');
+  });
+
+  it('deleteAccount deletes muscleVolumeThresholds inside the atomic transaction before deleting the user', async () => {
+    const deletionOrder: string[] = [];
+    const txMock: any = {
+      nutritionLog: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      hydrationLog: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      userFavoriteFood: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      adaptiveTdeeCheckIn: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      recipeIngredient: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      recipe: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      mealSlot: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      workoutLogSet: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      workoutLogExercise: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      workoutLog: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      workoutDayExercise: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      workoutDay: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      workoutPlan: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      muscleVolumeThreshold: {
+        deleteMany: vi.fn().mockImplementation(async () => {
+          deletionOrder.push('muscleVolumeThreshold');
+          return { count: 2 };
+        }),
+      },
+      dietDayItem: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      dietDay: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      dietPlan: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      measurement: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      progressMedia: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      userDocument: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      aiInsightReport: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      foodItem: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      userSettings: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      user: {
+        delete: vi.fn().mockImplementation(async () => {
+          deletionOrder.push('user');
+          return { id: 'user-1' };
+        }),
+      },
+    };
+
+    mockPrisma.user.findUnique.mockResolvedValueOnce({
+      passwordHash: null,
+      authProvider: 'google',
+    });
+    mockPrisma.$transaction.mockImplementationOnce(async (cb: (tx: any) => Promise<any>) => cb(txMock));
+
+    const res = await service.deleteAccount('user-1');
+
+    expect(res.success).toBe(true);
+    expect(txMock.muscleVolumeThreshold.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+    });
+    expect(txMock.user.delete).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+    });
+    expect(deletionOrder).toEqual(['muscleVolumeThreshold', 'user']);
   });
 });

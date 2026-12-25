@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AnatomicalMuscleGroup, WorkoutBlockType } from '@harukaizen/shared';
 import { resetTestStorage } from '../../test/setup';
 import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
 import { initializeDatabase, resetDatabaseForTests, type SQLiteExecutor } from '../db/client';
@@ -19,6 +20,10 @@ import {
 } from '../db/repositories/hydrationRepository';
 import { addMeasurement, listMeasurements } from '../db/repositories/measurementRepository';
 import { upsertMealSlot } from '../db/repositories/mealSlotRepository';
+import {
+  listMuscleVolumeThresholds,
+  upsertMuscleVolumeThreshold,
+} from '../db/repositories/muscleVolumeRepository';
 import { createNutritionLog, listNutritionLogsByDate } from '../db/repositories/nutritionLogRepository';
 import { upsertLocalProfile } from '../db/repositories/profileRepository';
 import { getProgressMediaById, saveProgressMedia } from '../db/repositories/progressMediaRepository';
@@ -29,7 +34,12 @@ import {
   updateLocalSettings,
   upsertSettingsFromServer,
 } from '../db/repositories/settingsRepository';
-import { createWorkoutLog, createWorkoutPlan } from '../db/repositories/workoutRepository';
+import {
+  createWorkoutLog,
+  createWorkoutPlan,
+  getWorkoutLogById,
+  getWorkoutPlanById,
+} from '../db/repositories/workoutRepository';
 import { setAuthTokensInStore, resetAuthStoreForTests } from '../stores/authStore';
 import { apiClient, resetApiAuthStateForTests } from './api';
 import {
@@ -806,4 +816,313 @@ describe('mergeStandaloneToCloud & Bidirectional SQLite Sync', () => {
     expect(getSettings(db).dailyWaterTargetMl).toBeNull();
     expect(listFoods(200, db).some((f) => f.source === 'CREA_INRAN')).toBe(true);
   });
+
+  it('pushes Superset/Circuit plans & logs with block metadata + exerciseId, syncs UPSERT_MUSCLE_THRESHOLD, hydrates workoutDays & thresholds, and clears thresholds on account switch', async () => {
+    const thresh = upsertMuscleVolumeThreshold(
+      {
+        muscleGroup: AnatomicalMuscleGroup.CHEST,
+        mesocycleKey: '',
+        mev: 10,
+        mavMin: 14,
+        mavMax: 20,
+        mrv: 24,
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+
+    const plan = createWorkoutPlan(
+      {
+        name: 'Superset Merge Plan',
+        isActive: true,
+        days: [
+          {
+            name: 'Upper Superset',
+            orderIndex: 1,
+            exercises: [
+              {
+                exerciseId: 'seed-panca-piana-con-bilanciere',
+                exerciseName: 'Panca Piana con Bilanciere',
+                orderIndex: 1,
+                sets: 4,
+                repsTarget: '8',
+                restSeconds: 90,
+                blockId: 'blk-merge-1',
+                blockType: WorkoutBlockType.SUPERSET,
+                blockPosition: 1,
+                roundRestSeconds: 95,
+                intraBlockRestSeconds: 15,
+              },
+              {
+                exerciseId: 'seed-rematore-con-bilanciere',
+                exerciseName: 'Rematore con Bilanciere',
+                orderIndex: 2,
+                sets: 4,
+                repsTarget: '8',
+                restSeconds: 90,
+                blockId: 'blk-merge-1',
+                blockType: WorkoutBlockType.SUPERSET,
+                blockPosition: 2,
+                roundRestSeconds: 95,
+                intraBlockRestSeconds: 15,
+              },
+            ],
+          },
+        ],
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+
+    const log = createWorkoutLog(
+      {
+        planId: plan.id,
+        date: '2026-12-23T10:00:00.000Z',
+        dayNameSnapshot: 'Upper Superset',
+        finishedAt: '2026-12-23T10:50:00.000Z',
+        exercises: [
+          {
+            exerciseId: 'seed-panca-piana-con-bilanciere',
+            exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+            orderIndex: 1,
+            blockId: 'blk-merge-1',
+            blockType: WorkoutBlockType.SUPERSET,
+            blockPosition: 1,
+            roundRestSeconds: 95,
+            intraBlockRestSeconds: 15,
+            sets: [{ orderIndex: 1, setType: 'WORKING', repsCompleted: 8, weightKg: 80 }],
+          },
+          {
+            exerciseId: 'seed-rematore-con-bilanciere',
+            exerciseNameSnapshot: 'Rematore con Bilanciere',
+            orderIndex: 2,
+            blockId: 'blk-merge-1',
+            blockType: WorkoutBlockType.SUPERSET,
+            blockPosition: 2,
+            roundRestSeconds: 95,
+            intraBlockRestSeconds: 15,
+            sets: [{ orderIndex: 1, setType: 'WORKING', repsCompleted: 8, weightKg: 70 }],
+          },
+        ],
+        syncStatus: 'LOCAL_ONLY',
+      },
+      db,
+    );
+
+    const postedBatches: any[][] = [];
+    vi.spyOn(apiClient, 'post').mockImplementation(async (url: string, body: any) => {
+      if (url === '/sync/batch') {
+        const muts = (body?.mutations ?? []) as any[];
+        postedBatches.push(muts);
+        return {
+          data: {
+            data: {
+              results: muts.map((m) => ({
+                id: m.id,
+                status: 'SYNCED',
+                serverId: `srv-${m.id}`,
+              })),
+            },
+          },
+        } as any;
+      }
+      return { data: {} } as any;
+    });
+
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url: string) => {
+      if (url.startsWith('/sync/pull')) {
+        return {
+          data: {
+            data: {
+              serverTimestamp: '2026-12-23T11:00:00.000Z',
+              changes: {
+                workoutPlans: [
+                  {
+                    id: 'srv-plan-pulled-s8',
+                    name: 'Server Circuit Plan',
+                    isActive: false,
+                    workoutDays: [
+                      {
+                        id: 'srv-day-s8',
+                        name: 'Giorno Circuit',
+                        orderIndex: 1,
+                        exercises: [
+                          {
+                            id: 'srv-de-s8-1',
+                            exerciseId: 'seed-panca-piana-con-bilanciere',
+                            orderIndex: 1,
+                            sets: 3,
+                            repsTarget: '10',
+                            restSeconds: 60,
+                            blockId: 'srv-blk-cir',
+                            blockType: 'CIRCUIT',
+                            blockPosition: 1,
+                            roundRestSeconds: 120,
+                            intraBlockRestSeconds: 20,
+                          },
+                          {
+                            id: 'srv-de-s8-2',
+                            exerciseId: 'seed-rematore-con-bilanciere',
+                            orderIndex: 2,
+                            sets: 3,
+                            repsTarget: '10',
+                            restSeconds: 60,
+                            blockId: 'srv-blk-cir',
+                            blockType: 'CIRCUIT',
+                            blockPosition: 2,
+                            roundRestSeconds: 120,
+                            intraBlockRestSeconds: 20,
+                          },
+                          {
+                            id: 'srv-de-s8-3',
+                            exerciseId: 'seed-plank',
+                            orderIndex: 3,
+                            sets: 3,
+                            repsTarget: '45s',
+                            restSeconds: 60,
+                            blockId: 'srv-blk-cir',
+                            blockType: 'CIRCUIT',
+                            blockPosition: 3,
+                            roundRestSeconds: 120,
+                            intraBlockRestSeconds: 20,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+                workoutLogs: [
+                  {
+                    id: 'srv-log-pulled-s8',
+                    date: '2026-12-23T09:00:00.000Z',
+                    dayNameSnapshot: 'Pulled Log',
+                    finishedAt: '2026-12-23T09:40:00.000Z',
+                    logExercises: [
+                      {
+                        id: 'srv-le-s8-1',
+                        exerciseId: 'seed-panca-piana-con-bilanciere',
+                        exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+                        orderIndex: 1,
+                        blockId: 'srv-blk-sup',
+                        blockType: 'SUPERSET',
+                        blockPosition: 1,
+                        roundRestSeconds: 90,
+                        intraBlockRestSeconds: 10,
+                        logSets: [{ id: 'srv-ls-s8-1', orderIndex: 1, repsCompleted: 10, weightKg: 80 }],
+                      },
+                      {
+                        id: 'srv-le-s8-2',
+                        exerciseId: 'seed-croci-con-manubri',
+                        exerciseNameSnapshot: 'Croci con Manubri',
+                        orderIndex: 2,
+                        blockId: 'srv-blk-sup',
+                        blockType: 'SUPERSET',
+                        blockPosition: 2,
+                        roundRestSeconds: 90,
+                        intraBlockRestSeconds: 10,
+                        logSets: [{ id: 'srv-ls-s8-2', orderIndex: 1, repsCompleted: 12, weightKg: 16 }],
+                      },
+                    ],
+                  },
+                ],
+                muscleVolumeThresholds: [
+                  {
+                    id: 'srv-thresh-quads-1',
+                    clientSideId: 'thresh-cid-quads-1',
+                    mesocycleKey: '',
+                    muscleGroup: 'QUADS',
+                    mev: 10,
+                    mavMin: 14,
+                    mavMax: 20,
+                    mrv: 24,
+                    clientUpdatedAt: '2026-12-23T10:55:00.000Z',
+                  },
+                ],
+              },
+            },
+          },
+        } as any;
+      }
+      return { data: {} } as any;
+    });
+
+    const mergeResult = await mergeStandaloneToCloud({ db, forceFullPull: true });
+    expect(mergeResult.failed).toBe(0);
+
+    const flat = postedBatches.flat();
+    const flatTypes = flat.map((m) => m.type);
+    expect(flatTypes).toContain('UPSERT_MUSCLE_THRESHOLD');
+    expect(flatTypes.indexOf('UPSERT_MUSCLE_THRESHOLD')).toBeLessThan(
+      flatTypes.indexOf('CREATE_WORKOUT_PLAN'),
+    );
+
+    const threshMut = flat.find((m) => m.type === 'UPSERT_MUSCLE_THRESHOLD');
+    expect(threshMut?.payload).toMatchObject({
+      clientSideId: thresh.clientSideId,
+      mesocycleKey: '',
+      muscleGroup: AnatomicalMuscleGroup.CHEST,
+      mev: 10,
+      mavMin: 14,
+      mavMax: 20,
+      mrv: 24,
+    });
+
+    const planMut = flat.find((m) => m.type === 'CREATE_WORKOUT_PLAN');
+    expect(planMut?.payload?.days?.[0]?.exercises?.[0]).toMatchObject({
+      exerciseId: 'seed-panca-piana-con-bilanciere',
+      exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+      orderIndex: 1,
+      blockId: 'blk-merge-1',
+      blockType: WorkoutBlockType.SUPERSET,
+      blockPosition: 1,
+      roundRestSeconds: 95,
+      intraBlockRestSeconds: 15,
+    });
+
+    const logMut = flat.find((m) => m.type === 'CREATE_WORKOUT_LOG');
+    expect(logMut?.payload?.exercises?.[0]).toMatchObject({
+      exerciseId: 'seed-panca-piana-con-bilanciere',
+      exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+      orderIndex: 1,
+      blockId: 'blk-merge-1',
+      blockType: WorkoutBlockType.SUPERSET,
+      blockPosition: 1,
+      roundRestSeconds: 95,
+      intraBlockRestSeconds: 15,
+    });
+
+    // Pulled workoutDays, workoutLogs, and muscleVolumeThresholds hydrated into SQLite
+    const pulledPlan = getWorkoutPlanById('srv-plan-pulled-s8', db);
+    expect(pulledPlan?.days).toHaveLength(1);
+    expect(pulledPlan?.days[0].exercises).toHaveLength(3);
+    expect(pulledPlan?.days[0].exercises[0].blockType).toBe(WorkoutBlockType.CIRCUIT);
+    expect(pulledPlan?.days[0].exercises[2].blockPosition).toBe(3);
+
+    const pulledLog = getWorkoutLogById('srv-log-pulled-s8', db);
+    expect(pulledLog?.exercises).toHaveLength(2);
+    expect(pulledLog?.exercises[0].blockType).toBe(WorkoutBlockType.SUPERSET);
+    expect(pulledLog?.exercises[1].blockPosition).toBe(2);
+
+    const thresholdsAfterPull = listMuscleVolumeThresholds('', db);
+    expect(
+      thresholdsAfterPull.some(
+        (t) => t.muscleGroup === AnatomicalMuscleGroup.CHEST && t.syncStatus === 'SYNCED',
+      ),
+    ).toBe(true);
+    expect(
+      thresholdsAfterPull.some(
+        (t) =>
+          t.muscleGroup === AnatomicalMuscleGroup.QUADS &&
+          t.serverId === 'srv-thresh-quads-1' &&
+          t.mev === 10,
+      ),
+    ).toBe(true);
+
+    expect(log.id).toBeTruthy();
+
+    // Account switching cleanup wipes local_muscle_volume_thresholds
+    await clearUserOwnedLocalData(db);
+    expect(listMuscleVolumeThresholds(undefined, db)).toHaveLength(0);
+  });
 });
+

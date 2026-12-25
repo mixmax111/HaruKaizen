@@ -24,4 +24,5 @@ export * from './workout/timer-machine.js';
 export * from './workout/weight.js';
 export * from './workout/progression.js';
 export * from './workout/plate-calculator.js';
-
+export * from './workout/muscle-volume.js';
+export * from './workout/superset-blocks.js';

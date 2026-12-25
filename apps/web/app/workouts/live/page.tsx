@@ -7,20 +7,28 @@ import { apiClient, getApiErrorMessage } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth-context';
 import { useExperienceMode } from '../../../lib/experience-mode-context';
 import {
+  assignBlockLabels,
   calculateEstimated1RM,
   calculateWorkoutExpenditure,
+  createBlockFromExercises,
   DEFAULT_GYM_PLATE_PREFERENCES,
   getCalorieEstimateEligibility,
+  getNextActiveSet,
   isEligibleForCalorieEstimate,
+  normalizeExerciseBlocks,
   normalizeGymPlatePreferences,
+  removeExerciseFromBlock,
+  resolveUndoSetEffect,
   resolveUserWeightKg,
   type BiomechanicalSetInput,
   type GhostAndOverloadResult,
   type GhostSetEntry,
   type GymPlatePreferences,
+  type LiveSessionState,
   type MeasurementRecord,
   type OverloadRecommendation,
   type PrType,
+  type RestTimerKind,
   type WarmupRampStep,
 } from '@harukaizen/shared';
 import { PlateCalculatorModal } from '../../../components/workouts/PlateCalculatorModal';
@@ -40,6 +48,11 @@ import {
   Disc3,
   TrendingUp,
   Award,
+  Link2,
+  Unlink,
+  ArrowUp,
+  ArrowDown,
+  SkipForward,
 } from 'lucide-react';
 
 type SetType = 'WARMUP' | 'WORKING' | 'DROPSET' | 'FAILURE';
@@ -75,6 +88,11 @@ interface LivePrescribedExercise {
   repsTarget?: string;
   rpeTarget?: number;
   restSeconds?: number;
+  blockId?: string | null;
+  blockType?: string | null;
+  blockPosition?: number | null;
+  roundRestSeconds?: number | null;
+  intraBlockRestSeconds?: number | null;
 }
 
 interface LiveWorkoutDay {
@@ -106,6 +124,13 @@ interface WorkoutLogExerciseApi {
   exerciseNameSnapshot: string;
   isExtraExercise?: boolean;
   notes?: string | null;
+  orderIndex?: number;
+  isSkipped?: boolean;
+  blockId?: string | null;
+  blockType?: string | null;
+  blockPosition?: number | null;
+  roundRestSeconds?: number | null;
+  intraBlockRestSeconds?: number | null;
   logSets?: WorkoutLogSetApi[];
 }
 
@@ -126,6 +151,14 @@ interface ActiveLogExercise {
   notes?: string;
   restSeconds?: number;
   repsTarget?: string;
+  orderIndex?: number;
+  isSkipped?: boolean;
+  blockId?: string | null;
+  blockType?: string | null;
+  blockPosition?: number | null;
+  roundRestSeconds?: number | null;
+  intraBlockRestSeconds?: number | null;
+  autoAdvanceEnabled?: boolean;
   sets: SetRowState[];
 }
 
@@ -185,6 +218,38 @@ function playRestChime(ctxRef: React.MutableRefObject<AudioContext | null>) {
   }
 }
 
+function clearPersistedLiveTimer(targetSessionId?: string) {
+  if (typeof window === 'undefined' || !targetSessionId) return;
+  try {
+    window.sessionStorage.removeItem(`harukaizen:live-timer:${targetSessionId}`);
+  } catch {
+    // Ignore storage quota/access errors
+  }
+}
+
+function persistLiveTimer(
+  targetSessionId: string | undefined,
+  seconds: number,
+  kind: RestTimerKind,
+  bannerLabel: string | null,
+  nextFocusClientId: string | null,
+) {
+  if (typeof window === 'undefined' || !targetSessionId) return;
+  try {
+    window.sessionStorage.setItem(
+      `harukaizen:live-timer:${targetSessionId}`,
+      JSON.stringify({
+        endTimeMs: Date.now() + seconds * 1000,
+        restTimerKind: kind,
+        restBannerLabel: bannerLabel,
+        focusedSetClientId: nextFocusClientId,
+      }),
+    );
+  } catch {
+    // Ignore storage quota/access errors
+  }
+}
+
 export default function LiveGymLoggerPage() {
   const router = useRouter();
 
@@ -219,6 +284,9 @@ export default function LiveGymLoggerPage() {
   // Rest Timer HUD State
   const [restTimerSeconds, setRestTimerSeconds] = useState<number>(0);
   const [isRestTimerRunning, setIsRestTimerRunning] = useState(false);
+  const [restTimerKind, setRestTimerKind] = useState<RestTimerKind>('STANDARD');
+  const [restBannerLabel, setRestBannerLabel] = useState<string | null>(null);
+  const [focusedSetClientId, setFocusedSetClientId] = useState<string | null>(null);
   const restRemainingRef = useRef<number>(0);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
@@ -357,42 +425,52 @@ export default function LiveGymLoggerPage() {
             }
           }
 
-          const restoredExercises: ActiveLogExercise[] = (logData.logExercises || []).map((le) => {
-            const sets: SetRowState[] = (le.logSets || []).map((s, idx) => ({
-              id: s.id,
-              clientSideId: s.clientSideId || crypto.randomUUID(),
-              setOrder: s.setOrder || idx + 1,
-              setType: (s.setType as SetType) || 'WORKING',
-              weightKg: Number(s.weightKg) || 0,
-              repsCompleted: Number(s.repsCompleted) || 0,
-              rpe: s.rpe ? Number(s.rpe) : undefined,
-              isSaved: true,
-            }));
+          const restoredExercises: ActiveLogExercise[] = [...(logData.logExercises || [])]
+            .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))
+            .map((le, idx) => {
+              const sets: SetRowState[] = (le.logSets || []).map((s, sIdx) => ({
+                id: s.id,
+                clientSideId: s.clientSideId || crypto.randomUUID(),
+                setOrder: s.setOrder || sIdx + 1,
+                setType: (s.setType as SetType) || 'WORKING',
+                weightKg: Number(s.weightKg) || 0,
+                repsCompleted: Number(s.repsCompleted) || 0,
+                rpe: s.rpe ? Number(s.rpe) : undefined,
+                isSaved: true,
+              }));
 
-            // Se non ci sono set salvati, aggiungi una riga vuota
-            if (sets.length === 0) {
-              sets.push({
-                clientSideId: crypto.randomUUID(),
-                setOrder: 1,
-                setType: 'WORKING',
-                weightKg: 0,
-                repsCompleted: 10,
-                rpe: 8,
-                isSaved: false,
-              });
-            }
+              // Se non ci sono set salvati, aggiungi una riga vuota
+              if (sets.length === 0) {
+                sets.push({
+                  clientSideId: crypto.randomUUID(),
+                  setOrder: 1,
+                  setType: 'WORKING',
+                  weightKg: 0,
+                  repsCompleted: 10,
+                  rpe: 8,
+                  isSaved: false,
+                });
+              }
 
-            return {
-              id: le.id,
-              exerciseId: le.exerciseId,
-              exerciseNameSnapshot: le.exerciseNameSnapshot,
-              isExtraExercise: Boolean(le.isExtraExercise),
-              notes: le.notes || '',
-              restSeconds: 90,
-              repsTarget: le.exerciseId ? repsByExerciseId.get(le.exerciseId) : undefined,
-              sets,
-            };
-          });
+              return {
+                id: le.id,
+                exerciseId: le.exerciseId,
+                exerciseNameSnapshot: le.exerciseNameSnapshot,
+                isExtraExercise: Boolean(le.isExtraExercise),
+                notes: le.notes || '',
+                restSeconds: le.roundRestSeconds ?? 90,
+                repsTarget: le.exerciseId ? repsByExerciseId.get(le.exerciseId) : undefined,
+                orderIndex: le.orderIndex ?? idx,
+                isSkipped: Boolean(le.isSkipped),
+                blockId: le.blockId ?? null,
+                blockType: le.blockType ?? 'STRAIGHT',
+                blockPosition: le.blockPosition ?? null,
+                roundRestSeconds: le.roundRestSeconds ?? null,
+                intraBlockRestSeconds: le.intraBlockRestSeconds ?? null,
+                autoAdvanceEnabled: true,
+                sets,
+              };
+            });
 
           setSession({
             id: logData.id,
@@ -401,6 +479,36 @@ export default function LiveGymLoggerPage() {
             startedAt: logData.startedAt || new Date().toISOString(),
             exercises: restoredExercises,
           });
+
+          // Ripristina rest timer attivo e focus dopo reload pagina
+          if (typeof window !== 'undefined') {
+            try {
+              const rawTimer = window.sessionStorage.getItem(`harukaizen:live-timer:${logData.id}`);
+              if (rawTimer) {
+                const parsed = JSON.parse(rawTimer) as {
+                  endTimeMs?: number;
+                  restTimerKind?: RestTimerKind;
+                  restBannerLabel?: string | null;
+                  focusedSetClientId?: string | null;
+                };
+                if (typeof parsed.endTimeMs === 'number' && parsed.endTimeMs > Date.now()) {
+                  const remaining = Math.ceil((parsed.endTimeMs - Date.now()) / 1000);
+                  restRemainingRef.current = remaining;
+                  setRestTimerSeconds(remaining);
+                  setRestTimerKind(parsed.restTimerKind ?? 'STANDARD');
+                  setRestBannerLabel(parsed.restBannerLabel ?? null);
+                  setIsRestTimerRunning(true);
+                } else {
+                  window.sessionStorage.removeItem(`harukaizen:live-timer:${logData.id}`);
+                }
+                if (parsed.focusedSetClientId) {
+                  setFocusedSetClientId(parsed.focusedSetClientId);
+                }
+              }
+            } catch {
+              // Ignore corrupted storage
+            }
+          }
 
           // Calcola secondi trascorsi
           if (logData.startedAt) {
@@ -459,12 +567,19 @@ export default function LiveGymLoggerPage() {
       if (next <= 0) {
         clearInterval(interval);
         setIsRestTimerRunning(false);
+        if (typeof window !== 'undefined' && sessionId) {
+          try {
+            window.sessionStorage.removeItem(`harukaizen:live-timer:${sessionId}`);
+          } catch {
+            // Ignore storage errors
+          }
+        }
         playRestChime(audioCtxRef);
       }
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isRestTimerRunning]);
+  }, [isRestTimerRunning, sessionId]);
 
   useEffect(() => {
     return () => {
@@ -475,10 +590,166 @@ export default function LiveGymLoggerPage() {
     };
   }, []);
 
-  const startRestTimer = (seconds: number = 90) => {
+  const startRestTimer = (
+    seconds: number = 90,
+    kind: RestTimerKind = 'STANDARD',
+    bannerLabel: string | null = null,
+    nextFocusClientId: string | null = focusedSetClientId,
+  ) => {
     restRemainingRef.current = seconds;
+    setRestTimerKind(kind);
+    setRestBannerLabel(bannerLabel);
     setRestTimerSeconds(seconds);
     setIsRestTimerRunning(true);
+    persistLiveTimer(session?.id, seconds, kind, bannerLabel, nextFocusClientId);
+  };
+
+  const cancelRestTimer = () => {
+    restRemainingRef.current = 0;
+    setRestTimerSeconds(0);
+    setIsRestTimerRunning(false);
+    setRestTimerKind('STANDARD');
+    setRestBannerLabel(null);
+    clearPersistedLiveTimer(session?.id);
+  };
+
+  const labeledExercises = useMemo(
+    () => (session ? assignBlockLabels(session.exercises) : []),
+    [session],
+  );
+
+  const buildLiveSessionState = (
+    exercises: ActiveLogExercise[],
+    markSaved?: { exerciseIndex: number; setIndex: number },
+  ): LiveSessionState => ({
+    exercises: exercises.map((ex, exIdx) => ({
+      id: ex.id,
+      exerciseName: ex.exerciseNameSnapshot,
+      orderIndex: exIdx,
+      isSkipped: Boolean(ex.isSkipped),
+      restSeconds: ex.restSeconds ?? 90,
+      blockId: ex.blockId ?? null,
+      blockType: ex.blockType ?? null,
+      blockPosition: ex.blockPosition ?? null,
+      roundRestSeconds: ex.roundRestSeconds ?? null,
+      intraBlockRestSeconds: ex.intraBlockRestSeconds ?? null,
+      autoAdvanceEnabled: ex.autoAdvanceEnabled ?? true,
+      sets: ex.sets.map((s, sIdx) => ({
+        id: s.clientSideId,
+        setType: s.setType,
+        isWarmup: s.setType === 'WARMUP',
+        orderIndex: s.setOrder,
+        isCompleted:
+          s.isSaved ||
+          (markSaved !== undefined &&
+            markSaved.exerciseIndex === exIdx &&
+            markSaved.setIndex === sIdx),
+      })),
+    })),
+  });
+
+  const persistLiveReorder = async (nextExercises: ActiveLogExercise[]) => {
+    if (!session) return;
+    const normalized = normalizeExerciseBlocks(nextExercises).map((ex, idx) => ({
+      ...ex,
+      orderIndex: idx,
+    }));
+    setSession((prev) => (prev ? { ...prev, exercises: normalized } : null));
+    try {
+      await apiClient.patch(`/workout/logs/${session.id}/exercises/reorder`, {
+        exercises: normalized.map((ex, idx) => ({
+          id: ex.id,
+          orderIndex: idx,
+          blockId: ex.blockId ?? null,
+          blockType: ex.blockType ?? 'STRAIGHT',
+          blockPosition: ex.blockPosition ?? null,
+          roundRestSeconds: ex.roundRestSeconds ?? null,
+          intraBlockRestSeconds: ex.intraBlockRestSeconds ?? null,
+        })),
+      });
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      console.error('Errore salvataggio ordine/blocchi:', err);
+    }
+  };
+
+  const handleMergeWithNext = async (exIdx: number) => {
+    if (!session || exIdx < 0 || exIdx >= session.exercises.length - 1) return;
+    const current = session.exercises[exIdx];
+    const next = session.exercises[exIdx + 1];
+    const blockId = current.blockId || next.blockId || crypto.randomUUID();
+    const selectors = session.exercises
+      .map((ex, idx) => (ex.blockId === blockId || idx === exIdx || idx === exIdx + 1 ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const updated = createBlockFromExercises(session.exercises, selectors, {
+      blockId,
+      roundRestSeconds: current.roundRestSeconds ?? current.restSeconds ?? 90,
+      intraBlockRestSeconds: current.intraBlockRestSeconds ?? 0,
+    });
+    await persistLiveReorder(updated);
+  };
+
+  const handleRemoveFromBlock = async (exIdx: number) => {
+    if (!session || !session.exercises[exIdx]) return;
+    const updated = removeExerciseFromBlock(session.exercises, exIdx);
+    await persistLiveReorder(updated);
+  };
+
+  const handleToggleSkipExercise = async (exIdx: number) => {
+    if (!session || !session.exercises[exIdx]) return;
+    const ex = session.exercises[exIdx];
+    const nextSkipped = !ex.isSkipped;
+    setSession((prev) => {
+      if (!prev) return null;
+      const list = [...prev.exercises];
+      list[exIdx] = { ...list[exIdx], isSkipped: nextSkipped };
+      return { ...prev, exercises: list };
+    });
+    try {
+      await apiClient.patch(`/workout/logs/exercises/${ex.id}/skip`, {
+        isSkipped: nextSkipped,
+      });
+    } catch (err: unknown) {
+      console.error('Errore aggiornamento skip esercizio:', err);
+    }
+  };
+
+  const handleMoveExercise = async (exIdx: number, dir: -1 | 1) => {
+    if (!session) return;
+    const targetIdx = exIdx + dir;
+    if (targetIdx < 0 || targetIdx >= session.exercises.length) return;
+    const next = [...session.exercises];
+    const temp = next[exIdx];
+    next[exIdx] = next[targetIdx];
+    next[targetIdx] = temp;
+    await persistLiveReorder(next);
+  };
+
+  const handleUpdateBlockTiming = async (
+    blockId: string,
+    field: 'roundRestSeconds' | 'intraBlockRestSeconds',
+    value: number,
+  ) => {
+    if (!session) return;
+    const updated = session.exercises.map((ex) =>
+      ex.blockId === blockId ? { ...ex, [field]: value } : ex,
+    );
+    await persistLiveReorder(updated);
+  };
+
+  const handleToggleBlockAutoAdvance = (blockId: string) => {
+    if (!session) return;
+    setSession((prev) => {
+      if (!prev) return null;
+      const currentMember = prev.exercises.find((ex) => ex.blockId === blockId);
+      const nextVal = !(currentMember?.autoAdvanceEnabled ?? true);
+      return {
+        ...prev,
+        exercises: prev.exercises.map((ex) =>
+          ex.blockId === blockId ? { ...ex, autoAdvanceEnabled: nextVal } : ex,
+        ),
+      };
+    });
   };
 
   // 4. Avvia Nuova Sessione Live
@@ -503,12 +774,21 @@ export default function LiveGymLoggerPage() {
 
       // 2. Se ci sono esercizi prescritti nel giorno scelto, popolali
       if (chosenDay && chosenDay.exercises && chosenDay.exercises.length > 0) {
-        for (const prescribed of chosenDay.exercises) {
+        for (const [prescribedIdx, prescribed] of chosenDay.exercises.entries()) {
+          const blockMeta = {
+            blockId: prescribed.blockId ?? null,
+            blockType: prescribed.blockType ?? 'STRAIGHT',
+            blockPosition: prescribed.blockPosition ?? null,
+            roundRestSeconds: prescribed.roundRestSeconds ?? null,
+            intraBlockRestSeconds: prescribed.intraBlockRestSeconds ?? null,
+          };
           const exRes = await apiClient.post(`/workout/logs/${newLog.id}/exercises`, {
             exerciseId: prescribed.exerciseId || prescribed.exercise?.id,
             exerciseNameSnapshot: prescribed.exercise?.name || 'Esercizio Prescritto',
             notes: prescribed.notes || '',
             isExtraExercise: false,
+            orderIndex: Math.min(prescribedIdx, 100),
+            ...(blockMeta.blockId ? blockMeta : {}),
           });
           if (!isMountedRef.current) return;
           const createdEx = (exRes.data?.data ?? exRes.data) as WorkoutLogExerciseApi;
@@ -535,6 +815,7 @@ export default function LiveGymLoggerPage() {
             notes: prescribed.notes || '',
             restSeconds: prescribed.restSeconds || 90,
             repsTarget: prescribed.repsTarget,
+            ...blockMeta,
             sets: initialSets,
           });
         }
@@ -726,12 +1007,51 @@ export default function LiveGymLoggerPage() {
     setPlateModalExerciseIdx(null);
   };
 
-  // 8. Commit di una Serie (Salvataggio Idempotente & Avvio Rest Timer)
+  // 8. Commit di una Serie (Salvataggio Idempotente & Avvio Rest Timer contestuale Superset/Circuito)
   const handleToggleCommitSet = async (exerciseIndex: number, setIndex: number) => {
     if (!session) return;
     const targetExercise = session.exercises[exerciseIndex];
     const targetSet = targetExercise?.sets[setIndex];
     if (!targetExercise || !targetSet) return;
+
+    // 8a. Undo: deseleziona una serie già salvata (DELETE persistito + cancel timer)
+    if (targetSet.isSaved) {
+      try {
+        if (targetSet.id) {
+          await apiClient.delete(
+            `/workout/logs/exercises/${targetExercise.id}/sets/${targetSet.id}`,
+          );
+          if (!isMountedRef.current) return;
+        }
+        const effect = resolveUndoSetEffect(
+          buildLiveSessionState(session.exercises),
+          targetSet.clientSideId,
+          {
+            isActive: isRestTimerRunning,
+            restKind: restTimerKind,
+            blockId: targetExercise.blockId ?? null,
+            exerciseId: targetExercise.id,
+          },
+        );
+        if (effect.cancelRestTimer) cancelRestTimer();
+        setFocusedSetClientId(effect.focusSetId);
+        setSession((prev) => {
+          if (!prev) return null;
+          const newExercises = [...prev.exercises];
+          const ex = newExercises[exerciseIndex] ? { ...newExercises[exerciseIndex] } : null;
+          if (!ex || !ex.sets[setIndex]) return prev;
+          const sets = [...ex.sets];
+          sets[setIndex] = { ...sets[setIndex], id: undefined, isSaved: false };
+          ex.sets = sets;
+          newExercises[exerciseIndex] = ex;
+          return { ...prev, exercises: newExercises };
+        });
+      } catch (err: unknown) {
+        if (!isMountedRef.current) return;
+        alert(`Errore annullamento serie: ${getApiErrorMessage(err, 'Verifica connessione')}`);
+      }
+      return;
+    }
 
     try {
       const payload = {
@@ -747,6 +1067,12 @@ export default function LiveGymLoggerPage() {
       const res = await apiClient.post(`/workout/logs/exercises/${targetExercise.id}/sets`, payload);
       if (!isMountedRef.current) return;
       const savedSet = (res.data?.data ?? res.data) as { id?: string };
+
+      // Calcola serie successiva & azione timer (Spec A2 §2-§3) prima dell'aggiornamento di stato
+      const decision = getNextActiveSet(
+        buildLiveSessionState(session.exercises, { exerciseIndex, setIndex }),
+        targetSet.clientSideId,
+      );
 
       // Aggiorna stato locale come salvato
       setSession((prev) => {
@@ -766,8 +1092,23 @@ export default function LiveGymLoggerPage() {
         return { ...prev, exercises: newExercises };
       });
 
-      // Avvia timer di recupero (default 90 secondi o specifico)
-      startRestTimer(targetExercise.restSeconds || 90);
+      if (decision.reason === 'SET_NOT_FOUND') {
+        startRestTimer(targetExercise.restSeconds || 90);
+        return;
+      }
+      if (decision.autoAdvanceApplied || decision.nextSetId) {
+        setFocusedSetClientId(decision.nextSetId);
+      }
+      if (decision.timerAction !== 'NONE' && decision.restSeconds > 0) {
+        startRestTimer(
+          decision.restSeconds,
+          decision.timerAction,
+          decision.bannerLabel,
+          decision.nextSetId,
+        );
+      } else if (isRestTimerRunning && restTimerKind === 'INTRA_BLOCK') {
+        cancelRestTimer();
+      }
     } catch (err: unknown) {
       if (!isMountedRef.current) return;
       alert(`Errore salvataggio serie: ${getApiErrorMessage(err, 'Verifica connessione')}`);
@@ -849,12 +1190,16 @@ export default function LiveGymLoggerPage() {
         newPRs: rawNewPrs,
       });
 
+      clearPersistedLiveTimer(sessionSnapshot.id);
       setSession(null);
       setGhostMap({});
       setPlateModalExerciseIdx(null);
+      setFocusedSetClientId(null);
       restRemainingRef.current = 0;
       setIsRestTimerRunning(false);
       setRestTimerSeconds(0);
+      setRestTimerKind('STANDARD');
+      setRestBannerLabel(null);
     } catch (err: unknown) {
       if (!isMountedRef.current) return;
       alert(`Errore chiusura sessione: ${getApiErrorMessage(err, 'Riprova')}`);
@@ -1340,8 +1685,16 @@ export default function LiveGymLoggerPage() {
                     <Timer className="w-5 h-5" />
                   </div>
                   <div>
-                    <span className="text-[11px] uppercase font-semibold text-primary tracking-wider">
-                      Recupero in corso
+                    <span
+                      data-testid="rest-timer-kind"
+                      className="text-[11px] uppercase font-semibold text-primary tracking-wider"
+                    >
+                      {restTimerKind === 'INTRA_BLOCK'
+                        ? 'Micro-pausa nel blocco (facoltativa)'
+                        : restTimerKind === 'END_OF_ROUND'
+                          ? 'Recupero fine giro'
+                          : 'Recupero in corso'}
+                      {restBannerLabel ? ` · ${restBannerLabel}` : ''}
                     </span>
                     <div className="text-2xl font-bold text-on-surface tabular-nums">
                       {formatTime(restTimerSeconds)}
@@ -1371,11 +1724,7 @@ export default function LiveGymLoggerPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      restRemainingRef.current = 0;
-                      setIsRestTimerRunning(false);
-                      setRestTimerSeconds(0);
-                    }}
+                    onClick={cancelRestTimer}
                     className="px-3 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-xs font-medium text-on-surface-variant hover:text-error transition-colors cursor-pointer"
                   >
                     Salta
@@ -1435,10 +1784,16 @@ export default function LiveGymLoggerPage() {
                     }
                   }
 
+                  const slotLabel = labeledExercises[exIdx]?.blockSlotLabel ?? null;
+                  const isBlockMember = slotLabel !== null;
+
                   return (
                     <div
                       key={ex.id || `ex-${exIdx}`}
-                      className="bg-surface-container-low border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-4 shadow-sm"
+                      data-testid={isBlockMember ? `live-block-slot-${slotLabel}` : undefined}
+                      className={`bg-surface-container-low border border-outline-variant rounded-2xl p-4 sm:p-5 flex flex-col gap-4 shadow-sm ${
+                        isBlockMember ? 'border-l-4 border-l-primary' : ''
+                      }`}
                     >
                       {/* Exercise Card Header */}
                       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -1446,6 +1801,14 @@ export default function LiveGymLoggerPage() {
                           <span className="w-6 h-6 rounded-lg bg-surface-container text-on-surface-variant border border-outline-variant text-xs font-semibold flex items-center justify-center tabular-nums shrink-0">
                             {exIdx + 1}
                           </span>
+                          {isBlockMember && (
+                            <span
+                              className="px-2 py-0.5 rounded-lg bg-primary/10 text-primary border border-primary/25 text-[11px] font-bold tabular-nums shrink-0"
+                              title={ex.blockType === 'CIRCUIT' ? 'Circuito' : 'Superset'}
+                            >
+                              {slotLabel}
+                            </span>
+                          )}
                           <div className="min-w-0">
                             <h3 className="text-sm sm:text-base font-semibold text-on-surface truncate">
                               {ex.exerciseNameSnapshot}
@@ -1459,6 +1822,67 @@ export default function LiveGymLoggerPage() {
                         </div>
 
                         <div className="flex items-center gap-2 flex-wrap shrink-0">
+                          {isAdvanced && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={exIdx === 0}
+                                onClick={() => void handleMoveExercise(exIdx, -1)}
+                                aria-label="Sposta esercizio su"
+                                className="p-1.5 rounded-lg bg-surface-container border border-outline-variant text-on-surface-variant hover:text-primary disabled:opacity-35 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={exIdx === session.exercises.length - 1}
+                                onClick={() => void handleMoveExercise(exIdx, 1)}
+                                aria-label="Sposta esercizio giù"
+                                className="p-1.5 rounded-lg bg-surface-container border border-outline-variant text-on-surface-variant hover:text-primary disabled:opacity-35 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+
+                          {isBlockMember && ex.blockId ? (
+                            <button
+                              type="button"
+                              data-testid={`live-block-unmerge-${exIdx}`}
+                              onClick={() => void handleRemoveFromBlock(exIdx)}
+                              className="px-2.5 py-1.5 rounded-xl bg-surface-container border border-primary/30 text-[11px] font-medium text-primary hover:bg-primary/10 transition-colors flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Unlink className="w-3.5 h-3.5" />
+                              <span>Separa</span>
+                            </button>
+                          ) : (
+                            exIdx < session.exercises.length - 1 && (
+                              <button
+                                type="button"
+                                data-testid={`live-block-merge-${exIdx}`}
+                                onClick={() => void handleMergeWithNext(exIdx)}
+                                className="px-2.5 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface-variant hover:text-primary hover:border-primary/40 transition-colors flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Link2 className="w-3.5 h-3.5" />
+                                <span>Collega in Superset</span>
+                              </button>
+                            )
+                          )}
+
+                          <button
+                            type="button"
+                            data-testid={`live-exercise-skip-${exIdx}`}
+                            onClick={() => void handleToggleSkipExercise(exIdx)}
+                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
+                              ex.isSkipped
+                                ? 'bg-secondary-container text-on-secondary-container border-secondary/40'
+                                : 'bg-surface-container border-outline-variant text-on-surface-variant hover:text-on-surface'
+                            }`}
+                          >
+                            <SkipForward className="w-3.5 h-3.5" />
+                            <span>{ex.isSkipped ? 'Riprendi' : 'Salta'}</span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => setPlateModalExerciseIdx(exIdx)}
@@ -1470,14 +1894,82 @@ export default function LiveGymLoggerPage() {
 
                           <button
                             type="button"
-                            onClick={() => startRestTimer(ex.restSeconds || 90)}
+                            onClick={() =>
+                              startRestTimer(
+                                isBlockMember
+                                  ? ex.roundRestSeconds ?? ex.restSeconds ?? 90
+                                  : ex.restSeconds || 90,
+                                isBlockMember ? 'END_OF_ROUND' : 'STANDARD',
+                                isBlockMember ? `Recupero ${slotLabel}` : null,
+                              )
+                            }
                             className="px-2.5 py-1.5 rounded-xl bg-surface-container border border-outline-variant text-[11px] font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1.5 tabular-nums cursor-pointer"
                           >
                             <Timer className="w-3.5 h-3.5 text-primary" />
-                            <span>Recupero {ex.restSeconds || 90}s</span>
+                            <span>
+                              Recupero{' '}
+                              {isBlockMember
+                                ? `${ex.roundRestSeconds ?? ex.restSeconds ?? 90}s giro`
+                                : `${ex.restSeconds || 90}s`}
+                            </span>
                           </button>
                         </div>
                       </div>
+
+                      {isBlockMember && ex.blockId && (
+                        <div className="rounded-xl bg-primary/5 border border-primary/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-primary">
+                              {ex.blockType === 'CIRCUIT' ? 'Circuito' : 'Superset'} · Slot {slotLabel}
+                            </span>
+                            <label className="inline-flex items-center gap-1 text-on-surface-variant">
+                              <span>Fine giro:</span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={600}
+                                step={15}
+                                value={ex.roundRestSeconds ?? 90}
+                                onChange={(e) => {
+                                  const nextVal = Math.max(0, Math.min(600, Number(e.target.value) || 0));
+                                  void handleUpdateBlockTiming(ex.blockId!, 'roundRestSeconds', nextVal);
+                                }}
+                                className="w-14 px-1.5 py-0.5 rounded-lg bg-surface-container border border-outline-variant text-on-surface tabular-nums"
+                              />
+                              <span>s</span>
+                            </label>
+                            {isAdvanced && (
+                              <label className="inline-flex items-center gap-1 text-on-surface-variant">
+                                <span>Intra-blocco:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={300}
+                                  step={5}
+                                  value={ex.intraBlockRestSeconds ?? 0}
+                                  onChange={(e) => {
+                                    const nextVal = Math.max(0, Math.min(300, Number(e.target.value) || 0));
+                                    void handleUpdateBlockTiming(ex.blockId!, 'intraBlockRestSeconds', nextVal);
+                                  }}
+                                  className="w-14 px-1.5 py-0.5 rounded-lg bg-surface-container border border-outline-variant text-on-surface tabular-nums"
+                                />
+                                <span>s</span>
+                              </label>
+                            )}
+                          </div>
+                          {isAdvanced && (
+                            <label className="inline-flex items-center gap-1.5 text-on-surface-variant cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={ex.autoAdvanceEnabled ?? true}
+                                onChange={() => handleToggleBlockAutoAdvance(ex.blockId!)}
+                                className="accent-primary"
+                              />
+                              <span>Auto-avanza</span>
+                            </label>
+                          )}
+                        </div>
+                      )}
 
                       {/* Progressive Overload Recommendation Chip */}
                       {overload && (
@@ -1719,14 +2211,19 @@ export default function LiveGymLoggerPage() {
                                     <button
                                       type="button"
                                       onClick={() => handleToggleCommitSet(exIdx, setIdx)}
+                                      data-testid={`live-set-commit-${exIdx}-${setIdx}`}
                                       className={`w-8 h-8 rounded-xl flex items-center justify-center mx-auto transition-colors cursor-pointer ${
                                         set.isSaved
                                           ? 'bg-primary text-on-primary shadow-sm'
                                           : 'bg-surface-container border border-outline-variant text-on-surface-variant hover:border-primary hover:text-primary'
+                                      } ${
+                                        !set.isSaved && focusedSetClientId === set.clientSideId
+                                          ? 'ring-2 ring-primary ring-offset-1'
+                                          : ''
                                       }`}
                                       title={
                                         set.isSaved
-                                          ? 'Serie completata (clicca per aggiornare)'
+                                          ? 'Serie completata (clicca per annullare)'
                                           : 'Segna come eseguita'
                                       }
                                     >

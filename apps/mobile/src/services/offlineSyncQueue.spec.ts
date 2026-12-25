@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AnatomicalMuscleGroup } from '@harukaizen/shared';
 import {
   useOfflineSyncStore,
   OFFLINE_OUTBOX_STORAGE_KEY,
@@ -8,9 +9,16 @@ import {
   SYNC_PULL_CURSOR_KEY,
   PULLED_SNAPSHOT_STORAGE_KEY,
   EMPTY_PULLED_SNAPSHOT,
+  getMutationOrderWeight,
   subscribeToWinnerRecords,
 } from './offlineSyncQueue.js';
 import { apiClient } from './api.js';
+import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
+import { initializeDatabase, resetDatabaseForTests } from '../db/client';
+import {
+  listMuscleVolumeThresholds,
+  upsertMuscleVolumeThreshold,
+} from '../db/repositories/muscleVolumeRepository';
 
 const mockStorage = vi.hoisted(() => ({}) as Record<string, string>);
 
@@ -484,4 +492,126 @@ describe('Mobile OfflineSyncQueue Spec', () => {
     expect(state.pulledSnapshot.nutritionLogs).toHaveLength(0);
     expect(state.pulledSnapshot.mealSlots).toHaveLength(1);
   });
+
+  it('supporta UPSERT_MUSCLE_THRESHOLD (weight 1), markSynced su SQLite e pull/tombstone di muscleVolumeThresholds', async () => {
+    expect(getMutationOrderWeight('UPSERT_MUSCLE_THRESHOLD')).toBe(1);
+    mockStorage[AUTH_TOKEN_KEY] = 'mock-bearer-token';
+
+    resetDatabaseForTests();
+    const db = new NodeSqliteAdapter();
+    await initializeDatabase(db, { skipLegacyMigration: true });
+
+    try {
+      const localThresh = upsertMuscleVolumeThreshold(
+        {
+          muscleGroup: AnatomicalMuscleGroup.CHEST,
+          mesocycleKey: '',
+          mev: 10,
+          mavMin: 14,
+          mavMax: 20,
+          mrv: 24,
+          clientSideId: 'thresh-cid-chest-1',
+          syncStatus: 'PENDING_SYNC',
+        },
+        db,
+      );
+
+      const store = useOfflineSyncStore.getState();
+      const mutId = await store.enqueueMutation(
+        'UPSERT_MUSCLE_THRESHOLD',
+        {
+          clientSideId: localThresh.clientSideId,
+          mesocycleKey: localThresh.mesocycleKey,
+          muscleGroup: localThresh.muscleGroup,
+          mev: localThresh.mev,
+          mavMin: localThresh.mavMin,
+          mavMax: localThresh.mavMax,
+          mrv: localThresh.mrv,
+        },
+        localThresh.clientSideId!,
+      );
+
+      mockApiPost.mockResolvedValueOnce({
+        data: {
+          results: [{ id: mutId, status: 'SYNCED', serverId: 'srv-thresh-chest-1' }],
+          syncedAt: '2026-12-22T10:00:00.000Z',
+        },
+      });
+
+      const flushRes = await store.flushQueue(db);
+      expect(flushRes).toEqual({ synced: 1, failed: 0 });
+
+      const afterFlush = listMuscleVolumeThresholds('', db).find(
+        (t) => t.muscleGroup === AnatomicalMuscleGroup.CHEST,
+      );
+      expect(afterFlush?.syncStatus).toBe('SYNCED');
+      expect(afterFlush?.serverId).toBe('srv-thresh-chest-1');
+
+      // Initial pull hydrates muscleVolumeThresholds into both snapshot and SQLite
+      mockApiGet.mockResolvedValueOnce({
+        data: {
+          data: {
+            serverTimestamp: '2026-12-22T11:00:00.000Z',
+            changes: {
+              muscleVolumeThresholds: [
+                {
+                  id: 'srv-thresh-lats-1',
+                  clientSideId: 'thresh-cid-lats-1',
+                  mesocycleKey: 'meso-hypertrophy',
+                  muscleGroup: 'LATS',
+                  mev: 12,
+                  mavMin: 16,
+                  mavMax: 22,
+                  mrv: 26,
+                  clientUpdatedAt: '2026-12-22T10:55:00.000Z',
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const pullRes1 = await useOfflineSyncStore.getState().pullSyncChanges(db);
+      expect(pullRes1.updated).toBe(1);
+      expect(useOfflineSyncStore.getState().pulledSnapshot.muscleVolumeThresholds).toHaveLength(1);
+      const latsRow = listMuscleVolumeThresholds('meso-hypertrophy', db).find(
+        (t) => t.muscleGroup === AnatomicalMuscleGroup.LATS,
+      );
+      expect(latsRow?.serverId).toBe('srv-thresh-lats-1');
+      expect(latsRow?.mev).toBe(12);
+      expect(latsRow?.mrv).toBe(26);
+
+      // Incremental pull tombstone soft-deletes from SQLite and removes from pulledSnapshot
+      mockApiGet.mockResolvedValueOnce({
+        data: {
+          data: {
+            serverTimestamp: '2026-12-22T12:00:00.000Z',
+            changes: {
+              muscleVolumeThresholds: [
+                {
+                  id: 'srv-thresh-lats-1',
+                  clientSideId: 'thresh-cid-lats-1',
+                  mesocycleKey: 'meso-hypertrophy',
+                  muscleGroup: 'LATS',
+                  deletedAt: '2026-12-22T11:55:00.000Z',
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const pullRes2 = await useOfflineSyncStore.getState().pullSyncChanges(db);
+      expect(pullRes2.deleted).toBe(1);
+      expect(useOfflineSyncStore.getState().pulledSnapshot.muscleVolumeThresholds ?? []).toHaveLength(0);
+      expect(
+        listMuscleVolumeThresholds('meso-hypertrophy', db).some(
+          (t) => t.muscleGroup === AnatomicalMuscleGroup.LATS,
+        ),
+      ).toBe(false);
+    } finally {
+      resetDatabaseForTests();
+    }
+  });
 });
+

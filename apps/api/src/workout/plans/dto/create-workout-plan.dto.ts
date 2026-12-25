@@ -8,8 +8,12 @@ import {
   IsInt,
   Min,
   Max,
+  IsEnum,
+  MaxLength,
+  ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { WorkoutBlockType } from '@harukaizen/shared';
 
 export class CreateWorkoutDayExerciseDto {
   @IsString()
@@ -42,6 +46,37 @@ export class CreateWorkoutDayExerciseDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(100)
+  blockId?: string | null;
+
+  @IsOptional()
+  @IsEnum(WorkoutBlockType)
+  blockType?: WorkoutBlockType;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  blockPosition?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(600)
+  roundRestSeconds?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(300)
+  intraBlockRestSeconds?: number | null;
 }
 
 export class CreateWorkoutDayDto {

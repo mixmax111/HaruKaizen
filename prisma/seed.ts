@@ -2,7 +2,11 @@ import { PrismaClient, Prisma } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcrypt';
 import { config } from 'dotenv';
-import { CREA_INRAN_FOODS } from '@harukaizen/shared';
+import {
+  CREA_INRAN_FOODS,
+  SEED_EXERCISE_MUSCLE_MAP,
+  findSeedExerciseMuscles,
+} from '@harukaizen/shared';
 
 config();
 
@@ -174,16 +178,34 @@ async function main() {
   let exerciseCount = 0;
   for (const ex of exercises) {
     const id = `seed-${ex.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
+    const muscleMeta =
+      SEED_EXERCISE_MUSCLE_MAP[id] ?? findSeedExerciseMuscles(id, ex.name);
+    if (!muscleMeta) {
+      throw new Error(
+        `Missing SEED_EXERCISE_MUSCLE_MAP entry for seeded exercise ${id} (${ex.name})`,
+      );
+    }
+    const secondaryMuscleGroups = [
+      ...muscleMeta.secondaryMuscleGroups,
+    ] as Prisma.InputJsonValue;
+
     await prisma.exercise.upsert({
       where: { id },
-      update: {},
+      update: {
+        primaryMuscleGroup: muscleMeta.primaryMuscleGroup,
+        secondaryMuscleGroups,
+        isUnilateral: muscleMeta.isUnilateral,
+      },
       create: {
         id,
-        name:            ex.name,
-        category:        ex.category,
-        equipment:       ex.equipment,
+        name: ex.name,
+        category: ex.category,
+        primaryMuscleGroup: muscleMeta.primaryMuscleGroup,
+        secondaryMuscleGroups,
+        isUnilateral: muscleMeta.isUnilateral,
+        equipment: ex.equipment,
         defaultMetValue: ex.defaultMetValue,
-        isVerified:      true,
+        isVerified: true,
       },
     });
     exerciseCount++;

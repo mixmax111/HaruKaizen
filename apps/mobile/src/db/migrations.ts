@@ -1,6 +1,7 @@
+import { SEED_EXERCISE_MUSCLE_MAP } from '@harukaizen/shared';
 import type { SQLiteExecutor } from './client';
 
-export const CURRENT_DB_VERSION = 5;
+export const CURRENT_DB_VERSION = 6;
 
 export const CORE_TABLE_NAMES = [
   'local_profile',
@@ -19,6 +20,7 @@ export const CORE_TABLE_NAMES = [
   'local_workout_logs',
   'local_workout_log_exercises',
   'local_workout_log_sets',
+  'local_muscle_volume_thresholds',
   'local_progress_media',
   'local_favorite_foods',
   'local_adaptive_check_ins',
@@ -225,6 +227,9 @@ CREATE TABLE IF NOT EXISTS local_exercises (
   category TEXT NOT NULL,
   equipment TEXT,
   default_met_value REAL NOT NULL,
+  primary_muscle_group TEXT,
+  secondary_muscle_groups_json TEXT,
+  is_unilateral INTEGER NOT NULL DEFAULT 0,
   is_verified INTEGER NOT NULL DEFAULT 0,
   sync_status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
   client_updated_at TEXT,
@@ -298,7 +303,12 @@ CREATE TABLE IF NOT EXISTS local_workout_day_exercises (
   weight_target_kg REAL,
   rpe_target INTEGER,
   rest_seconds INTEGER NOT NULL,
-  notes TEXT
+  notes TEXT,
+  block_id TEXT,
+  block_type TEXT NOT NULL DEFAULT 'STRAIGHT',
+  block_position INTEGER,
+  round_rest_seconds INTEGER,
+  intra_block_rest_seconds INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS local_workout_logs (
@@ -328,10 +338,16 @@ CREATE TABLE IF NOT EXISTS local_workout_log_exercises (
   workout_log_id TEXT NOT NULL REFERENCES local_workout_logs(id) ON DELETE CASCADE,
   exercise_id TEXT REFERENCES local_exercises(id) ON DELETE SET NULL,
   server_id TEXT UNIQUE,
+  order_index INTEGER NOT NULL DEFAULT 1,
   exercise_name_snapshot TEXT NOT NULL,
   notes TEXT,
   is_extra_exercise INTEGER NOT NULL DEFAULT 0,
-  is_skipped INTEGER NOT NULL DEFAULT 0
+  is_skipped INTEGER NOT NULL DEFAULT 0,
+  block_id TEXT,
+  block_type TEXT NOT NULL DEFAULT 'STRAIGHT',
+  block_position INTEGER,
+  round_rest_seconds INTEGER,
+  intra_block_rest_seconds INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS local_workout_log_sets (
@@ -479,6 +495,33 @@ CREATE INDEX IF NOT EXISTS idx_local_workout_log_ex_lookup ON local_workout_log_
 CREATE INDEX IF NOT EXISTS idx_local_workout_log_sets_order ON local_workout_log_sets(workout_log_exercise_id, order_index);
 `;
 
+const V6_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS local_muscle_volume_thresholds (
+  id TEXT PRIMARY KEY,
+  client_side_id TEXT UNIQUE,
+  server_id TEXT UNIQUE,
+  mesocycle_key TEXT NOT NULL DEFAULT '',
+  muscle_group TEXT NOT NULL,
+  mev REAL,
+  mav_min REAL,
+  mav_max REAL,
+  mrv REAL,
+  sync_status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+  client_updated_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  UNIQUE(mesocycle_key, muscle_group)
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_workout_day_exercises_block
+  ON local_workout_day_exercises(workout_day_id, block_id);
+CREATE INDEX IF NOT EXISTS idx_local_workout_log_exercises_order
+  ON local_workout_log_exercises(workout_log_id, order_index);
+CREATE INDEX IF NOT EXISTS idx_local_muscle_volume_thresholds_deleted
+  ON local_muscle_volume_thresholds(deleted_at, mesocycle_key);
+`;
+
 function ensureColumnExists(
   db: SQLiteExecutor,
   tableName: string,
@@ -494,6 +537,66 @@ function ensureColumnExists(
 export function migrateToV5(db: SQLiteExecutor): void {
   ensureColumnExists(db, 'local_settings', 'gym_plate_preferences_json', 'TEXT');
   db.execSync(V5_MIGRATION_SQL);
+}
+
+export function migrateToV6(db: SQLiteExecutor): void {
+  ensureColumnExists(db, 'local_exercises', 'primary_muscle_group', 'TEXT');
+  ensureColumnExists(db, 'local_exercises', 'secondary_muscle_groups_json', 'TEXT');
+  ensureColumnExists(db, 'local_exercises', 'is_unilateral', 'INTEGER NOT NULL DEFAULT 0');
+
+  ensureColumnExists(db, 'local_workout_day_exercises', 'block_id', 'TEXT');
+  ensureColumnExists(
+    db,
+    'local_workout_day_exercises',
+    'block_type',
+    "TEXT NOT NULL DEFAULT 'STRAIGHT'",
+  );
+  ensureColumnExists(db, 'local_workout_day_exercises', 'block_position', 'INTEGER');
+  ensureColumnExists(db, 'local_workout_day_exercises', 'round_rest_seconds', 'INTEGER');
+  ensureColumnExists(db, 'local_workout_day_exercises', 'intra_block_rest_seconds', 'INTEGER');
+
+  ensureColumnExists(db, 'local_workout_log_exercises', 'order_index', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumnExists(db, 'local_workout_log_exercises', 'block_id', 'TEXT');
+  ensureColumnExists(
+    db,
+    'local_workout_log_exercises',
+    'block_type',
+    "TEXT NOT NULL DEFAULT 'STRAIGHT'",
+  );
+  ensureColumnExists(db, 'local_workout_log_exercises', 'block_position', 'INTEGER');
+  ensureColumnExists(db, 'local_workout_log_exercises', 'round_rest_seconds', 'INTEGER');
+  ensureColumnExists(db, 'local_workout_log_exercises', 'intra_block_rest_seconds', 'INTEGER');
+
+  db.execSync(V6_MIGRATION_SQL);
+
+  // Deterministic backfill of existing seeded exercises where primary_muscle_group IS NULL
+  const unbackfilledSeedRows = db.getAllSync<{
+    id: string;
+    secondary_muscle_groups_json: string | null;
+  }>(
+    `SELECT id, secondary_muscle_groups_json
+     FROM local_exercises
+     WHERE id LIKE 'seed-%'
+       AND primary_muscle_group IS NULL`,
+  );
+
+  for (const row of unbackfilledSeedRows) {
+    const mapping = SEED_EXERCISE_MUSCLE_MAP[row.id];
+    if (!mapping) continue;
+    if (mapping.primaryMuscleGroup === null && row.secondary_muscle_groups_json !== null) {
+      continue;
+    }
+    const secondaryJson = JSON.stringify([...mapping.secondaryMuscleGroups]);
+    const isUnilateral = mapping.isUnilateral ? 1 : 0;
+    db.runSync(
+      `UPDATE local_exercises
+       SET primary_muscle_group = ?,
+           secondary_muscle_groups_json = ?,
+           is_unilateral = ?
+       WHERE id = ?`,
+      [mapping.primaryMuscleGroup, secondaryJson, isUnilateral, row.id],
+    );
+  }
 }
 
 export function getUserVersion(db: SQLiteExecutor): number {
@@ -542,6 +645,10 @@ export function runMigrations(db: SQLiteExecutor): number {
     if (versionInTxn < 5) {
       migrateToV5(db);
       db.execSync('PRAGMA user_version = 5;');
+    }
+    if (versionInTxn < 6) {
+      migrateToV6(db);
+      db.execSync('PRAGMA user_version = 6;');
     }
   });
 

@@ -1,8 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { WorkoutLogsService } from './workout-logs.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { SetType } from '@harukaizen/shared';
+import { SetType, WorkoutBlockType } from '@harukaizen/shared';
+import {
+  AddLogExerciseDto,
+  ReorderLogExercisesDto,
+  SkipLogExerciseDto,
+} from './dto/workout-log.dto.js';
 
 describe('WorkoutLogsService', () => {
   let service: WorkoutLogsService;
@@ -10,11 +22,15 @@ describe('WorkoutLogsService', () => {
 
   beforeEach(() => {
     mockPrisma = {
+      $transaction: vi.fn(async (cb) => cb(mockPrisma)),
       exercise: {
         findMany: vi.fn().mockResolvedValue([]),
         findUnique: vi.fn().mockResolvedValue(null),
       },
       workoutPlan: {
+        findUnique: vi.fn(),
+      },
+      workoutDay: {
         findUnique: vi.fn(),
       },
       workoutLog: {
@@ -26,12 +42,15 @@ describe('WorkoutLogsService', () => {
       workoutLogExercise: {
         create: vi.fn(),
         findUnique: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         update: vi.fn(),
       },
       workoutLogSet: {
         findUnique: vi.fn(),
+        findFirst: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
+        delete: vi.fn(),
       },
       measurement: {
         findFirst: vi.fn(),
@@ -653,6 +672,411 @@ describe('WorkoutLogsService', () => {
       expect(history.progression.allTimeBest1RmKg).toBe(145.2);
       expect(history.ghostAndOverload.overload.action).toBe('INCREASE_WEIGHT');
       expect(history.ghostAndOverload.overload.recommendedWeightKg).toBe(127.5);
+    });
+  });
+
+  describe('Sprint 8 Spec A2 (Supersets/Circuits, Undo Set Delete, Unskip & Live Reorder)', () => {
+    it('startSession with workoutDayId copies orderIndex and block fields from selected WorkoutDay', async () => {
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce({
+        id: 'plan-1',
+        userId: 'user-1',
+        isPublic: false,
+        deletedAt: null,
+        workoutDays: [
+          {
+            id: 'day-1',
+            exercises: [
+              {
+                exerciseId: 'ex-2',
+                orderIndex: 2,
+                blockId: 'blk-ss',
+                blockType: 'SUPERSET',
+                blockPosition: 2,
+                roundRestSeconds: 90,
+                intraBlockRestSeconds: 15,
+                notes: 'Second in superset',
+                exercise: { name: 'Croci Manubri' },
+              },
+              {
+                exerciseId: 'ex-1',
+                orderIndex: 1,
+                blockId: 'blk-ss',
+                blockType: 'SUPERSET',
+                blockPosition: 1,
+                roundRestSeconds: 90,
+                intraBlockRestSeconds: 15,
+                notes: null,
+                exercise: { name: 'Panca Piana' },
+              },
+              {
+                exerciseId: 'ex-orphan',
+                orderIndex: 3,
+                blockId: 'blk-single',
+                blockType: 'SUPERSET',
+                blockPosition: 1,
+                roundRestSeconds: 60,
+                intraBlockRestSeconds: null,
+                notes: null,
+                exercise: { name: 'Curl Bilanciere' },
+              },
+            ],
+          },
+        ],
+      });
+
+      mockPrisma.workoutLog.create.mockImplementationOnce(async (args: any) => ({
+        id: 'log-seeded',
+        ...args.data,
+        logExercises: args.data.logExercises?.create ?? [],
+      }));
+
+      const result = await service.startSession('user-1', {
+        dayNameSnapshot: 'Upper A',
+        planId: 'plan-1',
+        workoutDayId: 'day-1',
+      });
+
+      const createCall = mockPrisma.workoutLog.create.mock.calls[0][0];
+      const seeded = createCall.data.logExercises.create;
+
+      expect(seeded).toHaveLength(3);
+      expect(seeded[0]).toMatchObject({
+        exerciseId: 'ex-1',
+        exerciseNameSnapshot: 'Panca Piana',
+        orderIndex: 1,
+        blockId: 'blk-ss',
+        blockType: WorkoutBlockType.SUPERSET,
+        blockPosition: 1,
+        roundRestSeconds: 90,
+        intraBlockRestSeconds: 15,
+      });
+      expect(seeded[1]).toMatchObject({
+        exerciseId: 'ex-2',
+        exerciseNameSnapshot: 'Croci Manubri',
+        orderIndex: 2,
+        blockId: 'blk-ss',
+        blockType: WorkoutBlockType.SUPERSET,
+        blockPosition: 2,
+        roundRestSeconds: 90,
+        intraBlockRestSeconds: 15,
+      });
+      expect(seeded[2]).toMatchObject({
+        exerciseId: 'ex-orphan',
+        exerciseNameSnapshot: 'Curl Bilanciere',
+        orderIndex: 3,
+        blockId: null,
+        blockType: WorkoutBlockType.STRAIGHT,
+        blockPosition: null,
+        roundRestSeconds: null,
+        intraBlockRestSeconds: null,
+      });
+      expect(result.id).toBe('log-seeded');
+    });
+
+    it('addExercise persists block fields and defaults orderIndex to maxExistingOrderIndex + 1', async () => {
+      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce({
+        id: 'log-1',
+        userId: 'user-1',
+        deletedAt: null,
+        finishedAt: null,
+      });
+      mockPrisma.workoutLogExercise.findMany.mockResolvedValueOnce([
+        { orderIndex: 1 },
+        { orderIndex: 4 },
+      ]);
+      mockPrisma.workoutLogExercise.create.mockImplementationOnce(async (args: any) => ({
+        id: 'lex-5',
+        ...args.data,
+      }));
+
+      const created = await service.addExercise('user-1', 'log-1', {
+        exerciseId: 'ex-triceps',
+        exerciseNameSnapshot: 'Pushdown Cavo',
+        blockId: 'blk-arm',
+        blockType: WorkoutBlockType.SUPERSET,
+        blockPosition: 2,
+        roundRestSeconds: 75,
+        intraBlockRestSeconds: 10,
+      });
+
+      expect(mockPrisma.workoutLogExercise.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            workoutLogId: 'log-1',
+            orderIndex: 5,
+            blockId: 'blk-arm',
+            blockType: WorkoutBlockType.SUPERSET,
+            blockPosition: 2,
+            roundRestSeconds: 75,
+            intraBlockRestSeconds: 10,
+          }),
+        }),
+      );
+      expect(created.orderIndex).toBe(5);
+    });
+
+    it('removeSet deletes by id or clientSideId and enforces ownership, finished-session, and 404 guards', async () => {
+      // Delete by DB id
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'lex-1',
+        workoutLog: { userId: 'user-1', deletedAt: null, finishedAt: null },
+      });
+      mockPrisma.workoutLogSet.findFirst.mockResolvedValueOnce({
+        id: 'set-db-1',
+        clientSideId: 'set-client-1',
+        workoutLogExerciseId: 'lex-1',
+      });
+      mockPrisma.workoutLogSet.delete.mockResolvedValueOnce({ id: 'set-db-1' });
+
+      const resById = await service.removeSet('user-1', 'lex-1', 'set-db-1');
+      expect(resById).toEqual({
+        deleted: true,
+        setId: 'set-db-1',
+        workoutLogExerciseId: 'lex-1',
+      });
+      expect(mockPrisma.workoutLogSet.delete).toHaveBeenCalledWith({
+        where: { id: 'set-db-1' },
+      });
+
+      // Delete by clientSideId
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'lex-1',
+        workoutLog: { userId: 'user-1', deletedAt: null, finishedAt: null },
+      });
+      mockPrisma.workoutLogSet.findFirst.mockResolvedValueOnce({
+        id: 'set-db-2',
+        clientSideId: 'set-client-2',
+        workoutLogExerciseId: 'lex-1',
+      });
+      mockPrisma.workoutLogSet.delete.mockResolvedValueOnce({ id: 'set-db-2' });
+
+      const resByClient = await service.removeSet('user-1', 'lex-1', 'set-client-2');
+      expect(resByClient).toEqual({
+        deleted: true,
+        setId: 'set-client-2',
+        workoutLogExerciseId: 'lex-1',
+      });
+      expect(mockPrisma.workoutLogSet.findFirst).toHaveBeenLastCalledWith({
+        where: {
+          workoutLogExerciseId: 'lex-1',
+          OR: [{ id: 'set-client-2' }, { clientSideId: 'set-client-2' }],
+        },
+      });
+
+      // Cross-user guard
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'lex-1',
+        workoutLog: { userId: 'other-user', deletedAt: null, finishedAt: null },
+      });
+      await expect(service.removeSet('user-1', 'lex-1', 'set-db-1')).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      // Finished session guard
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'lex-1',
+        workoutLog: { userId: 'user-1', deletedAt: null, finishedAt: new Date() },
+      });
+      await expect(service.removeSet('user-1', 'lex-1', 'set-db-1')).rejects.toThrow(
+        BadRequestException,
+      );
+
+      // Not found guard
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'lex-1',
+        workoutLog: { userId: 'user-1', deletedAt: null, finishedAt: null },
+      });
+      mockPrisma.workoutLogSet.findFirst.mockResolvedValueOnce(null);
+      await expect(service.removeSet('user-1', 'lex-1', 'missing-set')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('skipExercise defaults isSkipped to true when omitted and supports explicit unskip { isSkipped: false }', async () => {
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'lex-1',
+        workoutLog: { userId: 'user-1', deletedAt: null },
+      });
+      mockPrisma.workoutLogExercise.update.mockResolvedValueOnce({ id: 'lex-1', isSkipped: true });
+
+      const skipped = await service.skipExercise('user-1', 'lex-1');
+      expect(mockPrisma.workoutLogExercise.update).toHaveBeenCalledWith({
+        where: { id: 'lex-1' },
+        data: { isSkipped: true },
+      });
+      expect(skipped.isSkipped).toBe(true);
+
+      mockPrisma.workoutLogExercise.findUnique.mockResolvedValueOnce({
+        id: 'lex-1',
+        workoutLog: { userId: 'user-1', deletedAt: null },
+      });
+      mockPrisma.workoutLogExercise.update.mockResolvedValueOnce({ id: 'lex-1', isSkipped: false });
+
+      const unskipped = await service.skipExercise('user-1', 'lex-1', false);
+      expect(mockPrisma.workoutLogExercise.update).toHaveBeenLastCalledWith({
+        where: { id: 'lex-1' },
+        data: { isSkipped: false },
+      });
+      expect(unskipped.isSkipped).toBe(false);
+    });
+
+    it('reorderLogExercises normalizes blocks atomically in $transaction and rejects foreign exercise ids', async () => {
+      // Reject foreign exercise id
+      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce({
+        id: 'log-1',
+        userId: 'user-1',
+        deletedAt: null,
+        finishedAt: null,
+        logExercises: [{ id: 'lex-1', orderIndex: 1 }],
+      });
+
+      await expect(
+        service.reorderLogExercises('user-1', 'log-1', {
+          exercises: [{ id: 'lex-foreign', orderIndex: 1 }],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Live reorder + merge 2 exercises into a Superset + dissolve leftover single-exercise block
+      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce({
+        id: 'log-1',
+        userId: 'user-1',
+        deletedAt: null,
+        finishedAt: null,
+        logExercises: [
+          {
+            id: 'lex-1',
+            orderIndex: 1,
+            blockId: null,
+            blockType: 'STRAIGHT',
+            blockPosition: null,
+            roundRestSeconds: null,
+            intraBlockRestSeconds: null,
+          },
+          {
+            id: 'lex-2',
+            orderIndex: 2,
+            blockId: 'old-blk',
+            blockType: 'SUPERSET',
+            blockPosition: 1,
+            roundRestSeconds: 90,
+            intraBlockRestSeconds: 10,
+          },
+          {
+            id: 'lex-3',
+            orderIndex: 3,
+            blockId: 'old-blk',
+            blockType: 'SUPERSET',
+            blockPosition: 2,
+            roundRestSeconds: 90,
+            intraBlockRestSeconds: 10,
+          },
+        ],
+      });
+
+      const updatedRows = [
+        {
+          id: 'lex-2',
+          orderIndex: 1,
+          blockId: 'new-ss',
+          blockType: WorkoutBlockType.SUPERSET,
+          blockPosition: 1,
+          roundRestSeconds: 120,
+          intraBlockRestSeconds: 20,
+        },
+        {
+          id: 'lex-1',
+          orderIndex: 2,
+          blockId: 'new-ss',
+          blockType: WorkoutBlockType.SUPERSET,
+          blockPosition: 2,
+          roundRestSeconds: 120,
+          intraBlockRestSeconds: 20,
+        },
+        {
+          id: 'lex-3',
+          orderIndex: 3,
+          blockId: null,
+          blockType: WorkoutBlockType.STRAIGHT,
+          blockPosition: null,
+          roundRestSeconds: null,
+          intraBlockRestSeconds: null,
+        },
+      ];
+      mockPrisma.workoutLogExercise.update.mockResolvedValue({});
+      mockPrisma.workoutLogExercise.findMany.mockResolvedValueOnce(updatedRows);
+
+      const res = await service.reorderLogExercises('user-1', 'log-1', {
+        exercises: [
+          {
+            id: 'lex-2',
+            orderIndex: 1,
+            blockId: 'new-ss',
+            blockType: WorkoutBlockType.SUPERSET,
+            blockPosition: 1,
+            roundRestSeconds: 120,
+            intraBlockRestSeconds: 20,
+          },
+          {
+            id: 'lex-1',
+            orderIndex: 2,
+            blockId: 'new-ss',
+            blockType: WorkoutBlockType.SUPERSET,
+            blockPosition: 2,
+            roundRestSeconds: 120,
+            intraBlockRestSeconds: 20,
+          },
+        ],
+      });
+
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.workoutLogExercise.update).toHaveBeenCalledTimes(3);
+      // lex-3 was left alone in 'old-blk' so it must be dissolved to STRAIGHT
+      expect(mockPrisma.workoutLogExercise.update).toHaveBeenCalledWith({
+        where: { id: 'lex-3' },
+        data: {
+          orderIndex: 3,
+          blockId: null,
+          blockType: WorkoutBlockType.STRAIGHT,
+          blockPosition: null,
+          roundRestSeconds: null,
+          intraBlockRestSeconds: null,
+        },
+      });
+      expect(res).toEqual(updatedRows);
+    });
+
+    it('DTOs validate nullable block fields, skip toggle, and reorder payload', async () => {
+      const addDto = plainToInstance(AddLogExerciseDto, {
+        exerciseNameSnapshot: 'Panca',
+        orderIndex: 1,
+        blockId: null,
+        blockType: WorkoutBlockType.STRAIGHT,
+        blockPosition: null,
+        roundRestSeconds: null,
+        intraBlockRestSeconds: null,
+      });
+      expect(await validate(addDto)).toHaveLength(0);
+
+      const skipDto = plainToInstance(SkipLogExerciseDto, { isSkipped: false });
+      expect(await validate(skipDto)).toHaveLength(0);
+
+      const reorderDto = plainToInstance(ReorderLogExercisesDto, {
+        exercises: [
+          {
+            id: 'lex-1',
+            orderIndex: 0,
+            blockId: 'blk-1',
+            blockType: WorkoutBlockType.SUPERSET,
+            blockPosition: 1,
+            roundRestSeconds: 90,
+            intraBlockRestSeconds: null,
+          },
+        ],
+      });
+      expect(await validate(reorderDto)).toHaveLength(0);
+
+      const emptyReorderDto = plainToInstance(ReorderLogExercisesDto, { exercises: [] });
+      expect((await validate(emptyReorderDto)).length).toBeGreaterThan(0);
     });
   });
 });

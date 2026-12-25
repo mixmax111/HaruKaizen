@@ -70,6 +70,11 @@ import {
   upsertWorkoutPlanFromServer,
 } from '../db/repositories/workoutRepository';
 import {
+  listUnsyncedMuscleThresholds,
+  markMuscleThresholdSynced,
+  upsertMuscleThresholdFromServer,
+} from '../db/repositories/muscleVolumeRepository';
+import {
   listUnsyncedMeasurements,
   markMeasurementSynced,
   upsertMeasurementFromServer,
@@ -185,6 +190,9 @@ function applySingleWinnerToSqlite(
     case 'CREATE_ADAPTIVE_CHECKIN':
       upsertAdaptiveCheckInFromServer(winner, db);
       break;
+    case 'UPSERT_MUSCLE_THRESHOLD':
+      upsertMuscleThresholdFromServer(winner, db);
+      break;
     default:
       break;
   }
@@ -205,6 +213,7 @@ export type OfflineMutationType =
   | 'CREATE_RECIPE'
   | 'TOGGLE_FAVORITE_FOOD'
   | 'CREATE_ADAPTIVE_CHECKIN'
+  | 'UPSERT_MUSCLE_THRESHOLD'
   | 'DELETE_RECORD';
 
 export interface OfflineMutation {
@@ -243,6 +252,7 @@ export interface PulledSnapshot {
   progressMedia?: any[];
   favoriteFoods?: any[];
   adaptiveCheckIns?: any[];
+  muscleVolumeThresholds?: unknown[];
 }
 
 export interface PullSyncChangesPayload {
@@ -259,6 +269,7 @@ export interface PullSyncChangesPayload {
   progressMedia?: any[];
   favoriteFoods?: any[];
   adaptiveCheckIns?: any[];
+  muscleVolumeThresholds?: unknown[];
 }
 
 export interface PullSyncResponse {
@@ -317,6 +328,7 @@ export function getMutationOrderWeight(type: OfflineMutationType): number {
       return 0;
     case 'CREATE_MEAL_SLOT':
     case 'CREATE_FOOD_ITEM':
+    case 'UPSERT_MUSCLE_THRESHOLD':
       return 1;
     case 'CREATE_RECIPE':
     case 'TOGGLE_FAVORITE_FOOD':
@@ -400,6 +412,9 @@ function markLocalEntitySyncedByMutation(
     case 'CREATE_ADAPTIVE_CHECKIN':
       markAdaptiveCheckInSynced(cid, serverId ?? null, db);
       break;
+    case 'UPSERT_MUSCLE_THRESHOLD':
+      markMuscleThresholdSynced(cid, serverId ?? null, db);
+      break;
     case 'DELETE_RECORD': {
       const entityType =
         typeof mutation.payload?.entityType === 'string'
@@ -412,6 +427,17 @@ function markLocalEntitySyncedByMutation(
           (typeof mutation.payload?.serverId === 'string' && mutation.payload.serverId.trim()) ||
           cid;
         markHydrationLogSynced(
+          targetId,
+          serverId ?? (typeof mutation.payload?.serverId === 'string' ? mutation.payload.serverId : null),
+          db,
+        );
+      } else if (entityType === 'MUSCLE_VOLUME_THRESHOLD') {
+        const targetId =
+          (typeof mutation.payload?.clientSideId === 'string' &&
+            mutation.payload.clientSideId.trim()) ||
+          (typeof mutation.payload?.serverId === 'string' && mutation.payload.serverId.trim()) ||
+          cid;
+        markMuscleThresholdSynced(
           targetId,
           serverId ?? (typeof mutation.payload?.serverId === 'string' ? mutation.payload.serverId : null),
           db,
@@ -516,6 +542,20 @@ function hydratePulledChangesToSqlite(
         const res = upsertAdaptiveCheckInFromServer(checkIn, db);
         if (checkIn && typeof checkIn === 'object') {
           if (checkIn.deletedAt !== null && checkIn.deletedAt !== undefined) {
+            extraDeleted++;
+          } else if (res) {
+            extraUpdated++;
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(changes.muscleVolumeThresholds)) {
+      for (const threshold of changes.muscleVolumeThresholds) {
+        if (threshold && typeof threshold === 'object') {
+          const thresholdRow = threshold as Record<string, unknown>;
+          const res = upsertMuscleThresholdFromServer(thresholdRow, db);
+          if (thresholdRow.deletedAt !== null && thresholdRow.deletedAt !== undefined) {
             extraDeleted++;
           } else if (res) {
             extraUpdated++;
@@ -981,6 +1021,11 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           changes.adaptiveCheckIns || [],
           isInitialPull,
         );
+        const muscleVolumeThresholdsRes = mergeSnapshotCollection(
+          prev.muscleVolumeThresholds || [],
+          changes.muscleVolumeThresholds || [],
+          isInitialPull,
+        );
 
         let nextSettings = isInitialPull ? null : prev.settings;
         if (changes.settings !== undefined) {
@@ -1023,7 +1068,8 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           hydrationLogsRes.updated +
           progressMediaRes.updated +
           favoriteFoodsRes.updated +
-          adaptiveCheckInsRes.updated;
+          adaptiveCheckInsRes.updated +
+          muscleVolumeThresholdsRes.updated;
 
         totalDeleted +=
           measurementsRes.deleted +
@@ -1036,7 +1082,8 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           hydrationLogsRes.deleted +
           progressMediaRes.deleted +
           favoriteFoodsRes.deleted +
-          adaptiveCheckInsRes.deleted;
+          adaptiveCheckInsRes.deleted +
+          muscleVolumeThresholdsRes.deleted;
 
         nextSnapshot = {
           measurements: measurementsRes.items,
@@ -1053,6 +1100,9 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
           ...(favoriteFoodsRes.items.length > 0 ? { favoriteFoods: favoriteFoodsRes.items } : {}),
           ...(adaptiveCheckInsRes.items.length > 0
             ? { adaptiveCheckIns: adaptiveCheckInsRes.items }
+            : {}),
+          ...(muscleVolumeThresholdsRes.items.length > 0
+            ? { muscleVolumeThresholds: muscleVolumeThresholdsRes.items }
             : {}),
         };
 
@@ -1409,6 +1459,9 @@ export async function mergeStandaloneToCloud(
             orderIndex: day.orderIndex,
             exercises: day.exercises.map((ex) => ({
               exerciseId: ex.exerciseId,
+              exerciseName: ex.exercise?.name,
+              exerciseNameSnapshot: ex.exercise?.name,
+              category: ex.exercise?.category,
               orderIndex: ex.orderIndex,
               sets: ex.sets,
               repsTarget: ex.repsTarget,
@@ -1417,6 +1470,11 @@ export async function mergeStandaloneToCloud(
               rpeTarget: ex.rpeTarget,
               restSeconds: ex.restSeconds,
               notes: ex.notes,
+              blockId: ex.blockId,
+              blockType: ex.blockType,
+              blockPosition: ex.blockPosition,
+              roundRestSeconds: ex.roundRestSeconds,
+              intraBlockRestSeconds: ex.intraBlockRestSeconds,
             })),
           })),
           clientUpdatedAt: plan.clientUpdatedAt || plan.updatedAt,
@@ -1444,9 +1502,15 @@ export async function mergeStandaloneToCloud(
           exercises: wLog.exercises.map((ex) => ({
             exerciseId: ex.exerciseId ?? undefined,
             exerciseNameSnapshot: ex.exerciseNameSnapshot,
+            orderIndex: ex.orderIndex,
             notes: ex.notes,
             isExtraExercise: ex.isExtraExercise,
             isSkipped: ex.isSkipped,
+            blockId: ex.blockId,
+            blockType: ex.blockType,
+            blockPosition: ex.blockPosition,
+            roundRestSeconds: ex.roundRestSeconds,
+            intraBlockRestSeconds: ex.intraBlockRestSeconds,
             sets: ex.sets.map((s) => ({
               clientSideId: s.clientSideId || s.id,
               orderIndex: s.orderIndex,
@@ -1462,6 +1526,39 @@ export async function mergeStandaloneToCloud(
         },
         cid,
       );
+    }
+
+    for (const threshold of listUnsyncedMuscleThresholds(db)) {
+      const cid = threshold.clientSideId || threshold.id;
+      if (threshold.deletedAt) {
+        if (threshold.serverId) {
+          await enqueueIfPresent(
+            'DELETE_RECORD',
+            {
+              entityType: 'MUSCLE_VOLUME_THRESHOLD',
+              serverId: threshold.serverId,
+              clientSideId: cid,
+              clientUpdatedAt: threshold.clientUpdatedAt || threshold.updatedAt,
+            },
+            `delete-muscle-threshold-${cid}`,
+          );
+        }
+      } else {
+        await enqueueIfPresent(
+          'UPSERT_MUSCLE_THRESHOLD',
+          {
+            clientSideId: cid,
+            mesocycleKey: threshold.mesocycleKey,
+            muscleGroup: threshold.muscleGroup,
+            mev: threshold.mev,
+            mavMin: threshold.mavMin,
+            mavMax: threshold.mavMax,
+            mrv: threshold.mrv,
+            clientUpdatedAt: threshold.clientUpdatedAt || threshold.updatedAt,
+          },
+          cid,
+        );
+      }
     }
 
     for (const fav of listUnsyncedFavoriteFoods(db)) {
@@ -1546,6 +1643,7 @@ export async function clearUserOwnedLocalData(dbOverride?: SQLiteExecutor): Prom
       db.runSync(`DELETE FROM local_progress_media`);
       db.runSync(`DELETE FROM local_adaptive_check_ins`);
       db.runSync(`DELETE FROM local_favorite_foods`);
+      db.runSync(`DELETE FROM local_muscle_volume_thresholds`);
       db.runSync(`DELETE FROM local_workout_log_sets`);
       db.runSync(`DELETE FROM local_workout_log_exercises`);
       db.runSync(`DELETE FROM local_workout_logs`);

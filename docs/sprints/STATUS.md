@@ -1,6 +1,6 @@
 # HaruKaizen v1.0 — Live Sprint, Quality & Backlog Tracker
 
-> **Active Execution Boundary**: **Sprint 7 (`M8`: Gym Pro) DONE & pushed to `main`; Block 3 continuing on `main` (Sprint 8 `M9`: Gym Analytics next)**.  
+> **Active Execution Boundary**: **Sprint 8 (`M9`: Muscle Volume Heatmap & Supersets/Circuits) DONE & pushed to `main`; Block 3 continuing on `main` (Sprint 9 `M10`: Debug & Verify #3 next)**.  
 > **Master Blueprint**: [`docs/full-development-plan-objective.md`](../full-development-plan-objective.md)
 
 ---
@@ -17,8 +17,8 @@
 | **Sprint 5** | Block 2 | Dev | `M6` | Nutrition Health Hub — Hydration tracking, 18 Micronutrients (`JSONB`, `ADVANCED`), Italian CREA/INRAN 100-food catalog (`Prisma #6`, `SQLite v4`) | **`DONE`** | [`sprint-05.md`](sprint-05.md) |
 | **Sprint 6** | Block 2 | **Debug #2** | `M7` | Math audit & edge-case fixes (`TDEE V2/V3`, `CREA`, `Hydration`), PG17 `0_init->6` & `Block 1->2` upgrade drills, SQLite `v1..3->v4` + FTS5 benchmark (`0.432ms`), API `8/8` & Playwright `10/10` Nutrition (`Simple` & `Advanced`) E2E | **`DONE`** | [`sprint-06-debug.md`](sprint-06-debug.md) |
 | **Sprint 7** | Block 3 | Dev | `M8` | Gym Pro — Inline last-session ghost + Progressive Overload, automatic 1RM & PR detection + charts, Plate Calculator & Warm-up (`Prisma #7`, `SQLite v5`) + local dev build hooks / React 19 theme fix | **`DONE`** | [`sprint-07.md`](sprint-07.md) |
-| **Sprint 8** | Block 3 | Dev | `M9` | Gym Analytics — Supersets/Circuits grouping (Web + Mobile) & Weekly Muscle Volume Heatmap (MEV/MAV/MRV) | `IN_PROGRESS` | `sprint-08.md` *(next)* |
-| **Sprint 9** | Block 3 | **Debug #3** | `M10` | Live Logger/Timer/Superset stress tests, **Maestro YAML** Mobile E2E (airplane mode -> reconnect -> sync), Playwright Gym & Analytics | `PLANNED` | `sprint-09-debug.md` *(deferred)* |
+| **Sprint 8** | Block 3 | Dev | `M9` | Gym Analytics — Supersets/Circuits grouping (Web + Mobile) & Weekly Muscle Volume Heatmap (MEV/MAV/MRV) (`Prisma #8`, `SQLite v6`) | **`DONE`** | [`sprint-08.md`](sprint-08.md) |
+| **Sprint 9** | Block 3 | **Debug #3** | `M10` | Live Logger/Timer/Superset stress tests, **Maestro YAML** Mobile E2E (airplane mode -> reconnect -> sync), Playwright Gym & Analytics | `IN_PROGRESS` | `sprint-09-debug.md` *(next)* |
 | **Sprint 10** | Block 4 | Dev | `M11` | Wearables Bridge — On-device Google Health Connect (Android) + Apple HealthKit (iOS) standalone + Garmin/Open Wearables Docker bridge | `PLANNED` | `sprint-10.md` *(deferred)* |
 | **Sprint 11** | Block 4 | Dev | `M12` | Docker Pro (`--profile proxy` Caddy HTTPS, Admin/System + `scripts/restore-db.sh`, 2FA TOTP, Token API + read-only MCP, Hybrid AI Coach, GHCR CI, Play Store AAB) | `PLANNED` | `sprint-11.md` *(deferred)* |
 | **Sprint 12** | Block 4 | **Debug #4** | `M13` | Full 4-tier E2E pyramid (RC v1.0), `restore-db.sh` drill, OWASP audit, Light/Dark QA, final docs sync | `PLANNED` | `sprint-12-debug.md` *(deferred)* |
@@ -36,7 +36,7 @@
 
 ---
 
-## 3. Verified Live Baseline Counters (`main`, Post-Sprint 7)
+## 3. Verified Live Baseline Counters (`main`, Post-Sprint 8)
 
 ### 3.1 `BUGS/` Audit & Regression Burndown
 
@@ -44,15 +44,16 @@
 - **Newly Discovered Regressions on `bf8ff84` / `25c7c46`**: **`7 / 7` closed**, **`0` open**.
 - **Sprint 6 Math Audit Hardening**: **`4 / 4`** type-coercion & calendar-overflow edge cases fixed cleanly across `@harukaizen/shared`.
 - **Sprint 7 Dev DX & Runtime Fixes**: Auto-built `@harukaizen/shared` + `prisma generate` pre-hooks across root/API/Web scripts, removed React 19 inline `<script>` in Web `RootLayout` (`useInsertionEffect` in `ThemeProvider`), and hardened `ExperienceModeProvider` enum reads.
+- **Sprint 8 Stabilization**: Dual camelCase/snake_case heatmap DTO aliases, Web `sessionStorage` rest timer persistence, Mobile `AppState` rest recovery, and zero-warning React 19 / Expo lint fixes.
 
 ### 3.2 Lint & TypeScript Baseline
 
 | Check / Workspace | Errors | Warnings | Notes |
 |---|---:|---:|---|
 | **Web ESLint** (`npm run lint --workspace=web`) | **0** | **0** | `eslint` v9 (`eslint-config-next`), includes `e2e/*.spec.ts` |
-| **API `oxlint`** (`npm run lint --workspace=api`) | **0** | **0** | `170` files checked (`96` rules) |
+| **API `oxlint`** (`npm run lint --workspace=api`) | **0** | **0** | Clean after Sprint 8 Volume/Plans/Logs/Sync changes |
 | **Mobile ESLint** (`npm run lint --workspace=mobile`) | **0** | **0** | Configured via `apps/mobile/eslint.config.js` (`eslint-config-expo/flat`) |
-| **No-Disabled-Tests** (`npm run lint:no-disabled-tests`) | **0** | **0** | `365` files checked (`vitest/no-disabled-tests`, `jest/no-disabled-tests`) |
+| **No-Disabled-Tests** (`npm run lint:no-disabled-tests`) | **0** | **0** | Zero skipped/disabled tests |
 | **Shared `tsc`** (`packages/shared/tsconfig.json`) | **0** | — | Clean (`npm run build --workspace=@harukaizen/shared`) |
 | **API Full `tsc`** (`apps/api/tsconfig.json`) | **0** | — | Source, unit, integration, and `test/app.e2e-spec.ts` all clean |
 | **Web `tsc`** (`apps/web/tsconfig.json`) | **0** | — | Source + Playwright specs clean |
@@ -62,13 +63,13 @@
 
 | Suite / Pipeline | Status | Verified Counts & Evidence |
 |---|---|---|
-| **`@harukaizen/shared` (Vitest)** | **PASS** | **10 files, 86 / 86 passed** (adds `progression.spec.ts` 4 + `plate-calculator.spec.ts` 3 to existing Nutrition/Workout/Experience specs) |
-| **`apps/api` Full Vitest (Unit + PG17 Integration)** | **PASS** | **42 files, 307 / 307 passed** (`nest build` OK; includes Gym Pro Ghost/Overload/1RM/PRs/History & `gymPlatePreferences` sync/GDPR/settings specs) |
-| **`apps/api` HTTP E2E (`vitest.config.e2e.ts`)** | **PASS** | **1 file, 8 / 8 flows passed (`10.86s`)** |
-| **`apps/mobile` Vitest (`vitest.config.mts`) & Bundle** | **PASS** | **11 files, 95 / 95 passed** (SQLite `v5`, `21` tables, `v1/v2/v3/v4 -> v5` non-destructive upgrades + Gym Pro SQLite & `gymPlatePreferences` sync tests); Android Metro bundle `1492` modules, `26` assets |
+| **`@harukaizen/shared` (Vitest)** | **PASS** | **12 files, 125 / 125 passed** (adds `muscle-volume.spec.ts`, `superset-blocks.spec.ts`, extended `timer-machine.spec.ts`) |
+| **`apps/api` Full Vitest (Unit + PG17 Integration)** | **PASS** | **44 files, 340 / 340 passed** (`nest build` OK; includes Volume, Exercises, Plans/Logs supersets, Sync & GDPR specs) |
+| **`apps/api` HTTP E2E (`vitest.config.e2e.ts`)** | **PASS** | **1 file, 9 / 9 flows passed** (adds Flow 9: Heatmap + Supersets + Undo + Reorder + Sync) |
+| **`apps/mobile` Vitest (`vitest.config.mts`) & Bundle** | **PASS** | **11 files, 103 / 103 passed** (SQLite `v6`, `v1..v5 -> v6` non-destructive upgrades + Muscle Volume & Superset sync); Android Metro bundle `1497` modules |
 | **`apps/web` Production Build (`next build`)** | **PASS** | **12 / 12 routes** compiled cleanly (Turbopack) |
-| **Playwright Web E2E (`apps/web/playwright.config.ts`)** | **NEXT (Sprint 9)** | Previous Checkpoint #2 baseline: `3` files, `10 / 10` passed; Sprint 9 adds Gym Pro & Analytics E2E |
-| **Prisma Migrations (PG17)** | **PASS** | **7 migrations** (`20261214060000_sprint7_gym_pro_indexes_and_plate_prefs`), `0` drift |
+| **Playwright Web E2E (`apps/web/playwright.config.ts`)** | **NEXT (Sprint 9)** | Sprint 9 runs live Docker-backed Playwright across all specs incl. `sprint8-volume-supersets.spec.ts` |
+| **Prisma Migrations (PG17)** | **PASS** | **8 migrations** (`20261225160000_sprint8_muscle_volume_and_supersets`), `0` drift |
 | **Docker Local & Prod Parity** | **PASS** | Rebuilt `docker-compose.local.yml` (4 `healthy` containers) & verified `docker-compose.prod.yml config` zero host ports on DB/Redis |
-| **Maestro Mobile E2E** | **PLANNED** | Scheduled for Sprint 9 & Sprint 12 |
+| **Maestro Mobile E2E** | **NEXT (Sprint 9)** | Flows `01..04` + `verify:maestro-ids` + manual CI workflow |
 | **GitHub Actions (`.github/workflows/ci.yml`)** | **UPDATED** | Creates `harukaizen_shadow_db`, passes `SHADOW_DATABASE_URL`, verifies idempotent CREA `prisma/seed.ts`, runs all workspace lints/`tsc`/unit/Mobile/`api test:e2e`, Web/API builds, and Docker builds |

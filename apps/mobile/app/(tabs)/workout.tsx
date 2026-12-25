@@ -51,20 +51,28 @@ import { CollapsibleExerciseCard } from '../../src/components/CollapsibleExercis
 import { PlateCalculatorModal } from '../../src/components/PlateCalculatorModal';
 import { ExerciseProgressionModal } from '../../src/components/ExerciseProgressionModal';
 import { RestTimerBanner } from '../../src/components/workout/RestTimerBanner';
+import { MuscleVolumeHeatmapModal } from '../../src/components/workout/MuscleVolumeHeatmapModal';
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
 import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
 import { generateUuid } from '../../src/utils/uuid';
 import { DumbbellIcon, FlameIcon } from '../../src/components/ZenIcons';
 import {
   DEFAULT_GYM_PLATE_PREFERENCES,
+  assignBlockLabels,
   calculateWorkoutExpenditure,
+  createBlockFromExercises,
   getCalorieEstimateEligibility,
+  getNextActiveSet,
   isEligibleForCalorieEstimate,
+  normalizeExerciseBlocks,
   normalizeGymPlatePreferences,
+  removeExerciseFromBlock,
+  resolveUndoSetEffect,
   resolveUserWeightKg,
   type BiomechanicalSetInput,
   type GhostAndOverloadResult,
   type GymPlatePreferences,
+  type LiveSessionState,
   type WarmupRampStep,
 } from '@harukaizen/shared';
 
@@ -115,6 +123,8 @@ export default function WorkoutScreen() {
     isRunning,
     formattedTime,
     progress,
+    restKind,
+    contextLabel,
     startTimer,
     addSeconds,
     subtractSeconds,
@@ -138,11 +148,119 @@ export default function WorkoutScreen() {
   const [exercises, setExercises] = useState<LocalWorkoutExercise[]>(() =>
     cloneDefaultFreeExercises()
   );
+  const [focusedSetId, setFocusedSetId] = useState<string | null>(null);
+
+  const labeledExercises = useMemo(() => assignBlockLabels(exercises), [exercises]);
+
+  const buildMobileLiveSessionState = useCallback(
+    (
+      list: LocalWorkoutExercise[],
+      overrideToggle?: { exIdx: number; sIdx: number },
+    ): LiveSessionState => ({
+      exercises: list.map((ex, exIdx) => ({
+        id: ex.id,
+        exerciseName: ex.exerciseName,
+        orderIndex: ex.orderIndex ?? exIdx,
+        isSkipped: Boolean(ex.isSkipped),
+        restSeconds: ex.restSeconds ?? 90,
+        blockId: ex.blockId ?? null,
+        blockType: ex.blockType ?? null,
+        blockPosition: ex.blockPosition ?? null,
+        roundRestSeconds: ex.roundRestSeconds ?? null,
+        intraBlockRestSeconds: ex.intraBlockRestSeconds ?? null,
+        autoAdvanceEnabled: ex.autoAdvanceEnabled ?? true,
+        sets: ex.sets.map((s, sIdx) => ({
+          id: s.id,
+          setType: s.setType,
+          isWarmup: s.setType === 'WARMUP',
+          orderIndex: s.setNumber,
+          isCompleted:
+            overrideToggle && overrideToggle.exIdx === exIdx && overrideToggle.sIdx === sIdx
+              ? !s.completed
+              : Boolean(s.completed),
+        })),
+      })),
+    }),
+    [],
+  );
+
+  const handleMergeWithNext = useCallback((exIdx: number) => {
+    void hapticFeedback.light();
+    setExercises((prev) => {
+      if (exIdx < 0 || exIdx >= prev.length - 1) return prev;
+      const current = prev[exIdx];
+      const next = prev[exIdx + 1];
+      const blockId = current.blockId || next.blockId || generateUuid();
+      const selectors = prev
+        .map((ex, idx) => (ex.blockId === blockId || idx === exIdx || idx === exIdx + 1 ? idx : -1))
+        .filter((idx) => idx >= 0);
+      return createBlockFromExercises(prev, selectors, {
+        blockId,
+        roundRestSeconds: current.roundRestSeconds ?? current.restSeconds ?? 90,
+        intraBlockRestSeconds: current.intraBlockRestSeconds ?? 0,
+      }).map((ex, idx) => ({ ...ex, orderIndex: idx }));
+    });
+  }, []);
+
+  const handleRemoveFromBlock = useCallback((exIdx: number) => {
+    void hapticFeedback.light();
+    setExercises((prev) =>
+      removeExerciseFromBlock(prev, exIdx).map((ex, idx) => ({ ...ex, orderIndex: idx })),
+    );
+  }, []);
+
+  const handleToggleSkip = useCallback((exIdx: number) => {
+    void hapticFeedback.light();
+    setExercises((prev) =>
+      prev.map((ex, idx) => (idx === exIdx ? { ...ex, isSkipped: !ex.isSkipped } : ex)),
+    );
+  }, []);
+
+  const handleMoveExercise = useCallback((exIdx: number, dir: -1 | 1) => {
+    void hapticFeedback.light();
+    setExercises((prev) => {
+      const targetIdx = exIdx + dir;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const temp = next[exIdx];
+      next[exIdx] = next[targetIdx];
+      next[targetIdx] = temp;
+      return normalizeExerciseBlocks(next).map((ex, idx) => ({ ...ex, orderIndex: idx }));
+    });
+  }, []);
+
+  const handleToggleAutoAdvance = useCallback((blockId: string) => {
+    void hapticFeedback.light();
+    setExercises((prev) => {
+      const member = prev.find((ex) => ex.blockId === blockId);
+      const nextVal = !(member?.autoAdvanceEnabled ?? true);
+      return prev.map((ex) =>
+        ex.blockId === blockId ? { ...ex, autoAdvanceEnabled: nextVal } : ex,
+      );
+    });
+  }, []);
+
+  const handleAdjustBlockRest = useCallback(
+    (blockId: string, field: 'roundRestSeconds' | 'intraBlockRestSeconds', delta: number) => {
+      void hapticFeedback.light();
+      const maxVal = field === 'roundRestSeconds' ? 600 : 300;
+      const fallback = field === 'roundRestSeconds' ? 90 : 0;
+      setExercises((prev) =>
+        prev.map((ex) => {
+          if (ex.blockId !== blockId) return ex;
+          const current = ex[field] ?? fallback;
+          return { ...ex, [field]: Math.max(0, Math.min(maxVal, current + delta)) };
+        }),
+      );
+    },
+    [],
+  );
 
   // Modali aggiunta esercizio, nuova scheda e storico
   const [isAddModalVisible, setIsAddModalVisible] = useState(false);
   const [newExName, setNewExName] = useState('');
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isHeatmapOpen, setIsHeatmapOpen] = useState(false);
   const [isCreatePlanOpen, setIsCreatePlanOpen] = useState(false);
   const [newPlanName, setNewPlanName] = useState('');
   const [newPlanDayName, setNewPlanDayName] = useState('Giorno A');
@@ -427,6 +545,12 @@ export default function WorkoutScreen() {
         restSeconds: restSec,
         repsTarget: rawReps,
         weightTarget: targetWeightNum,
+        orderIndex: idx,
+        blockId: dex.blockId ?? null,
+        blockType: dex.blockType ?? 'STRAIGHT',
+        blockPosition: dex.blockPosition ?? null,
+        roundRestSeconds: dex.roundRestSeconds ?? null,
+        intraBlockRestSeconds: dex.intraBlockRestSeconds ?? null,
         sets,
       };
     });
@@ -460,11 +584,42 @@ export default function WorkoutScreen() {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       } catch {}
 
-      // Avvia Rest Timer con i secondi target dell'esercizio
-      const targetRest = targetEx.restSeconds || 90;
-      startTimer(targetRest, targetEx.exerciseName);
+      // Rest Timer contestuale Superset/Circuito (Spec A2: INTRA_BLOCK vs END_OF_ROUND)
+      const decision = getNextActiveSet(
+        buildMobileLiveSessionState(exercises, { exIdx, sIdx }),
+        targetSet.id,
+      );
+      if (decision.reason === 'SET_NOT_FOUND') {
+        startTimer(targetEx.restSeconds || 90, targetEx.exerciseName);
+      } else {
+        if (decision.autoAdvanceApplied || decision.nextSetId) {
+          setFocusedSetId(decision.nextSetId);
+        }
+        if (decision.timerAction !== 'NONE' && decision.restSeconds > 0) {
+          startTimer(decision.restSeconds, decision.bannerLabel ?? targetEx.exerciseName, {
+            restKind: decision.timerAction,
+            contextLabel: decision.bannerLabel,
+          });
+        } else if (isRunning && restKind === 'INTRA_BLOCK') {
+          cancelTimer();
+        }
+      }
     } else {
       await hapticFeedback.light();
+      const effect = resolveUndoSetEffect(
+        buildMobileLiveSessionState(exercises),
+        targetSet.id,
+        {
+          isActive: isRunning,
+          restKind,
+          exerciseId: targetEx.id,
+          blockId: targetEx.blockId ?? null,
+        },
+      );
+      setFocusedSetId(effect.focusSetId);
+      if (effect.cancelRestTimer) {
+        cancelTimer();
+      }
     }
   };
 
@@ -657,11 +812,18 @@ export default function WorkoutScreen() {
   // Fine Allenamento: salvataggio SQLite + eventuale sync server se CLOUD_PAIRED
   const handleFinishWorkout = async () => {
     const completedSetsOnly = exercises
-      .map((ex) => ({
+      .map((ex, exIdx) => ({
         exerciseId: ex.exerciseId,
         exerciseName: ex.exerciseName,
         notes: ex.notes || undefined,
         isExtraExercise: Boolean(ex.isExtraExercise),
+        orderIndex: ex.orderIndex ?? exIdx,
+        isSkipped: Boolean(ex.isSkipped),
+        blockId: ex.blockId ?? null,
+        blockType: ex.blockType ?? 'STRAIGHT',
+        blockPosition: ex.blockPosition ?? null,
+        roundRestSeconds: ex.roundRestSeconds ?? null,
+        intraBlockRestSeconds: ex.intraBlockRestSeconds ?? null,
         sets: ex.sets
           .filter((s) => s.completed)
           .map((s) => ({
@@ -709,6 +871,12 @@ export default function WorkoutScreen() {
             exerciseNameSnapshot: ex.exerciseName,
             notes: ex.notes ?? null,
             isExtraExercise: ex.isExtraExercise,
+            orderIndex: ex.orderIndex,
+            blockId: ex.blockId,
+            blockType: ex.blockType,
+            blockPosition: ex.blockPosition,
+            roundRestSeconds: ex.roundRestSeconds,
+            intraBlockRestSeconds: ex.intraBlockRestSeconds,
             sets: ex.sets.map((s) => ({
               orderIndex: s.setNumber,
               setOrder: s.setNumber,
@@ -862,7 +1030,7 @@ export default function WorkoutScreen() {
   }, [planExQuery, isCreatePlanOpen]);
 
   return (
-    <View style={styles.container}>
+    <View testID="workout-screen" style={styles.container}>
       <FlatList
         data={exercises}
         keyExtractor={(item) => item.id}
@@ -889,6 +1057,7 @@ export default function WorkoutScreen() {
                   <Text style={styles.miniHeaderBtnText}>PR & Grafici</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
+                  testID="workout-create-plan-btn"
                   style={styles.miniHeaderBtn}
                   onPress={() => setIsCreatePlanOpen(true)}
                 >
@@ -902,6 +1071,14 @@ export default function WorkoutScreen() {
                   }}
                 >
                   <Text style={styles.miniHeaderBtnText}>Storico ({historyLogs.length})</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  testID="workout-open-heatmap-btn"
+                  accessibilityLabel="Apri heatmap volume muscolare"
+                  style={styles.miniHeaderBtn}
+                  onPress={() => setIsHeatmapOpen(true)}
+                >
+                  <Text style={styles.miniHeaderBtnText}>Volume</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1021,44 +1198,70 @@ export default function WorkoutScreen() {
             />
           </View>
         }
-        renderItem={({ item, index }) => (
-          <CollapsibleExerciseCard
-            exercise={item}
-            exerciseIndex={index}
-            isAdvanced={isAdvanced}
-            ghostInfo={ghostMap[item.exerciseId] ?? null}
-            onOpenPlateCalculator={(exIdx, suggestedWeightKg) => {
-              const targetEx = exercises[exIdx];
-              const firstWorkingReps =
-                targetEx?.sets.find((s) => s.setType !== 'WARMUP')?.repsCompleted ?? 8;
-              setPlateModalState({
-                visible: true,
-                exerciseIndex: exIdx,
-                exerciseName: targetEx?.exerciseName ?? 'Bilanciere',
-                targetWeightKg: suggestedWeightKg ?? 60,
-                workingReps: firstWorkingReps,
-              });
-            }}
-            onOpenProgression={(exIdx) => {
-              const targetEx = exercises[exIdx];
-              if (!targetEx) return;
-              setProgressionModalState({
-                visible: true,
-                exerciseId: targetEx.exerciseId,
-                exerciseName: targetEx.exerciseName,
-                repsTarget: targetEx.repsTarget ?? null,
-              });
-            }}
-            onApplyOverload={handleApplyOverload}
-            onPrefillGhost={handlePrefillGhost}
-            onToggleSet={handleToggleSet}
-            onUpdateWeight={handleUpdateWeight}
-            onUpdateReps={handleUpdateReps}
-            onUpdateSetType={handleUpdateSetType}
-            onUpdateRpe={handleUpdateRpe}
-            onAddSet={handleAddSet}
-          />
-        )}
+        renderItem={({ item, index }) => {
+          const labeled = labeledExercises[index];
+          const prevLabel = index > 0 ? labeledExercises[index - 1]?.blockLabel : null;
+          const isFirstInBlock = Boolean(labeled?.blockLabel && labeled.blockLabel !== prevLabel);
+          const card = (
+            <CollapsibleExerciseCard
+              exercise={item}
+              exerciseIndex={index}
+              isAdvanced={isAdvanced}
+              blockLabel={labeled?.blockLabel ?? null}
+              blockSlotLabel={labeled?.blockSlotLabel ?? null}
+              focusedSetId={focusedSetId}
+              canMergeWithNext={index < exercises.length - 1}
+              canMoveDown={index < exercises.length - 1}
+              ghostInfo={ghostMap[item.exerciseId] ?? null}
+              onMergeWithNext={handleMergeWithNext}
+              onRemoveFromBlock={handleRemoveFromBlock}
+              onToggleSkip={handleToggleSkip}
+              onMoveUp={(exIdx) => handleMoveExercise(exIdx, -1)}
+              onMoveDown={(exIdx) => handleMoveExercise(exIdx, 1)}
+              onToggleAutoAdvance={handleToggleAutoAdvance}
+              onAdjustRoundRest={(blockId, delta) =>
+                handleAdjustBlockRest(blockId, 'roundRestSeconds', delta)
+              }
+              onAdjustIntraRest={(blockId, delta) =>
+                handleAdjustBlockRest(blockId, 'intraBlockRestSeconds', delta)
+              }
+              onOpenPlateCalculator={(exIdx, suggestedWeightKg) => {
+                const targetEx = exercises[exIdx];
+                const firstWorkingReps =
+                  targetEx?.sets.find((s) => s.setType !== 'WARMUP')?.repsCompleted ?? 8;
+                setPlateModalState({
+                  visible: true,
+                  exerciseIndex: exIdx,
+                  exerciseName: targetEx?.exerciseName ?? 'Bilanciere',
+                  targetWeightKg: suggestedWeightKg ?? 60,
+                  workingReps: firstWorkingReps,
+                });
+              }}
+              onOpenProgression={(exIdx) => {
+                const targetEx = exercises[exIdx];
+                if (!targetEx) return;
+                setProgressionModalState({
+                  visible: true,
+                  exerciseId: targetEx.exerciseId,
+                  exerciseName: targetEx.exerciseName,
+                  repsTarget: targetEx.repsTarget ?? null,
+                });
+              }}
+              onApplyOverload={handleApplyOverload}
+              onPrefillGhost={handlePrefillGhost}
+              onToggleSet={handleToggleSet}
+              onUpdateWeight={handleUpdateWeight}
+              onUpdateReps={handleUpdateReps}
+              onUpdateSetType={handleUpdateSetType}
+              onUpdateRpe={handleUpdateRpe}
+              onAddSet={handleAddSet}
+            />
+          );
+          if (isFirstInBlock && labeled?.blockLabel) {
+            return <View testID={`superset-block-${labeled.blockLabel}`}>{card}</View>;
+          }
+          return card;
+        }}
         ListFooterComponent={
           <View style={styles.footerArea}>
             <TouchableOpacity
@@ -1086,6 +1289,7 @@ export default function WorkoutScreen() {
             </View>
 
             <TouchableOpacity
+              testID="workout-finish-btn"
               style={styles.btnFinish}
               onPress={handleFinishWorkout}
               activeOpacity={0.85}
@@ -1102,6 +1306,8 @@ export default function WorkoutScreen() {
         formattedTime={formattedTime}
         progress={progress}
         secondsRemaining={secondsRemaining}
+        restKind={restKind}
+        contextLabel={contextLabel}
         onAddSeconds={addSeconds}
         onSubtractSeconds={subtractSeconds}
         onSkip={cancelTimer}
@@ -1280,6 +1486,12 @@ export default function WorkoutScreen() {
           </View>
         </View>
       </Modal>
+
+      <MuscleVolumeHeatmapModal
+        visible={isHeatmapOpen}
+        onClose={() => setIsHeatmapOpen(false)}
+        plans={plans.map((p) => ({ id: p.id, name: p.name }))}
+      />
 
       <PlateCalculatorModal
         visible={plateModalState.visible}

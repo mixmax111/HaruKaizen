@@ -19,8 +19,11 @@ export class ExercisesController {
   }
 
   @Get()
-  findAll(@Query('category') category?: string) {
-    return this.exercisesService.findAll(category);
+  findAll(
+    @Query('category') category?: string,
+    @Query('primaryMuscleGroup') primaryMuscleGroup?: string,
+  ) {
+    return this.exercisesService.findAll(category, primaryMuscleGroup);
   }
 
   @Get(':id')

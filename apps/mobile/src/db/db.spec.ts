@@ -5,7 +5,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
 import { getTestAsyncStorageMap, resetTestStorage } from '../../test/setup';
-import { ExperienceMode } from '@harukaizen/shared';
+import {
+  AnatomicalMuscleGroup,
+  ExperienceMode,
+  MuscleVolumeStatus,
+} from '@harukaizen/shared';
 import {
   CORE_TABLE_NAMES,
   CURRENT_DB_VERSION,
@@ -16,7 +20,12 @@ import {
   SEED_MEAL_SLOTS,
   applyPragmas,
   buildSeedExerciseId,
+  createExercise,
+  deleteMuscleVolumeThreshold,
   findFoodByBarcode,
+  getExerciseById,
+  getLocalMuscleVolumeHeatmap,
+  getResolvedMuscleVolumeThresholds,
   getSettings,
   getSyncState,
   getUserVersion,
@@ -24,7 +33,10 @@ import {
   listExercises,
   listFoods,
   listMealSlots,
+  listMuscleVolumeThresholds,
   listPendingOutboxMutations,
+  listUnsyncedMuscleThresholds,
+  markMuscleThresholdSynced,
   migrateLegacyAsyncStorage,
   resetDatabaseForTests,
   runMigrations,
@@ -34,7 +46,10 @@ import {
   seedDatabase,
   setExperienceMode,
   softDeleteFoodItem,
+  updateExercise,
   upsertFoodItem,
+  upsertMuscleThresholdFromServer,
+  upsertMuscleVolumeThreshold,
   upsertSettingsFromServer,
 } from './index';
 import { setAppMode, updateLocalSettings } from './repositories/settingsRepository';
@@ -64,7 +79,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('applies WAL, foreign_keys = ON, busy_timeout = 5000, user_version = 5 and creates all 21 core tables + FTS5 tables', async () => {
+  it('applies WAL, foreign_keys = ON, busy_timeout = 5000, user_version = 6 and creates all 22 core tables + FTS5 tables', async () => {
     await initializeDatabase(adapter, { skipLegacyMigration: true });
 
     const journalMode = adapter.getFirstSync<{ journal_mode: string }>('PRAGMA journal_mode;');
@@ -74,12 +89,13 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(journalMode?.journal_mode).toBe('wal');
     expect(foreignKeys?.foreign_keys).toBe(1);
     expect(busyTimeout?.timeout).toBe(5000);
-    expect(CURRENT_DB_VERSION).toBe(5);
-    expect(CORE_TABLE_NAMES).toHaveLength(21);
+    expect(CURRENT_DB_VERSION).toBe(6);
+    expect(CORE_TABLE_NAMES).toHaveLength(22);
     expect(CORE_TABLE_NAMES).toContain('local_favorite_foods');
     expect(CORE_TABLE_NAMES).toContain('local_adaptive_check_ins');
     expect(CORE_TABLE_NAMES).toContain('local_hydration_logs');
-    expect(getUserVersion(adapter)).toBe(5);
+    expect(CORE_TABLE_NAMES).toContain('local_muscle_volume_thresholds');
+    expect(getUserVersion(adapter)).toBe(6);
 
     const tables = adapter
       .getAllSync<{ name: string }>(
@@ -109,6 +125,32 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       .getAllSync<{ name: string }>(`PRAGMA table_info(local_nutrition_logs);`)
       .map((c) => c.name);
     expect(logCols).toContain('micronutrients_consumed_json');
+
+    const exerciseCols = adapter
+      .getAllSync<{ name: string }>(`PRAGMA table_info(local_exercises);`)
+      .map((c) => c.name);
+    expect(exerciseCols).toContain('primary_muscle_group');
+    expect(exerciseCols).toContain('secondary_muscle_groups_json');
+    expect(exerciseCols).toContain('is_unilateral');
+
+    const dayExCols = adapter
+      .getAllSync<{ name: string }>(`PRAGMA table_info(local_workout_day_exercises);`)
+      .map((c) => c.name);
+    expect(dayExCols).toContain('block_id');
+    expect(dayExCols).toContain('block_type');
+    expect(dayExCols).toContain('block_position');
+    expect(dayExCols).toContain('round_rest_seconds');
+    expect(dayExCols).toContain('intra_block_rest_seconds');
+
+    const logExCols = adapter
+      .getAllSync<{ name: string }>(`PRAGMA table_info(local_workout_log_exercises);`)
+      .map((c) => c.name);
+    expect(logExCols).toContain('order_index');
+    expect(logExCols).toContain('block_id');
+    expect(logExCols).toContain('block_type');
+    expect(logExCols).toContain('block_position');
+    expect(logExCols).toContain('round_rest_seconds');
+    expect(logExCols).toContain('intra_block_rest_seconds');
   });
 
   it('enforces ON DELETE CASCADE across recipe ingredients, workout plan hierarchy, and workout log hierarchy', () => {
@@ -1100,7 +1142,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     }
   });
 
-  it('upgrades a real v1 database non-destructively to v4 while preserving existing user rows', () => {
+  it('upgrades a real v1 database non-destructively to v6 while preserving existing user rows', () => {
     applyPragmas(adapter);
     runMigrations(adapter);
     seedDatabase(adapter);
@@ -1128,6 +1170,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     );
 
     // Simulate pre-v2 / v1 database schema state before running migration
+    adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_favorite_foods;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_adaptive_check_ins;`);
@@ -1144,7 +1187,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(getUserVersion(adapter)).toBe(1);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(5);
+    expect(getUserVersion(adapter)).toBe(6);
 
     const tables = adapter
       .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
@@ -1173,7 +1216,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(preservedMeas?.weight_kg).toBe(78.4);
   });
 
-  it('upgrades a real v2 database non-destructively to v5 while preserving existing user rows', () => {
+  it('upgrades a real v2 database non-destructively to v6 while preserving existing user rows', () => {
     applyPragmas(adapter);
     runMigrations(adapter);
     seedDatabase(adapter);
@@ -1201,7 +1244,8 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       [now, now],
     );
 
-    // Simulate v2 schema right before v3->v5 migration runs
+    // Simulate v2 schema right before v3->v6 migration runs
+    adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_favorite_foods;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_adaptive_check_ins;`);
@@ -1214,7 +1258,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(getUserVersion(adapter)).toBe(2);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(5);
+    expect(getUserVersion(adapter)).toBe(6);
 
     const tables = adapter
       .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
@@ -1222,6 +1266,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(tables).toContain('local_favorite_foods');
     expect(tables).toContain('local_adaptive_check_ins');
     expect(tables).toContain('local_hydration_logs');
+    expect(tables).toContain('local_muscle_volume_thresholds');
 
     const preservedSettings = getSettings(adapter);
     expect(preservedSettings.appMode).toBe('STANDALONE');
@@ -1252,7 +1297,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     ).toBe(77.9);
   });
 
-  it('upgrades a real v3 database non-destructively to v5 while preserving v3 rows and adding Sprint 5/7 schema', () => {
+  it('upgrades a real v3 database non-destructively to v6 while preserving v3 rows and adding Sprint 5/7/8 schema', () => {
     applyPragmas(adapter);
     runMigrations(adapter);
     seedDatabase(adapter);
@@ -1286,7 +1331,8 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       [now, now],
     );
 
-    // Simulate v3 schema right before v4->v5 migration runs
+    // Simulate v3 schema right before v4->v6 migration runs
+    adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
     adapter.runSync(`DROP TABLE IF EXISTS local_hydration_logs;`);
     adapter.runSync(`ALTER TABLE local_food_items DROP COLUMN micronutrients_json;`);
     adapter.runSync(`ALTER TABLE local_nutrition_logs DROP COLUMN micronutrients_consumed_json;`);
@@ -1296,12 +1342,13 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(getUserVersion(adapter)).toBe(3);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(5);
+    expect(getUserVersion(adapter)).toBe(6);
 
     const tables = adapter
       .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table';`)
       .map((r) => r.name);
     expect(tables).toContain('local_hydration_logs');
+    expect(tables).toContain('local_muscle_volume_thresholds');
 
     const preservedSettings = getSettings(adapter);
     expect(preservedSettings.appMode).toBe('CLOUD_PAIRED');
@@ -1321,7 +1368,7 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     ).toBe(170);
   });
 
-  it('upgrades a real v4 database non-destructively to v5 preserving workout rows and adding gym_plate_preferences_json + progression indexes', () => {
+  it('upgrades a real v4 database non-destructively to v6 preserving workout rows and adding gym_plate_preferences_json + progression + v6 indexes', () => {
     applyPragmas(adapter);
     runMigrations(adapter);
     seedDatabase(adapter);
@@ -1334,16 +1381,20 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
       [now, now, now, now],
     );
 
-    // Roll back v5 additions to simulate v4 DB
+    // Roll back v5/v6 additions to simulate v4 DB
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_logs_history;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_log_ex_lookup;`);
     adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_log_sets_order;`);
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_day_exercises_block;`);
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_log_exercises_order;`);
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_muscle_volume_thresholds_deleted;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
     adapter.runSync(`ALTER TABLE local_settings DROP COLUMN gym_plate_preferences_json;`);
     adapter.runSync(`PRAGMA user_version = 4;`);
     expect(getUserVersion(adapter)).toBe(4);
 
     runMigrations(adapter);
-    expect(getUserVersion(adapter)).toBe(5);
+    expect(getUserVersion(adapter)).toBe(6);
 
     const settingsColumns = adapter
       .getAllSync<{ name: string }>(`PRAGMA table_info(local_settings);`)
@@ -1356,6 +1407,9 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
     expect(indexNames).toContain('idx_local_workout_logs_history');
     expect(indexNames).toContain('idx_local_workout_log_ex_lookup');
     expect(indexNames).toContain('idx_local_workout_log_sets_order');
+    expect(indexNames).toContain('idx_local_workout_day_exercises_block');
+    expect(indexNames).toContain('idx_local_workout_log_exercises_order');
+    expect(indexNames).toContain('idx_local_muscle_volume_thresholds_deleted');
 
     expect(getSettings(adapter).dailyWaterTargetMl).toBe(3100);
     expect(
@@ -1363,6 +1417,452 @@ describe('Mobile SQLite Core, FTS5, Seed & Legacy Migration', () => {
         `SELECT day_name_snapshot FROM local_workout_logs WHERE id = 'v4-wlog-1';`,
       )?.day_name_snapshot,
     ).toBe('Push V4');
+  });
+
+  it('upgrades a real v5 database non-destructively to v6 preserving workout data, backfilling seeded muscles, and enabling local_muscle_volume_thresholds', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+
+    const now = '2026-12-20T10:00:00.000Z';
+    adapter.runSync(
+      `INSERT INTO local_workout_plans (id, client_side_id, name, is_active, created_at, updated_at)
+       VALUES ('v5-plan-1', 'v5-plan-csid', 'Upper Lower V5', 1, ?, ?);`,
+      [now, now],
+    );
+    adapter.runSync(
+      `INSERT INTO local_workout_days (id, workout_plan_id, name, order_index)
+       VALUES ('v5-day-1', 'v5-plan-1', 'Upper A', 1);`,
+    );
+    adapter.runSync(
+      `INSERT INTO local_workout_day_exercises (id, workout_day_id, exercise_id, order_index, sets, reps_target, rest_seconds, notes)
+       VALUES ('v5-wde-1', 'v5-day-1', 'seed-panca-piana-con-bilanciere', 1, 4, '6-8', 120, 'Focus fermo al petto');`,
+    );
+    adapter.runSync(
+      `INSERT INTO local_workout_logs (id, client_side_id, plan_id, date, day_name_snapshot, finished_at, sync_status, created_at, updated_at)
+       VALUES ('v5-wlog-1', 'v5-wlog-csid', 'v5-plan-1', '2026-12-20', 'Upper A', ?, 'SYNCED', ?, ?);`,
+      [now, now, now],
+    );
+    adapter.runSync(
+      `INSERT INTO local_workout_log_exercises (id, workout_log_id, exercise_id, exercise_name_snapshot, notes, is_extra_exercise, is_skipped)
+       VALUES ('v5-wle-1', 'v5-wlog-1', 'seed-panca-piana-con-bilanciere', 'Panca Piana con Bilanciere', 'Clean sets', 0, 0);`,
+    );
+    adapter.runSync(
+      `INSERT INTO local_workout_log_sets (id, client_side_id, workout_log_exercise_id, order_index, set_order, set_type, reps_completed, weight_kg, rpe)
+       VALUES ('v5-wls-1', 'v5-wls-csid', 'v5-wle-1', 1, 1, 'WORKING', 8, 90, 8.5);`,
+    );
+
+    // Roll back v6 schema elements to simulate an authentic v5 database before upgrade
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_day_exercises_block;`);
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_workout_log_exercises_order;`);
+    adapter.runSync(`DROP INDEX IF EXISTS idx_local_muscle_volume_thresholds_deleted;`);
+    adapter.runSync(`DROP TABLE IF EXISTS local_muscle_volume_thresholds;`);
+
+    adapter.runSync(`ALTER TABLE local_workout_day_exercises DROP COLUMN block_id;`);
+    adapter.runSync(`ALTER TABLE local_workout_day_exercises DROP COLUMN block_type;`);
+    adapter.runSync(`ALTER TABLE local_workout_day_exercises DROP COLUMN block_position;`);
+    adapter.runSync(`ALTER TABLE local_workout_day_exercises DROP COLUMN round_rest_seconds;`);
+    adapter.runSync(`ALTER TABLE local_workout_day_exercises DROP COLUMN intra_block_rest_seconds;`);
+
+    adapter.runSync(`ALTER TABLE local_workout_log_exercises DROP COLUMN order_index;`);
+    adapter.runSync(`ALTER TABLE local_workout_log_exercises DROP COLUMN block_id;`);
+    adapter.runSync(`ALTER TABLE local_workout_log_exercises DROP COLUMN block_type;`);
+    adapter.runSync(`ALTER TABLE local_workout_log_exercises DROP COLUMN block_position;`);
+    adapter.runSync(`ALTER TABLE local_workout_log_exercises DROP COLUMN round_rest_seconds;`);
+    adapter.runSync(`ALTER TABLE local_workout_log_exercises DROP COLUMN intra_block_rest_seconds;`);
+
+    adapter.runSync(`ALTER TABLE local_exercises DROP COLUMN primary_muscle_group;`);
+    adapter.runSync(`ALTER TABLE local_exercises DROP COLUMN secondary_muscle_groups_json;`);
+    adapter.runSync(`ALTER TABLE local_exercises DROP COLUMN is_unilateral;`);
+
+    adapter.runSync(`PRAGMA user_version = 5;`);
+    expect(getUserVersion(adapter)).toBe(5);
+
+    // Run v5 -> v6 non-destructive upgrade
+    const upgradedVersion = runMigrations(adapter);
+    expect(upgradedVersion).toBe(6);
+    expect(getUserVersion(adapter)).toBe(6);
+
+    // Existing v5 rows survived intact with expected defaults
+    const planRow = adapter.getFirstSync<{ name: string }>(
+      `SELECT name FROM local_workout_plans WHERE id = 'v5-plan-1';`,
+    );
+    expect(planRow?.name).toBe('Upper Lower V5');
+
+    const dayExRow = adapter.getFirstSync<{
+      sets: number;
+      reps_target: string;
+      block_id: string | null;
+      block_type: string;
+      block_position: number | null;
+    }>(
+      `SELECT sets, reps_target, block_id, block_type, block_position
+       FROM local_workout_day_exercises
+       WHERE id = 'v5-wde-1';`,
+    );
+    expect(dayExRow).toEqual({
+      sets: 4,
+      reps_target: '6-8',
+      block_id: null,
+      block_type: 'STRAIGHT',
+      block_position: null,
+    });
+
+    const logExRow = adapter.getFirstSync<{
+      exercise_name_snapshot: string;
+      order_index: number;
+      block_id: string | null;
+      block_type: string;
+    }>(
+      `SELECT exercise_name_snapshot, order_index, block_id, block_type
+       FROM local_workout_log_exercises
+       WHERE id = 'v5-wle-1';`,
+    );
+    expect(logExRow).toEqual({
+      exercise_name_snapshot: 'Panca Piana con Bilanciere',
+      order_index: 1,
+      block_id: null,
+      block_type: 'STRAIGHT',
+    });
+
+    const setRow = adapter.getFirstSync<{ weight_kg: number; reps_completed: number }>(
+      `SELECT weight_kg, reps_completed FROM local_workout_log_sets WHERE id = 'v5-wls-1';`,
+    );
+    expect(setRow).toEqual({ weight_kg: 90, reps_completed: 8 });
+
+    // Existing v5 seeded exercises were deterministically backfilled
+    const bench = getExerciseById('seed-panca-piana-con-bilanciere', adapter);
+    expect(bench?.primaryMuscleGroup).toBe(AnatomicalMuscleGroup.CHEST);
+    expect(bench?.secondaryMuscleGroups).toEqual([
+      AnatomicalMuscleGroup.FRONT_DELT,
+      AnatomicalMuscleGroup.TRICEPS,
+    ]);
+    expect(bench?.isUnilateral).toBe(false);
+
+    const singleArmRow = getExerciseById('seed-rematore-con-manubrio-singolo', adapter);
+    expect(singleArmRow?.primaryMuscleGroup).toBe(AnatomicalMuscleGroup.LATS);
+    expect(singleArmRow?.isUnilateral).toBe(true);
+
+    const treadmill = getExerciseById('seed-corsa-su-tapis-roulant', adapter);
+    expect(treadmill?.primaryMuscleGroup).toBeNull();
+    expect(treadmill?.secondaryMuscleGroups).toEqual([]);
+
+    // All 54 non-cardio seeded exercises have valid primary_muscle_group
+    const nonCardioMissing = adapter.getFirstSync<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM local_exercises
+       WHERE id LIKE 'seed-%' AND category != 'CARDIO' AND primary_muscle_group IS NULL;`,
+    );
+    expect(nonCardioMissing?.cnt).toBe(0);
+
+    // local_muscle_volume_thresholds works and new indexes exist
+    const indexNames = adapter
+      .getAllSync<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'index';`)
+      .map((r) => r.name);
+    expect(indexNames).toContain('idx_local_workout_day_exercises_block');
+    expect(indexNames).toContain('idx_local_workout_log_exercises_order');
+    expect(indexNames).toContain('idx_local_muscle_volume_thresholds_deleted');
+
+    const savedThreshold = upsertMuscleVolumeThreshold(
+      { muscleGroup: AnatomicalMuscleGroup.CHEST, mev: 10, mavMin: 14, mavMax: 20, mrv: 24 },
+      adapter,
+    );
+    expect(savedThreshold.muscleGroup).toBe(AnatomicalMuscleGroup.CHEST);
+    expect(savedThreshold.mev).toBe(10);
+  });
+
+  it('supports exerciseRepository anatomical CRUD with fallback resolution and secondary deduplication', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+
+    // Custom exercise without explicit anatomical fields falls back deterministically
+    const createdAuto = createExercise(
+      {
+        name: 'Curl Manubri Inclinata',
+        category: 'ARMS',
+        equipment: 'DUMBBELL',
+      },
+      adapter,
+    );
+    expect(createdAuto.primaryMuscleGroup).toBe(AnatomicalMuscleGroup.BICEPS);
+    expect(createdAuto.secondaryMuscleGroups).toEqual([]);
+    expect(createdAuto.isUnilateral).toBe(false);
+
+    // Explicit anatomical fields deduplicate secondaries and strip primary
+    const createdExplicit = createExercise(
+      {
+        name: 'Spinte Manubri Unilaterali',
+        category: 'CHEST',
+        primaryMuscleGroup: AnatomicalMuscleGroup.CHEST,
+        secondaryMuscleGroups: [
+          AnatomicalMuscleGroup.CHEST,
+          AnatomicalMuscleGroup.TRICEPS,
+          AnatomicalMuscleGroup.TRICEPS,
+          AnatomicalMuscleGroup.FRONT_DELT,
+        ],
+        isUnilateral: true,
+      },
+      adapter,
+    );
+    expect(createdExplicit.primaryMuscleGroup).toBe(AnatomicalMuscleGroup.CHEST);
+    expect(createdExplicit.secondaryMuscleGroups).toEqual([
+      AnatomicalMuscleGroup.TRICEPS,
+      AnatomicalMuscleGroup.FRONT_DELT,
+    ]);
+    expect(createdExplicit.isUnilateral).toBe(true);
+
+    // Filter listExercises by primaryMuscleGroup
+    const chestExercises = listExercises(undefined, adapter, AnatomicalMuscleGroup.CHEST);
+    expect(chestExercises.some((e) => e.id === createdExplicit.id)).toBe(true);
+    expect(chestExercises.every((e) => e.primaryMuscleGroup === AnatomicalMuscleGroup.CHEST)).toBe(
+      true,
+    );
+
+    const updated = updateExercise(
+      createdExplicit.id,
+      {
+        primaryMuscleGroup: AnatomicalMuscleGroup.FRONT_DELT,
+        secondaryMuscleGroups: [
+          AnatomicalMuscleGroup.FRONT_DELT,
+          AnatomicalMuscleGroup.TRICEPS,
+        ],
+      },
+      adapter,
+    );
+    expect(updated?.primaryMuscleGroup).toBe(AnatomicalMuscleGroup.FRONT_DELT);
+    expect(updated?.secondaryMuscleGroups).toEqual([AnatomicalMuscleGroup.TRICEPS]);
+  });
+
+  it('validates muscleVolumeRepository thresholds, resolves 3-tier fallbacks with soft-delete, and computes offline heatmap', () => {
+    applyPragmas(adapter);
+    runMigrations(adapter);
+    seedDatabase(adapter);
+
+    // 1. Validation rejects invalid 0 <= mev <= mavMin <= mavMax <= mrv orderings
+    expect(() =>
+      upsertMuscleVolumeThreshold(
+        { muscleGroup: AnatomicalMuscleGroup.CHEST, mev: -1, mavMin: 12, mavMax: 18, mrv: 22 },
+        adapter,
+      ),
+    ).toThrow(/MEV/);
+    expect(() =>
+      upsertMuscleVolumeThreshold(
+        { muscleGroup: AnatomicalMuscleGroup.CHEST, mev: 14, mavMin: 12, mavMax: 18, mrv: 22 },
+        adapter,
+      ),
+    ).toThrow(/MEV/);
+    expect(() =>
+      upsertMuscleVolumeThreshold(
+        { muscleGroup: AnatomicalMuscleGroup.CHEST, mev: 8, mavMin: 20, mavMax: 18, mrv: 22 },
+        adapter,
+      ),
+    ).toThrow(/MAV/);
+    expect(() =>
+      upsertMuscleVolumeThreshold(
+        { muscleGroup: AnatomicalMuscleGroup.CHEST, mev: 8, mavMin: 12, mavMax: 24, mrv: 22 },
+        adapter,
+      ),
+    ).toThrow(/MRV/);
+    // Partial override conflicting with inherited default mavMin (12) is also rejected
+    expect(() =>
+      upsertMuscleVolumeThreshold(
+        { muscleGroup: AnatomicalMuscleGroup.CHEST, mev: 15 },
+        adapter,
+      ),
+    ).toThrow(/MEV/);
+
+    // 2. 3-tier fallback resolution: mesocycle -> user -> system default
+    const userOverride = upsertMuscleVolumeThreshold(
+      {
+        muscleGroup: AnatomicalMuscleGroup.CHEST,
+        mev: 10,
+        mavMin: 14,
+        mavMax: 20,
+        mrv: 24,
+      },
+      adapter,
+    );
+    expect(userOverride.clientSideId).toBeTruthy();
+    expect(userOverride.syncStatus).toBe('PENDING_SYNC');
+
+    const mesoOverride = upsertMuscleVolumeThreshold(
+      {
+        muscleGroup: AnatomicalMuscleGroup.CHEST,
+        mesocycleKey: 'meso-hypertrophy-1',
+        mev: 11,
+        mavMax: 21,
+      },
+      adapter,
+    );
+    expect(mesoOverride.mesocycleKey).toBe('meso-hypertrophy-1');
+
+    const resolvedMeso = getResolvedMuscleVolumeThresholds('meso-hypertrophy-1', adapter);
+    expect(resolvedMeso[AnatomicalMuscleGroup.CHEST].values).toEqual({
+      mev: 11, // from mesocycle
+      mavMin: 14, // inherited from user override
+      mavMax: 21, // from mesocycle
+      mrv: 24, // inherited from user override
+    });
+    expect(resolvedMeso[AnatomicalMuscleGroup.CHEST].source).toBe('MESOCYCLE');
+
+    // Soft-deleting mesocycle override falls back cleanly to user tier
+    const deletedMeso = deleteMuscleVolumeThreshold(
+      AnatomicalMuscleGroup.CHEST,
+      'meso-hypertrophy-1',
+      adapter,
+    );
+    expect(deletedMeso?.deletedAt).toBeTruthy();
+    expect(listMuscleVolumeThresholds('meso-hypertrophy-1', adapter)).toHaveLength(1);
+
+    const afterDeleteMeso = getResolvedMuscleVolumeThresholds('meso-hypertrophy-1', adapter);
+    expect(afterDeleteMeso[AnatomicalMuscleGroup.CHEST].values).toEqual({
+      mev: 10,
+      mavMin: 14,
+      mavMax: 20,
+      mrv: 24,
+    });
+    expect(afterDeleteMeso[AnatomicalMuscleGroup.CHEST].source).toBe('USER');
+
+    // Soft-deleting user override falls back cleanly to system default
+    deleteMuscleVolumeThreshold(AnatomicalMuscleGroup.CHEST, '', adapter);
+    const afterDeleteUser = getResolvedMuscleVolumeThresholds('', adapter);
+    expect(afterDeleteUser[AnatomicalMuscleGroup.CHEST].values).toEqual({
+      mev: 8,
+      mavMin: 12,
+      mavMax: 20,
+      mrv: 22,
+    });
+    expect(afterDeleteUser[AnatomicalMuscleGroup.CHEST].source).toBe('DEFAULT');
+
+    // Sync helpers work cleanly
+    const syncedOverride = upsertMuscleVolumeThreshold(
+      { muscleGroup: AnatomicalMuscleGroup.LATS, mev: 9, mavMin: 12, mavMax: 18, mrv: 24 },
+      adapter,
+    );
+    expect(listUnsyncedMuscleThresholds(adapter).some((t) => t.id === syncedOverride.id)).toBe(
+      true,
+    );
+    markMuscleThresholdSynced(syncedOverride.clientSideId!, 'srv-thresh-lats', adapter);
+    expect(listUnsyncedMuscleThresholds(adapter).some((t) => t.id === syncedOverride.id)).toBe(
+      false,
+    );
+
+    const serverPulled = upsertMuscleThresholdFromServer(
+      {
+        id: 'srv-thresh-quads',
+        clientSideId: 'cid-thresh-quads',
+        mesocycleKey: '',
+        muscleGroup: 'QUADS',
+        mev: 9,
+        mavMin: 13,
+        mavMax: 19,
+        mrv: 21,
+        updatedAt: '2026-12-25T10:00:00.000Z',
+      },
+      adapter,
+    );
+    expect(serverPulled?.serverId).toBe('srv-thresh-quads');
+    expect(
+      getResolvedMuscleVolumeThresholds('', adapter)[AnatomicalMuscleGroup.QUADS].values.mev,
+    ).toBe(9);
+
+    // 3. Offline Muscle Volume Heatmap: NO_DATA before completed sessions
+    const emptyHeatmap = getLocalMuscleVolumeHeatmap(
+      { fromIso: '2026-12-20', toIso: '2026-12-26' },
+      adapter,
+    );
+    expect(emptyHeatmap.periodStats.totalSessions).toBe(0);
+    expect(
+      emptyHeatmap.muscles.every((m) => m.status === MuscleVolumeStatus.NO_DATA),
+    ).toBe(true);
+
+    // Insert completed workout log inside window with Bench Press (3 WORKING + 2 WARMUP) + Single-arm Row (4 WORKING)
+    const createdAt = '2026-12-22T18:00:00.000Z';
+    adapter.runSync(
+      `INSERT INTO local_workout_logs (id, client_side_id, date, day_name_snapshot, finished_at, sync_status, created_at, updated_at)
+       VALUES ('hm-log-1', 'hm-log-1-cid', '2026-12-22', 'Upper Offline', ?, 'LOCAL_ONLY', ?, ?);`,
+      [createdAt, createdAt, createdAt],
+    );
+    // Unfinished log must be ignored
+    adapter.runSync(
+      `INSERT INTO local_workout_logs (id, client_side_id, date, day_name_snapshot, finished_at, sync_status, created_at, updated_at)
+       VALUES ('hm-log-unfinished', 'hm-log-unf-cid', '2026-12-22', 'Draft', NULL, 'LOCAL_ONLY', ?, ?);`,
+      [createdAt, createdAt],
+    );
+
+    adapter.runSync(
+      `INSERT INTO local_workout_log_exercises (id, workout_log_id, exercise_id, order_index, exercise_name_snapshot, is_skipped)
+       VALUES ('hm-ex-bench', 'hm-log-1', 'seed-panca-piana-con-bilanciere', 1, 'Panca Piana con Bilanciere', 0);`,
+    );
+    adapter.runSync(
+      `INSERT INTO local_workout_log_exercises (id, workout_log_id, exercise_id, order_index, exercise_name_snapshot, is_skipped)
+       VALUES ('hm-ex-row', 'hm-log-1', 'seed-rematore-con-manubrio-singolo', 2, 'Rematore con Manubrio Singolo', 0);`,
+    );
+    // Skipped exercise must be excluded
+    adapter.runSync(
+      `INSERT INTO local_workout_log_exercises (id, workout_log_id, exercise_id, order_index, exercise_name_snapshot, is_skipped)
+       VALUES ('hm-ex-skipped', 'hm-log-1', 'seed-curl-con-bilanciere-sagomato-ez', 3, 'Curl con Bilanciere Sagomato EZ', 1);`,
+    );
+    adapter.runSync(
+      `INSERT INTO local_workout_log_exercises (id, workout_log_id, exercise_id, order_index, exercise_name_snapshot, is_skipped)
+       VALUES ('hm-ex-draft', 'hm-log-unfinished', 'seed-squat-posteriore-con-bilanciere', 1, 'Squat Posteriore con Bilanciere', 0);`,
+    );
+
+    // 2 WARMUP sets + 3 WORKING sets for Bench Press
+    adapter.runSync(
+      `INSERT INTO local_workout_log_sets (id, workout_log_exercise_id, order_index, set_order, set_type, reps_completed, weight_kg)
+       VALUES
+       ('hm-s1', 'hm-ex-bench', 1, 1, 'WARMUP', 10, 40),
+       ('hm-s2', 'hm-ex-bench', 2, 2, 'WARMUP', 5, 60),
+       ('hm-s3', 'hm-ex-bench', 3, 3, 'WORKING', 8, 85),
+       ('hm-s4', 'hm-ex-bench', 4, 4, 'WORKING', 8, 85),
+       ('hm-s5', 'hm-ex-bench', 5, 5, 'DROPSET', 10, 70),
+       ('hm-s6', 'hm-ex-row', 1, 1, 'WORKING', 10, 32),
+       ('hm-s7', 'hm-ex-row', 2, 2, 'WORKING', 10, 32),
+       ('hm-s8', 'hm-ex-row', 3, 3, 'WORKING', 10, 32),
+       ('hm-s9', 'hm-ex-row', 4, 4, 'WORKING', 10, 32),
+       ('hm-s10', 'hm-ex-skipped', 1, 1, 'WORKING', 12, 30),
+       ('hm-s11', 'hm-ex-draft', 1, 1, 'WORKING', 5, 120);`,
+    );
+
+    const heatmap = getLocalMuscleVolumeHeatmap(
+      { fromIso: '2026-12-20', toIso: '2026-12-26' },
+      adapter,
+    );
+
+    expect(heatmap.periodStats.totalSessions).toBe(1);
+    expect(heatmap.periodStats.warmupSetsExcluded).toBe(2);
+    expect(heatmap.periodStats.totalValidWorkingSets).toBe(7);
+
+    const byMuscle = new Map(heatmap.muscles.map((m) => [m.muscleGroup, m]));
+    // Chest: 3 primary sets (2 warmups excluded), MEV=8 -> BELOW_MEV
+    expect(byMuscle.get(AnatomicalMuscleGroup.CHEST)?.primarySets).toBe(3);
+    expect(byMuscle.get(AnatomicalMuscleGroup.CHEST)?.secondarySets).toBe(0);
+    expect(byMuscle.get(AnatomicalMuscleGroup.CHEST)?.effectiveSets).toBe(3);
+    expect(byMuscle.get(AnatomicalMuscleGroup.CHEST)?.status).toBe(
+      MuscleVolumeStatus.BELOW_MEV,
+    );
+
+    // Front Delt & Triceps: 3 * 0.5 = 1.5 secondary sets
+    expect(byMuscle.get(AnatomicalMuscleGroup.FRONT_DELT)?.effectiveSets).toBe(1.5);
+    expect(byMuscle.get(AnatomicalMuscleGroup.TRICEPS)?.effectiveSets).toBe(1.5);
+
+    // Lats (unilateral single-arm row, 4 sets -> counted as 4, not doubled): 4.0 primary
+    expect(byMuscle.get(AnatomicalMuscleGroup.LATS)?.primarySets).toBe(4);
+    expect(byMuscle.get(AnatomicalMuscleGroup.LATS)?.effectiveSets).toBe(4);
+
+    // Upper Back, Rear Delt, Biceps: 4 * 0.5 = 2.0 secondary (skipped curl excluded!)
+    expect(byMuscle.get(AnatomicalMuscleGroup.UPPER_BACK)?.secondarySets).toBe(2);
+    expect(byMuscle.get(AnatomicalMuscleGroup.REAR_DELT)?.secondarySets).toBe(2);
+    expect(byMuscle.get(AnatomicalMuscleGroup.BICEPS)?.primarySets).toBe(0);
+    expect(byMuscle.get(AnatomicalMuscleGroup.BICEPS)?.secondarySets).toBe(2);
+
+    // Quads (from unfinished draft log): 0 sets, isZeroVolumeWithSessions = true
+    expect(byMuscle.get(AnatomicalMuscleGroup.QUADS)?.effectiveSets).toBe(0);
+    expect(byMuscle.get(AnatomicalMuscleGroup.QUADS)?.isZeroVolumeWithSessions).toBe(true);
+    expect(byMuscle.get(AnatomicalMuscleGroup.QUADS)?.status).toBe(
+      MuscleVolumeStatus.BELOW_MEV,
+    );
   });
 
   it('benchmarks FTS5 offline search over seeded CREA/INRAN foods under 5ms average latency', async () => {

@@ -132,6 +132,7 @@ export class UsersService {
       workoutPlans,
       workoutLogs,
       documents,
+      muscleVolumeThresholds,
     ] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: userId },
@@ -229,6 +230,10 @@ export class UsersService {
       this.prisma.userDocument.findMany({
         where: { userId, deletedAt: null },
       }),
+      this.prisma.muscleVolumeThreshold.findMany({
+        where: { userId, deletedAt: null },
+        orderBy: [{ mesocycleKey: 'asc' }, { muscleGroup: 'asc' }],
+      }),
     ]);
 
     return {
@@ -250,6 +255,7 @@ export class UsersService {
       workoutPlans,
       workoutLogs,
       documents,
+      muscleVolumeThresholds,
     };
   }
 
@@ -283,7 +289,7 @@ export class UsersService {
       });
       await tx.workoutLog.deleteMany({ where: { userId } });
 
-      // 5. WorkoutPlans, Days, Exercises
+      // 5. WorkoutPlans, Days, Exercises & MuscleVolumeThresholds
       await tx.workoutDayExercise.deleteMany({
         where: { workoutDay: { workoutPlan: { userId } } },
       });
@@ -291,6 +297,7 @@ export class UsersService {
         where: { workoutPlan: { userId } },
       });
       await tx.workoutPlan.deleteMany({ where: { userId } });
+      await tx.muscleVolumeThreshold.deleteMany({ where: { userId } });
 
       // 6. DietPlans, Days, Items
       await tx.dietDayItem.deleteMany({

@@ -499,4 +499,273 @@ describe('Live Workout Timer State Machine (packages/shared)', () => {
       expect(state.actualRestSeconds).toBe(15);
     });
   });
+
+  describe('Superset & Circuit Rest Kinds (INTRA_BLOCK, END_OF_ROUND, CANCEL_REST, RESET_ALL)', () => {
+    it('defaults restKind to STANDARD and restContextLabel to null when omitted', () => {
+      const initial = createInitialTimerState();
+      expect(initial.restKind).toBe('STANDARD');
+      expect(initial.restContextLabel).toBeNull();
+
+      const resting = timerMachineReducer(
+        initial,
+        { type: 'FINISH_SET', clientSideId: 'set-std', restSeconds: 60 },
+        baseTime,
+      );
+      expect(resting.status).toBe('REST');
+      expect(resting.restKind).toBe('STANDARD');
+      expect(resting.restContextLabel).toBeNull();
+    });
+
+    it('handles INTRA_BLOCK micro-pause start, skip, and natural completion', () => {
+      const initial = createInitialTimerState({ mode: 'ADVISORY' });
+
+      // Start intra-block micro-pause (15s)
+      const intra = timerMachineReducer(
+        initial,
+        {
+          type: 'START_REST',
+          clientSideId: 'a1-set-1',
+          restSeconds: 15,
+          restKind: 'INTRA_BLOCK',
+          restContextLabel: 'Transizione ad A2',
+        },
+        baseTime,
+      );
+      expect(intra.status).toBe('REST');
+      expect(intra.restKind).toBe('INTRA_BLOCK');
+      expect(intra.restContextLabel).toBe('Transizione ad A2');
+      expect(intra.secondsRemaining).toBe(15);
+
+      // Skip micro-pause resets restKind and clears restContextLabel
+      const skipped = timerMachineReducer(intra, { type: 'SKIP_REST' }, baseTime + 5000);
+      expect(skipped.status).toBe('NEXT_SET');
+      expect(skipped.restKind).toBe('STANDARD');
+      expect(skipped.restContextLabel).toBeNull();
+      expect(skipped.canStartNextSet).toBe(true);
+
+      // Start another INTRA_BLOCK micro-pause via FINISH_SET and let it complete naturally
+      const intra2 = timerMachineReducer(
+        skipped,
+        {
+          type: 'FINISH_SET',
+          clientSideId: 'a2-set-1',
+          restSeconds: 10,
+          restKind: 'INTRA_BLOCK',
+          restContextLabel: 'Transizione ad A3',
+        },
+        baseTime + 10000,
+      );
+      expect(intra2.restKind).toBe('INTRA_BLOCK');
+      expect(intra2.restContextLabel).toBe('Transizione ad A3');
+
+      const completed = timerMachineReducer(
+        intra2,
+        { type: 'TICK', nowMs: baseTime + 20000 },
+        baseTime + 20000,
+      );
+      expect(completed.status).toBe('NEXT_SET');
+      expect(completed.restKind).toBe('STANDARD');
+      expect(completed.restContextLabel).toBeNull();
+      expect(completed.targetEndTime).toBeNull();
+    });
+
+    it('handles END_OF_ROUND with context label across PAUSE/RESUME and completion', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      state = timerMachineReducer(
+        state,
+        {
+          type: 'FINISH_SET',
+          clientSideId: 'a2-round-1',
+          restSeconds: 90,
+          restKind: 'END_OF_ROUND',
+          restContextLabel: 'Recupero Giro 1 — Prossimo: A1',
+        },
+        baseTime,
+      );
+
+      expect(state.status).toBe('REST');
+      expect(state.restKind).toBe('END_OF_ROUND');
+      expect(state.restContextLabel).toBe('Recupero Giro 1 — Prossimo: A1');
+      expect(state.canStartNextSet).toBe(false);
+
+      // Pause & Resume preserves restKind and restContextLabel
+      state = timerMachineReducer(state, { type: 'PAUSE' }, baseTime + 10000);
+      expect(state.status).toBe('PAUSED');
+      expect(state.restKind).toBe('END_OF_ROUND');
+      expect(state.restContextLabel).toBe('Recupero Giro 1 — Prossimo: A1');
+
+      state = timerMachineReducer(state, { type: 'RESUME' }, baseTime + 25000);
+      expect(state.status).toBe('REST');
+      expect(state.restKind).toBe('END_OF_ROUND');
+      expect(state.restContextLabel).toBe('Recupero Giro 1 — Prossimo: A1');
+
+      // Natural expiry clears context label and resets restKind
+      state = timerMachineReducer(state, { type: 'TICK', nowMs: baseTime + 105000 }, baseTime + 105000);
+      expect(state.status).toBe('NEXT_SET');
+      expect(state.restKind).toBe('STANDARD');
+      expect(state.restContextLabel).toBeNull();
+      expect(state.canStartNextSet).toBe(true);
+    });
+
+    it('CANCEL_REST from REST and PAUSED returns to IDLE and preserves workout progress', () => {
+      let state = createInitialTimerState({
+        mode: 'FORCED',
+        currentExerciseIndex: 2,
+        currentSetIndex: 1,
+        actualRestSeconds: 75,
+      });
+
+      // Start END_OF_ROUND rest
+      state = timerMachineReducer(
+        state,
+        {
+          type: 'FINISH_SET',
+          clientSideId: 'a2-set-2',
+          restSeconds: 90,
+          restKind: 'END_OF_ROUND',
+          restContextLabel: 'Recupero Giro 2 — Prossimo: A1',
+        },
+        baseTime,
+      );
+      expect(state.status).toBe('REST');
+
+      // Undo while REST
+      const cancelledFromRest = timerMachineReducer(
+        state,
+        { type: 'CANCEL_REST', nowMs: baseTime + 5000 },
+        baseTime + 5000,
+      );
+      expect(cancelledFromRest.status).toBe('IDLE');
+      expect(cancelledFromRest.restKind).toBe('STANDARD');
+      expect(cancelledFromRest.restContextLabel).toBeNull();
+      expect(cancelledFromRest.targetEndTime).toBeNull();
+      expect(cancelledFromRest.secondsRemaining).toBe(0);
+      expect(cancelledFromRest.totalDurationSeconds).toBe(0);
+      expect(cancelledFromRest.restStartedAtMs).toBeNull();
+      expect(cancelledFromRest.pausedAtMs).toBeNull();
+      expect(cancelledFromRest.pausedAccumulatedMs).toBe(0);
+      expect(cancelledFromRest.canStartNextSet).toBe(true);
+      // Preserves workout progress
+      expect(cancelledFromRest.currentExerciseIndex).toBe(2);
+      expect(cancelledFromRest.currentSetIndex).toBe(1);
+      expect(cancelledFromRest.actualRestSeconds).toBe(75);
+      expect(cancelledFromRest.mode).toBe('FORCED');
+
+      // Start INTRA_BLOCK rest, pause, then CANCEL_REST from PAUSED
+      let pausedState = timerMachineReducer(
+        cancelledFromRest,
+        {
+          type: 'START_REST',
+          clientSideId: 'a1-set-3',
+          restSeconds: 20,
+          restKind: 'INTRA_BLOCK',
+          restContextLabel: 'Transizione ad A2',
+        },
+        baseTime + 10000,
+      );
+      pausedState = timerMachineReducer(pausedState, { type: 'PAUSE' }, baseTime + 15000);
+      expect(pausedState.status).toBe('PAUSED');
+
+      const cancelledFromPaused = timerMachineReducer(
+        pausedState,
+        { type: 'CANCEL_REST' },
+        baseTime + 20000,
+      );
+      expect(cancelledFromPaused.status).toBe('IDLE');
+      expect(cancelledFromPaused.previousStatus).toBeUndefined();
+      expect(cancelledFromPaused.restKind).toBe('STANDARD');
+      expect(cancelledFromPaused.restContextLabel).toBeNull();
+      expect(cancelledFromPaused.pausedAtMs).toBeNull();
+      expect(cancelledFromPaused.restStartedAtMs).toBeNull();
+      expect(cancelledFromPaused.currentExerciseIndex).toBe(2);
+      expect(cancelledFromPaused.currentSetIndex).toBe(1);
+
+      // CANCEL_REST from NEXT_SET (after timer completed) also resets to IDLE
+      let completedRest = timerMachineReducer(
+        cancelledFromPaused,
+        {
+          type: 'START_REST',
+          clientSideId: 'a1-set-4',
+          restSeconds: 10,
+          restKind: 'END_OF_ROUND',
+          restContextLabel: 'Recupero Giro 3 — Prossimo: A1',
+        },
+        baseTime + 21000,
+      );
+      completedRest = timerMachineReducer(
+        completedRest,
+        { type: 'TICK', nowMs: baseTime + 31000 },
+        baseTime + 31000,
+      );
+      expect(completedRest.status).toBe('NEXT_SET');
+      const cancelledFromCompleted = timerMachineReducer(
+        completedRest,
+        { type: 'CANCEL_REST', nowMs: baseTime + 32000 },
+        baseTime + 32000,
+      );
+      expect(cancelledFromCompleted.status).toBe('IDLE');
+      expect(cancelledFromCompleted.restKind).toBe('STANDARD');
+      expect(cancelledFromCompleted.restContextLabel).toBeNull();
+      expect(cancelledFromCompleted.currentExerciseIndex).toBe(2);
+      expect(cancelledFromCompleted.currentSetIndex).toBe(1);
+
+      // CANCEL_REST on IDLE is a no-op
+      const noop = timerMachineReducer(cancelledFromCompleted, { type: 'CANCEL_REST' }, baseTime + 35000);
+      expect(noop).toBe(cancelledFromCompleted);
+    });
+
+    it('RESET_ALL resets restKind, restContextLabel, and all progress back to IDLE', () => {
+      let state = createInitialTimerState({
+        mode: 'ADVISORY',
+        currentExerciseIndex: 3,
+        currentSetIndex: 2,
+      });
+      state = timerMachineReducer(
+        state,
+        {
+          type: 'START_REST',
+          clientSideId: 'b1-set-2',
+          restSeconds: 60,
+          restKind: 'END_OF_ROUND',
+          restContextLabel: 'Recupero Giro 2 — Prossimo: B1',
+        },
+        baseTime,
+      );
+
+      const reset = timerMachineReducer(state, { type: 'RESET_ALL' }, baseTime + 10000);
+      expect(reset.status).toBe('IDLE');
+      expect(reset.mode).toBe('ADVISORY');
+      expect(reset.restKind).toBe('STANDARD');
+      expect(reset.restContextLabel).toBeNull();
+      expect(reset.currentExerciseIndex).toBe(0);
+      expect(reset.currentSetIndex).toBe(0);
+      expect(reset.lastCompletedSetClientId).toBeNull();
+    });
+
+    it('preserves restKind and restContextLabel across JSON serialization/hydration round-trip', () => {
+      let state = createInitialTimerState({ mode: 'FORCED' });
+      state = timerMachineReducer(
+        state,
+        {
+          type: 'FINISH_SET',
+          clientSideId: 'c1-set-1',
+          restSeconds: 45,
+          restKind: 'END_OF_ROUND',
+          restContextLabel: 'Recupero Giro 1 — Prossimo: C1',
+        },
+        baseTime,
+      );
+
+      const restored: TimerMachineState = JSON.parse(JSON.stringify(state));
+      expect(restored).toEqual(state);
+      expect(restored.restKind).toBe('END_OF_ROUND');
+      expect(restored.restContextLabel).toBe('Recupero Giro 1 — Prossimo: C1');
+
+      const ticked = timerMachineReducer(restored, { type: 'TICK', nowMs: baseTime + 15000 }, baseTime + 15000);
+      expect(ticked.secondsRemaining).toBe(30);
+      expect(ticked.restKind).toBe('END_OF_ROUND');
+      expect(ticked.restContextLabel).toBe('Recupero Giro 1 — Prossimo: C1');
+    });
+  });
 });
+

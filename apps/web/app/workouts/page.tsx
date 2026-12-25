@@ -29,6 +29,7 @@ import {
   WorkoutPlanItem,
 } from '../../components/workouts/WorkoutPlanBuilderModal';
 import { ExerciseProgressionPanel } from '../../components/workouts/ExerciseProgressionPanel';
+import { MuscleVolumeHeatmapPanel } from '../../components/workouts/MuscleVolumeHeatmapPanel';
 
 interface WorkoutLogSummary {
   id: string;
@@ -610,6 +611,9 @@ export default function WorkoutsPage() {
             })}
           </div>
         )}
+
+        {/* Heatmap Volume Muscolare MEV / MAV / MRV */}
+        <MuscleVolumeHeatmapPanel plans={plans} />
 
         {/* Record Personali e Progressione Esercizi */}
         <ExerciseProgressionPanel />

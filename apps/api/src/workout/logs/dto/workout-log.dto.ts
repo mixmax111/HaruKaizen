@@ -10,11 +10,17 @@ import {
   IsBoolean,
   IsDateString,
   IsArray,
+  ArrayMinSize,
   ArrayMaxSize,
   IsObject,
+  IsEnum,
+  MaxLength,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { SetType } from '@prisma/client';
+import { WorkoutBlockType } from '@harukaizen/shared';
 
 export class StartWorkoutLogDto {
   @IsString()
@@ -24,6 +30,11 @@ export class StartWorkoutLogDto {
   @IsOptional()
   @IsString()
   planId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  workoutDayId?: string;
 
   @IsOptional()
   @IsDateString()
@@ -46,6 +57,100 @@ export class AddLogExerciseDto {
   @IsOptional()
   @IsBoolean()
   isExtraExercise?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  orderIndex?: number;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(100)
+  blockId?: string | null;
+
+  @IsOptional()
+  @IsEnum(WorkoutBlockType)
+  blockType?: WorkoutBlockType;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  blockPosition?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(600)
+  roundRestSeconds?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(300)
+  intraBlockRestSeconds?: number | null;
+}
+
+export class SkipLogExerciseDto {
+  @IsOptional()
+  @IsBoolean()
+  isSkipped?: boolean;
+}
+
+export class ReorderLogExerciseItemDto {
+  @IsString()
+  @IsNotEmpty()
+  id: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  orderIndex: number;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(100)
+  blockId?: string | null;
+
+  @IsOptional()
+  @IsEnum(WorkoutBlockType)
+  blockType?: WorkoutBlockType;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  blockPosition?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(600)
+  roundRestSeconds?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(300)
+  intraBlockRestSeconds?: number | null;
+}
+
+export class ReorderLogExercisesDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ReorderLogExerciseItemDto)
+  exercises: ReorderLogExerciseItemDto[];
 }
 
 export class UpdateLogExerciseNotesDto {

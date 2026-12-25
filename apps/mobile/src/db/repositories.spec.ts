@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MICRONUTRIENT_KEYS, MutationType } from '@harukaizen/shared';
+import {
+  AnatomicalMuscleGroup,
+  MICRONUTRIENT_KEYS,
+  MutationType,
+  WorkoutBlockType,
+} from '@harukaizen/shared';
 import { getTestFileSystemMap, resetTestStorage } from '../../test/setup';
 import { NodeSqliteAdapter } from '../../test/nodeSqliteAdapter';
 import { initializeDatabase, resetDatabaseForTests, type SQLiteExecutor } from './client';
@@ -51,9 +56,14 @@ import {
   getActiveWorkoutPlan,
   getExerciseGhostBatch,
   getExerciseHistoryAndProgression,
+  getWorkoutLogById,
+  getWorkoutPlanById,
   listExercisePersonalRecords,
   parsePrescribedWeightKg,
   setActiveWorkoutPlan,
+  updateWorkoutPlan,
+  upsertWorkoutLogFromServer,
+  upsertWorkoutPlanFromServer,
 } from './repositories/workoutRepository';
 
 describe('SQLite Standalone Repositories & Domain Calculations', () => {
@@ -938,4 +948,331 @@ describe('SQLite Standalone Repositories & Domain Calculations', () => {
     expect(benchRec?.bestWeightKg).toBe(85);
     expect(benchRec?.totalSessions).toBe(2);
   });
+
+  it('persists and hydrates Superset & Circuit blocks on plans and dissolves <2-exercise blocks to STRAIGHT', () => {
+    const plan = createWorkoutPlan(
+      {
+        name: 'Upper Supersets & Circuit',
+        isActive: true,
+        days: [
+          {
+            name: 'Day A',
+            orderIndex: 1,
+            exercises: [
+              {
+                exerciseId: 'seed-panca-piana-con-bilanciere',
+                exerciseName: 'Panca Piana con Bilanciere',
+                orderIndex: 1,
+                sets: 4,
+                repsTarget: '8',
+                restSeconds: 120,
+                blockId: 'blk-sup-1',
+                blockType: WorkoutBlockType.SUPERSET,
+                blockPosition: 1,
+                roundRestSeconds: 95,
+                intraBlockRestSeconds: 15,
+              },
+              {
+                exerciseId: 'seed-rematore-con-bilanciere',
+                exerciseName: 'Rematore con Bilanciere',
+                orderIndex: 2,
+                sets: 4,
+                repsTarget: '8',
+                restSeconds: 120,
+                blockId: 'blk-sup-1',
+                blockType: WorkoutBlockType.SUPERSET,
+                blockPosition: 2,
+                roundRestSeconds: 95,
+                intraBlockRestSeconds: 15,
+              },
+              {
+                exerciseId: 'seed-curl-con-bilanciere',
+                exerciseName: 'Curl con Bilanciere',
+                orderIndex: 3,
+                sets: 3,
+                repsTarget: '12',
+                restSeconds: 60,
+                // Orphan block (< 2 exercises) -> must dissolve automatically to STRAIGHT
+                blockId: 'blk-orphan',
+                blockType: WorkoutBlockType.SUPERSET,
+                blockPosition: 1,
+                roundRestSeconds: 75,
+                intraBlockRestSeconds: 10,
+              },
+            ],
+          },
+        ],
+      },
+      db,
+    );
+
+    const dayExs = plan.days[0].exercises;
+    expect(dayExs).toHaveLength(3);
+    expect(dayExs[0].blockId).toBe('blk-sup-1');
+    expect(dayExs[0].blockType).toBe(WorkoutBlockType.SUPERSET);
+    expect(dayExs[0].blockPosition).toBe(1);
+    expect(dayExs[0].roundRestSeconds).toBe(95);
+    expect(dayExs[0].intraBlockRestSeconds).toBe(15);
+    expect(dayExs[0].exercise.primaryMuscleGroup).toBe(AnatomicalMuscleGroup.CHEST);
+    expect(dayExs[0].exercise.secondaryMuscleGroups).toEqual(
+      expect.arrayContaining([AnatomicalMuscleGroup.TRICEPS, AnatomicalMuscleGroup.FRONT_DELT]),
+    );
+
+    expect(dayExs[1].blockId).toBe('blk-sup-1');
+    expect(dayExs[1].blockType).toBe(WorkoutBlockType.SUPERSET);
+    expect(dayExs[1].blockPosition).toBe(2);
+
+    // Orphan block dissolved cleanly
+    expect(dayExs[2].blockId).toBeNull();
+    expect(dayExs[2].blockType).toBe(WorkoutBlockType.STRAIGHT);
+    expect(dayExs[2].blockPosition).toBeNull();
+    expect(dayExs[2].roundRestSeconds).toBeNull();
+    expect(dayExs[2].intraBlockRestSeconds).toBeNull();
+
+    // Update plan into a 3-exercise CIRCUIT and dissolve another 1-member block
+    const updated = updateWorkoutPlan(
+      plan.id,
+      {
+        days: [
+          {
+            name: 'Day A Updated',
+            orderIndex: 1,
+            exercises: [
+              {
+                exerciseId: 'seed-panca-piana-con-bilanciere',
+                orderIndex: 1,
+                sets: 3,
+                repsTarget: '10',
+                blockId: 'blk-cir-1',
+                blockType: WorkoutBlockType.CIRCUIT,
+                blockPosition: 1,
+                roundRestSeconds: 120,
+                intraBlockRestSeconds: 20,
+              },
+              {
+                exerciseId: 'seed-rematore-con-bilanciere',
+                orderIndex: 2,
+                sets: 3,
+                repsTarget: '10',
+                blockId: 'blk-cir-1',
+                blockType: WorkoutBlockType.CIRCUIT,
+                blockPosition: 2,
+                roundRestSeconds: 120,
+                intraBlockRestSeconds: 20,
+              },
+              {
+                exerciseId: 'seed-alzate-laterali-con-manubri',
+                orderIndex: 3,
+                sets: 3,
+                repsTarget: '12',
+                blockId: 'blk-cir-1',
+                blockType: WorkoutBlockType.CIRCUIT,
+                blockPosition: 3,
+                roundRestSeconds: 120,
+                intraBlockRestSeconds: 20,
+              },
+              {
+                exerciseId: 'seed-plank',
+                orderIndex: 4,
+                sets: 3,
+                repsTarget: '45s',
+                blockId: 'blk-single',
+                blockType: WorkoutBlockType.CIRCUIT,
+                blockPosition: 1,
+                roundRestSeconds: 60,
+              },
+            ],
+          },
+        ],
+      },
+      db,
+    );
+
+    expect(updated?.days[0].exercises).toHaveLength(4);
+    expect(updated?.days[0].exercises[0].blockType).toBe(WorkoutBlockType.CIRCUIT);
+    expect(updated?.days[0].exercises[2].blockType).toBe(WorkoutBlockType.CIRCUIT);
+    expect(updated?.days[0].exercises[2].blockPosition).toBe(3);
+    expect(updated?.days[0].exercises[3].blockType).toBe(WorkoutBlockType.STRAIGHT);
+    expect(updated?.days[0].exercises[3].blockId).toBeNull();
+  });
+
+  it('persists workout log block columns, dissolves <2 blocks, and hydrates log exercises by order_index ASC', () => {
+    // Deliberately give orderIndex 1 a lexicographically LARGER id ('zzz-ex-1') than orderIndex 2 ('aaa-ex-2')
+    // to verify hydrateLog orders by le.order_index ASC, le.id ASC instead of le.id ASC.
+    const log = createWorkoutLog(
+      {
+        id: 'log-superset-order-test',
+        dayNameSnapshot: 'Circuit Test',
+        finishedAt: '2026-12-20T11:00:00.000Z',
+        exercises: [
+          {
+            id: 'aaa-ex-2',
+            exerciseId: 'seed-rematore-con-bilanciere',
+            exerciseNameSnapshot: 'Rematore con Bilanciere',
+            orderIndex: 2,
+            blockId: 'blk-log-1',
+            blockType: WorkoutBlockType.SUPERSET,
+            blockPosition: 2,
+            roundRestSeconds: 90,
+            intraBlockRestSeconds: 10,
+            sets: [{ orderIndex: 1, repsCompleted: 10, weightKg: 70 }],
+          },
+          {
+            id: 'zzz-ex-1',
+            exerciseId: 'seed-panca-piana-con-bilanciere',
+            exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+            orderIndex: 1,
+            blockId: 'blk-log-1',
+            blockType: WorkoutBlockType.SUPERSET,
+            blockPosition: 1,
+            roundRestSeconds: 90,
+            intraBlockRestSeconds: 10,
+            sets: [{ orderIndex: 1, repsCompleted: 10, weightKg: 80 }],
+          },
+          {
+            id: 'mmm-ex-3',
+            exerciseId: 'seed-curl-con-bilanciere',
+            exerciseNameSnapshot: 'Curl con Bilanciere',
+            orderIndex: 3,
+            blockId: 'blk-orphan-log',
+            blockType: WorkoutBlockType.CIRCUIT,
+            blockPosition: 1,
+            roundRestSeconds: 60,
+            sets: [{ orderIndex: 1, repsCompleted: 12, weightKg: 30 }],
+          },
+        ],
+      },
+      db,
+    );
+
+    expect(log.exercises.map((e) => e.id)).toEqual(['zzz-ex-1', 'aaa-ex-2', 'mmm-ex-3']);
+    expect(log.exercises.map((e) => e.orderIndex)).toEqual([1, 2, 3]);
+    expect(log.exercises[0].blockId).toBe('blk-log-1');
+    expect(log.exercises[0].blockType).toBe(WorkoutBlockType.SUPERSET);
+    expect(log.exercises[0].blockPosition).toBe(1);
+    expect(log.exercises[0].roundRestSeconds).toBe(90);
+    expect(log.exercises[0].intraBlockRestSeconds).toBe(10);
+    expect(log.exercises[0].primaryMuscleGroup).toBe(AnatomicalMuscleGroup.CHEST);
+
+    expect(log.exercises[1].blockId).toBe('blk-log-1');
+    expect(log.exercises[1].blockPosition).toBe(2);
+
+    // Orphan log exercise dissolved back to STRAIGHT
+    expect(log.exercises[2].blockId).toBeNull();
+    expect(log.exercises[2].blockType).toBe(WorkoutBlockType.STRAIGHT);
+    expect(log.exercises[2].blockPosition).toBeNull();
+  });
+
+  it('hydrates serverPlan.workoutDays (parity bug #2) and serverLog logExercises with block metadata & orderIndex', () => {
+    const hydratedPlan = upsertWorkoutPlanFromServer(
+      {
+        id: 'srv-plan-workoutdays-1',
+        name: 'Push Pull Server Parity',
+        isActive: true,
+        workoutDays: [
+          {
+            id: 'srv-day-1',
+            name: 'Giorno 1',
+            orderIndex: 1,
+            exercises: [
+              {
+                id: 'srv-de-1',
+                exerciseId: 'seed-panca-piana-con-bilanciere',
+                orderIndex: 1,
+                sets: 3,
+                repsTarget: '8-10',
+                restSeconds: 90,
+                blockId: 'srv-blk-a',
+                blockType: 'SUPERSET',
+                blockPosition: 1,
+                roundRestSeconds: 105,
+                intraBlockRestSeconds: 12,
+              },
+              {
+                id: 'srv-de-2',
+                exerciseId: 'seed-croci-con-manubri',
+                orderIndex: 2,
+                sets: 3,
+                repsTarget: '12',
+                restSeconds: 90,
+                blockId: 'srv-blk-a',
+                blockType: 'SUPERSET',
+                blockPosition: 2,
+                roundRestSeconds: 105,
+                intraBlockRestSeconds: 12,
+              },
+              {
+                id: 'srv-de-3',
+                exerciseId: 'seed-plank',
+                orderIndex: 3,
+                sets: 3,
+                repsTarget: '60s',
+                restSeconds: 60,
+                blockId: 'srv-blk-orphan',
+                blockType: 'SUPERSET',
+                blockPosition: 1,
+                roundRestSeconds: 60,
+              },
+            ],
+          },
+        ],
+      },
+      db,
+    );
+
+    expect(hydratedPlan).not.toBeNull();
+    const persistedPlan = getWorkoutPlanById('srv-plan-workoutdays-1', db);
+    expect(persistedPlan?.days).toHaveLength(1);
+    expect(persistedPlan?.days[0].exercises).toHaveLength(3);
+    expect(persistedPlan?.days[0].exercises[0].blockId).toBe('srv-blk-a');
+    expect(persistedPlan?.days[0].exercises[0].blockType).toBe(WorkoutBlockType.SUPERSET);
+    expect(persistedPlan?.days[0].exercises[0].roundRestSeconds).toBe(105);
+    expect(persistedPlan?.days[0].exercises[0].intraBlockRestSeconds).toBe(12);
+    expect(persistedPlan?.days[0].exercises[2].blockType).toBe(WorkoutBlockType.STRAIGHT);
+    expect(persistedPlan?.days[0].exercises[2].blockId).toBeNull();
+
+    const hydratedLog = upsertWorkoutLogFromServer(
+      {
+        id: 'srv-log-1',
+        date: '2026-12-21T10:00:00.000Z',
+        dayNameSnapshot: 'Giorno 1',
+        finishedAt: '2026-12-21T10:50:00.000Z',
+        logExercises: [
+          {
+            id: 'aaa-srv-le-2',
+            exerciseId: 'seed-croci-con-manubri',
+            exerciseNameSnapshot: 'Croci con Manubri',
+            orderIndex: 2,
+            blockId: 'srv-blk-a',
+            blockType: 'SUPERSET',
+            blockPosition: 2,
+            roundRestSeconds: 105,
+            intraBlockRestSeconds: 12,
+            logSets: [{ id: 'srv-set-2', orderIndex: 1, repsCompleted: 12, weightKg: 16 }],
+          },
+          {
+            id: 'zzz-srv-le-1',
+            exerciseId: 'seed-panca-piana-con-bilanciere',
+            exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+            orderIndex: 1,
+            blockId: 'srv-blk-a',
+            blockType: 'SUPERSET',
+            blockPosition: 1,
+            roundRestSeconds: 105,
+            intraBlockRestSeconds: 12,
+            logSets: [{ id: 'srv-set-1', orderIndex: 1, repsCompleted: 8, weightKg: 80 }],
+          },
+        ],
+      },
+      db,
+    );
+
+    expect(hydratedLog).not.toBeNull();
+    const persistedLog = getWorkoutLogById('srv-log-1', db);
+    expect(persistedLog?.exercises.map((e) => e.id)).toEqual(['zzz-srv-le-1', 'aaa-srv-le-2']);
+    expect(persistedLog?.exercises[0].blockType).toBe(WorkoutBlockType.SUPERSET);
+    expect(persistedLog?.exercises[0].roundRestSeconds).toBe(105);
+    expect(persistedLog?.exercises[1].blockPosition).toBe(2);
+  });
 });
+

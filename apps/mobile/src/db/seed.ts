@@ -1,4 +1,9 @@
-import { CREA_INRAN_FOODS, type MicronutrientMap } from '@harukaizen/shared';
+import {
+  CREA_INRAN_FOODS,
+  SEED_EXERCISE_MUSCLE_MAP,
+  resolveExerciseMuscles,
+  type MicronutrientMap,
+} from '@harukaizen/shared';
 import type { SQLiteExecutor } from './client';
 
 export interface SeedExerciseDefinition {
@@ -290,9 +295,13 @@ export function seedDatabase(db: SQLiteExecutor): {
       category: string;
       equipment: string | null;
       default_met_value: number;
+      primary_muscle_group: string | null;
+      secondary_muscle_groups_json: string | null;
+      is_unilateral: number;
       is_verified: number;
     }>(
-      `SELECT id, name, category, equipment, default_met_value, is_verified
+      `SELECT id, name, category, equipment, default_met_value,
+              primary_muscle_group, secondary_muscle_groups_json, is_unilateral, is_verified
        FROM local_exercises
        WHERE id LIKE 'seed-%'`,
     );
@@ -300,6 +309,15 @@ export function seedDatabase(db: SQLiteExecutor): {
 
     for (const ex of SEED_EXERCISES) {
       const id = buildSeedExerciseId(ex.name);
+      const muscleMapping =
+        SEED_EXERCISE_MUSCLE_MAP[id] ??
+        resolveExerciseMuscles({ id, name: ex.name, category: ex.category });
+      const primaryMuscleGroup = muscleMapping.primaryMuscleGroup;
+      const secondaryMuscleGroupsJson = JSON.stringify([
+        ...muscleMapping.secondaryMuscleGroups,
+      ]);
+      const isUnilateral = muscleMapping.isUnilateral ? 1 : 0;
+
       const existing = existingExById.get(id);
       if (
         existing &&
@@ -307,7 +325,10 @@ export function seedDatabase(db: SQLiteExecutor): {
         existing.name === ex.name &&
         existing.category === ex.category &&
         (existing.equipment ?? '') === (ex.equipment ?? '') &&
-        existing.default_met_value === ex.defaultMetValue
+        existing.default_met_value === ex.defaultMetValue &&
+        (existing.primary_muscle_group ?? null) === primaryMuscleGroup &&
+        (existing.secondary_muscle_groups_json ?? null) === secondaryMuscleGroupsJson &&
+        Number(existing.is_unilateral ?? 0) === isUnilateral
       ) {
         continue;
       }
@@ -315,23 +336,44 @@ export function seedDatabase(db: SQLiteExecutor): {
       db.runSync(
         `INSERT INTO local_exercises (
           id, client_side_id, server_id, name, category, equipment,
-          default_met_value, is_verified, sync_status, client_updated_at,
-          created_at, updated_at, deleted_at
-        ) VALUES (?, NULL, ?, ?, ?, ?, ?, 1, 'SYNCED', NULL, ?, ?, NULL)
+          default_met_value, primary_muscle_group, secondary_muscle_groups_json, is_unilateral,
+          is_verified, sync_status, client_updated_at, created_at, updated_at, deleted_at
+        ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'SYNCED', NULL, ?, ?, NULL)
         ON CONFLICT(id) DO UPDATE SET
           server_id = COALESCE(local_exercises.server_id, excluded.server_id),
           name = excluded.name,
           category = excluded.category,
           equipment = excluded.equipment,
           default_met_value = excluded.default_met_value,
+          primary_muscle_group = COALESCE(local_exercises.primary_muscle_group, excluded.primary_muscle_group),
+          secondary_muscle_groups_json = COALESCE(local_exercises.secondary_muscle_groups_json, excluded.secondary_muscle_groups_json),
+          is_unilateral = CASE
+            WHEN local_exercises.primary_muscle_group IS NULL AND local_exercises.secondary_muscle_groups_json IS NULL
+            THEN excluded.is_unilateral
+            ELSE local_exercises.is_unilateral
+          END,
           is_verified = 1,
           updated_at = excluded.updated_at
         WHERE local_exercises.is_verified = 0
            OR local_exercises.name != excluded.name
            OR local_exercises.category != excluded.category
            OR COALESCE(local_exercises.equipment, '') != COALESCE(excluded.equipment, '')
-           OR local_exercises.default_met_value != excluded.default_met_value`,
-        [id, id, ex.name, ex.category, ex.equipment, ex.defaultMetValue, now, now],
+           OR local_exercises.default_met_value != excluded.default_met_value
+           OR (local_exercises.primary_muscle_group IS NULL AND excluded.primary_muscle_group IS NOT NULL)
+           OR local_exercises.secondary_muscle_groups_json IS NULL`,
+        [
+          id,
+          id,
+          ex.name,
+          ex.category,
+          ex.equipment,
+          ex.defaultMetValue,
+          primaryMuscleGroup,
+          secondaryMuscleGroupsJson,
+          isUnilateral,
+          now,
+          now,
+        ],
       );
     }
 

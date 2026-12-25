@@ -1,6 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
+import type { RestTimerKind } from '@harukaizen/shared';
 import { hapticFeedback } from '../utils/haptics';
 import { scheduleRestTimerNotification, cancelRestTimerNotification } from '../services/notificationService';
+
+export interface StartRestTimerOptions {
+  restKind?: RestTimerKind;
+  contextLabel?: string | null;
+}
 
 export interface UseRestTimerReturn {
   secondsRemaining: number;
@@ -9,7 +16,9 @@ export interface UseRestTimerReturn {
   targetEndTime: number | null;
   totalDurationSeconds: number;
   formattedTime: string;
-  startTimer: (durationSeconds?: number, exerciseName?: string) => void;
+  restKind: RestTimerKind;
+  contextLabel: string | null;
+  startTimer: (durationSeconds?: number, exerciseName?: string, options?: StartRestTimerOptions) => void;
   addSeconds: (seconds: number) => void;
   subtractSeconds: (seconds: number) => void;
   cancelTimer: () => void;
@@ -19,6 +28,8 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
   const [targetEndTime, setTargetEndTime] = useState<number | null>(null);
   const [totalDurationSeconds, setTotalDurationSeconds] = useState<number>(defaultDurationSeconds);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(0);
+  const [restKind, setRestKind] = useState<RestTimerKind>('STANDARD');
+  const [contextLabel, setContextLabel] = useState<string | null>(null);
 
   const targetEndTimeRef = useRef<number | null>(null);
   const hasTriggeredFinish = useRef<boolean>(false);
@@ -53,17 +64,22 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
     }
   }, []);
 
-  const startTimer = useCallback((durationSeconds?: number, exerciseName?: string) => {
-    const duration = durationSeconds ?? defaultDurationSeconds;
-    const now = Date.now();
-    const end = now + duration * 1000;
-    hasTriggeredFinish.current = false;
-    targetEndTimeRef.current = end;
-    setTotalDurationSeconds(duration);
-    setTargetEndTime(end);
-    setSecondsRemaining(duration);
-    rescheduleNotification(duration, exerciseName);
-  }, [defaultDurationSeconds, rescheduleNotification]);
+  const startTimer = useCallback(
+    (durationSeconds?: number, exerciseName?: string, options?: StartRestTimerOptions) => {
+      const duration = durationSeconds ?? defaultDurationSeconds;
+      const now = Date.now();
+      const end = now + duration * 1000;
+      hasTriggeredFinish.current = false;
+      targetEndTimeRef.current = end;
+      setTotalDurationSeconds(duration);
+      setTargetEndTime(end);
+      setSecondsRemaining(duration);
+      setRestKind(options?.restKind ?? 'STANDARD');
+      setContextLabel(options?.contextLabel ?? null);
+      rescheduleNotification(duration, options?.contextLabel ?? exerciseName);
+    },
+    [defaultDurationSeconds, rescheduleNotification],
+  );
 
   const addSeconds = useCallback((extraSeconds: number) => {
     const prev = targetEndTimeRef.current;
@@ -95,6 +111,8 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
     targetEndTimeRef.current = null;
     setTargetEndTime(null);
     setSecondsRemaining(0);
+    setRestKind('STANDARD');
+    setContextLabel(null);
     hasTriggeredFinish.current = false;
   }, [cancelScheduledNotification]);
 
@@ -104,21 +122,32 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
     }
 
     const checkTime = () => {
+      const end = targetEndTimeRef.current ?? targetEndTime;
       const now = Date.now();
-      const diff = Math.max(0, Math.ceil((targetEndTime - now) / 1000));
+      const diff = Math.max(0, Math.ceil((end - now) / 1000));
       setSecondsRemaining(diff);
 
       if (diff === 0 && !hasTriggeredFinish.current) {
         hasTriggeredFinish.current = true;
         cancelScheduledNotification();
+        setRestKind('STANDARD');
+        setContextLabel(null);
         hapticFeedback.success();
       }
     };
 
     checkTime();
     const interval = setInterval(checkTime, 500);
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        checkTime();
+      }
+    });
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      appStateSub.remove();
+    };
   }, [targetEndTime, cancelScheduledNotification]);
 
   const activeSecondsRemaining = targetEndTime ? secondsRemaining : 0;
@@ -138,6 +167,8 @@ export function useRestTimer(defaultDurationSeconds: number = 90): UseRestTimerR
     targetEndTime,
     totalDurationSeconds,
     formattedTime,
+    restKind,
+    contextLabel,
     startTimer,
     addSeconds,
     subtractSeconds,

@@ -20,10 +20,14 @@ export type TimerStatus =
 
 export type RestTimerMode = 'FORCED' | 'ADVISORY';
 
+export type RestTimerKind = 'STANDARD' | 'INTRA_BLOCK' | 'END_OF_ROUND';
+
 export interface TimerMachineState {
   status: TimerStatus;
   previousStatus?: TimerStatus;
   mode: RestTimerMode;
+  restKind: RestTimerKind;
+  restContextLabel: string | null;
   targetEndTime: number | null;
   secondsRemaining: number;
   totalDurationSeconds: number;
@@ -41,9 +45,24 @@ export type TimerEvent =
   | { type: 'START_PREPARATION'; durationSeconds: number; exerciseIndex?: number; setIndex?: number }
   | { type: 'START_WORK'; clientSideId?: string; isTimeBased?: boolean; durationSeconds?: number }
   | { type: 'FINISH_WORK'; clientSideId?: string }
-  | { type: 'START_REST'; clientSideId?: string; restSeconds: number; mode?: RestTimerMode }
-  | { type: 'FINISH_SET'; clientSideId: string; restSeconds: number; mode?: RestTimerMode }
+  | {
+      type: 'START_REST';
+      clientSideId?: string;
+      restSeconds: number;
+      mode?: RestTimerMode;
+      restKind?: RestTimerKind;
+      restContextLabel?: string | null;
+    }
+  | {
+      type: 'FINISH_SET';
+      clientSideId: string;
+      restSeconds: number;
+      mode?: RestTimerMode;
+      restKind?: RestTimerKind;
+      restContextLabel?: string | null;
+    }
   | { type: 'SKIP_REST' }
+  | { type: 'CANCEL_REST'; nowMs?: number }
   | { type: 'PAUSE' }
   | { type: 'RESUME' }
   | { type: 'ADD_SECONDS'; seconds: number }
@@ -51,11 +70,12 @@ export type TimerEvent =
   | { type: 'EXTEND_REST'; targetRestSeconds?: number; additionalSeconds?: number }
   | { type: 'TICK'; nowMs: number }
   | { type: 'FINISH_EXERCISE' }
-  | { type: 'FINISH_SESSION' };
+  | { type: 'FINISH_SESSION' }
+  | { type: 'RESET_ALL' };
 
 /**
  * Crea lo stato iniziale della macchina a stati timer.
- * Default di progetto: mode = 'FORCED'.
+ * Default di progetto: mode = 'FORCED', restKind = 'STANDARD', restContextLabel = null.
  */
 export function createInitialTimerState(
   initialConfig?: Partial<TimerMachineState>,
@@ -63,6 +83,8 @@ export function createInitialTimerState(
   return {
     status: 'IDLE',
     mode: initialConfig?.mode ?? 'FORCED',
+    restKind: 'STANDARD',
+    restContextLabel: null,
     targetEndTime: null,
     secondsRemaining: 0,
     totalDurationSeconds: 0,
@@ -133,6 +155,8 @@ export function timerMachineReducer(
       return {
         ...state,
         status: 'WORK',
+        restKind: 'STANDARD',
+        restContextLabel: null,
         targetEndTime: isTime ? nowMs + workDur * 1000 : null,
         secondsRemaining: workDur,
         totalDurationSeconds: workDur,
@@ -152,6 +176,8 @@ export function timerMachineReducer(
       return {
         ...state,
         status: 'NEXT_SET',
+        restKind: 'STANDARD',
+        restContextLabel: null,
         lastCompletedSetClientId: event.clientSideId ?? state.lastCompletedSetClientId,
         targetEndTime: null,
         secondsRemaining: 0,
@@ -163,6 +189,8 @@ export function timerMachineReducer(
     case 'START_REST':
     case 'FINISH_SET': {
       const activeMode = event.mode ?? state.mode;
+      const activeRestKind: RestTimerKind = event.restKind ?? 'STANDARD';
+      const activeRestLabel = event.restContextLabel ?? null;
       const restDur = Math.max(0, event.restSeconds);
       const clientId = event.clientSideId ?? state.lastCompletedSetClientId;
 
@@ -172,6 +200,8 @@ export function timerMachineReducer(
           ...state,
           status: 'NEXT_SET',
           mode: activeMode,
+          restKind: 'STANDARD',
+          restContextLabel: null,
           lastCompletedSetClientId: clientId,
           restStartedAtMs: null,
           targetEndTime: null,
@@ -187,6 +217,8 @@ export function timerMachineReducer(
         ...state,
         status: 'REST',
         mode: activeMode,
+        restKind: activeRestKind,
+        restContextLabel: activeRestLabel,
         lastCompletedSetClientId: clientId,
         restStartedAtMs: nowMs,
         pausedAtMs: null,
@@ -238,10 +270,38 @@ export function timerMachineReducer(
         ...state,
         status: 'NEXT_SET',
         previousStatus: undefined,
+        restKind: 'STANDARD',
+        restContextLabel: null,
         targetEndTime: null,
         secondsRemaining: 0,
         pausedAtMs: null,
         pausedAccumulatedMs: state.pausedAccumulatedMs + additionalPauseMs,
+        canStartNextSet: true,
+      };
+    }
+
+    case 'CANCEL_REST': {
+      if (
+        state.status !== 'REST' &&
+        state.status !== 'PAUSED' &&
+        state.status !== 'NEXT_SET'
+      ) {
+        return state;
+      }
+
+      // Spec A2 §5 Undo/deselezione: annulla il timer di recupero preservando il progresso della sessione
+      return {
+        ...state,
+        status: 'IDLE',
+        previousStatus: undefined,
+        restKind: 'STANDARD',
+        restContextLabel: null,
+        targetEndTime: null,
+        secondsRemaining: 0,
+        totalDurationSeconds: 0,
+        restStartedAtMs: null,
+        pausedAtMs: null,
+        pausedAccumulatedMs: 0,
         canStartNextSet: true,
       };
     }
@@ -346,6 +406,8 @@ export function timerMachineReducer(
           return {
             ...state,
             status: 'NEXT_SET',
+            restKind: 'STANDARD',
+            restContextLabel: null,
             targetEndTime: null,
             secondsRemaining: 0,
             canStartNextSet: true,
@@ -386,12 +448,18 @@ export function timerMachineReducer(
       return {
         ...state,
         status: 'DONE',
+        restKind: 'STANDARD',
+        restContextLabel: null,
         targetEndTime: null,
         secondsRemaining: 0,
         restStartedAtMs: null,
         actualRestSeconds: null,
         canStartNextSet: false,
       };
+    }
+
+    case 'RESET_ALL': {
+      return createInitialTimerState({ mode: state.mode });
     }
 
     default:

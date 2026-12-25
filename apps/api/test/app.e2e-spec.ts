@@ -5,7 +5,7 @@ import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common
 import request from 'supertest';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ExperienceMode, MutationType } from '@harukaizen/shared';
 import { AppModule } from '../src/app.module.js';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter.js';
@@ -873,6 +873,389 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     expect(
       (pullHealthRes.body.data.changes.hydrationLogs as Array<{ clientSideId?: string }>).some(
         (h) => h.clientSideId === hydSyncId,
+      ),
+    ).toBe(true);
+  });
+
+  it('Flow 9: Sprint 8 Weekly Muscle Volume Heatmap (MEV/MAV/MRV), Supersets/Circuits & Sync parity', async () => {
+    const exListRes = await request(app.getHttpServer())
+      .get('/api/v1/exercises')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    const catalog = exListRes.body.data as Array<{
+      id: string;
+      name: string;
+      primaryMuscleGroup?: string | null;
+      secondaryMuscleGroups?: string[];
+    }>;
+    const bench =
+      catalog.find((e) => e.name.toLowerCase().includes('panca piana')) ?? catalog[0];
+    const row =
+      catalog.find(
+        (e) => e.id !== bench?.id && e.primaryMuscleGroup !== bench?.primaryMuscleGroup,
+      ) ?? catalog[1];
+    expect(bench).toBeDefined();
+    expect(row).toBeDefined();
+
+    // 1. Create WorkoutPlan with a valid 2-exercise SUPERSET + an invalid 1-exercise block (must auto-dissolve to STRAIGHT)
+    const soloExtra = catalog.find((e) => e.id !== bench.id && e.id !== row.id) ?? bench;
+    const planRes = await request(app.getHttpServer())
+      .post('/api/v1/workout/plans')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        name: 'Sprint 8 Superset Plan',
+        isActive: true,
+        workoutDays: [
+          {
+            name: 'Giorno A Superset',
+            orderIndex: 0,
+            exercises: [
+              {
+                exerciseId: bench.id,
+                orderIndex: 0,
+                sets: 2,
+                repsTarget: '8-10',
+                restSeconds: 90,
+                blockId: 'blk-superset-a',
+                blockType: 'SUPERSET',
+                blockPosition: 1,
+                roundRestSeconds: 120,
+                intraBlockRestSeconds: 15,
+              },
+              {
+                exerciseId: row.id,
+                orderIndex: 1,
+                sets: 2,
+                repsTarget: '10-12',
+                restSeconds: 90,
+                blockId: 'blk-superset-a',
+                blockType: 'SUPERSET',
+                blockPosition: 2,
+                roundRestSeconds: 120,
+                intraBlockRestSeconds: 15,
+              },
+              {
+                exerciseId: soloExtra.id,
+                orderIndex: 2,
+                sets: 2,
+                repsTarget: '12',
+                restSeconds: 60,
+                blockId: 'blk-orphan-solo',
+                blockType: 'SUPERSET',
+                blockPosition: 1,
+                roundRestSeconds: 90,
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    const createdDayExercises = planRes.body.data.workoutDays[0].exercises as Array<{
+      blockId: string | null;
+      blockType: string;
+      blockPosition: number | null;
+      roundRestSeconds: number | null;
+      intraBlockRestSeconds: number | null;
+    }>;
+    expect(createdDayExercises[0].blockType).toBe('SUPERSET');
+    expect(createdDayExercises[0].blockId).toBe('blk-superset-a');
+    expect(createdDayExercises[0].roundRestSeconds).toBe(120);
+    expect(createdDayExercises[0].intraBlockRestSeconds).toBe(15);
+    expect(createdDayExercises[1].blockType).toBe('SUPERSET');
+    expect(createdDayExercises[1].blockPosition).toBe(2);
+    // 1-exercise orphan block auto-dissolved to STRAIGHT
+    expect(createdDayExercises[2].blockType).toBe('STRAIGHT');
+    expect(createdDayExercises[2].blockId).toBeNull();
+
+    // 2. Start WorkoutLog, add exercises, commit working + warmup sets, test Undo DELETE, skip, reorder & finish
+    const startRes = await request(app.getHttpServer())
+      .post('/api/v1/workout/logs/start')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        planId: planRes.body.data.id,
+        dayNameSnapshot: 'Giorno A Superset',
+        date: new Date().toISOString(),
+      })
+      .expect(201);
+    const logId = startRes.body.data.id as string;
+
+    const exARes = await request(app.getHttpServer())
+      .post(`/api/v1/workout/logs/${logId}/exercises`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        exerciseId: bench.id,
+        exerciseNameSnapshot: bench.name,
+        orderIndex: 0,
+        blockId: 'blk-live-a',
+        blockType: 'SUPERSET',
+        blockPosition: 1,
+        roundRestSeconds: 120,
+        intraBlockRestSeconds: 15,
+      })
+      .expect(201);
+    const exAId = exARes.body.data.id as string;
+
+    const exBRes = await request(app.getHttpServer())
+      .post(`/api/v1/workout/logs/${logId}/exercises`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        exerciseId: row.id,
+        exerciseNameSnapshot: row.name,
+        orderIndex: 1,
+        blockId: 'blk-live-a',
+        blockType: 'SUPERSET',
+        blockPosition: 2,
+        roundRestSeconds: 120,
+        intraBlockRestSeconds: 15,
+      })
+      .expect(201);
+    const exBId = exBRes.body.data.id as string;
+
+    // Warmup set (excluded from heatmap)
+    await request(app.getHttpServer())
+      .post(`/api/v1/workout/logs/exercises/${exAId}/sets`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        orderIndex: 1,
+        setOrder: 1,
+        setType: 'WARMUP',
+        weightKg: 40,
+        repsCompleted: 10,
+        clientSideId: randomUUID(),
+      })
+      .expect(201);
+
+    // Working set logged then undone via DELETE
+    const undoClientId = randomUUID();
+    const undoSetRes = await request(app.getHttpServer())
+      .post(`/api/v1/workout/logs/exercises/${exAId}/sets`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        orderIndex: 2,
+        setOrder: 2,
+        setType: 'WORKING',
+        weightKg: 80,
+        repsCompleted: 8,
+        clientSideId: undoClientId,
+      })
+      .expect(201);
+    await request(app.getHttpServer())
+      .delete(`/api/v1/workout/logs/exercises/${exAId}/sets/${undoSetRes.body.data.id}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+
+    // Two working sets on A1 and one working set on A2
+    for (let i = 0; i < 2; i += 1) {
+      await request(app.getHttpServer())
+        .post(`/api/v1/workout/logs/exercises/${exAId}/sets`)
+        .set('Authorization', `Bearer ${userAAccessToken}`)
+        .send({
+          orderIndex: i + 2,
+          setOrder: i + 2,
+          setType: 'WORKING',
+          weightKg: 80,
+          repsCompleted: 8,
+          clientSideId: randomUUID(),
+        })
+        .expect(201);
+    }
+    await request(app.getHttpServer())
+      .post(`/api/v1/workout/logs/exercises/${exBId}/sets`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        orderIndex: 1,
+        setOrder: 1,
+        setType: 'WORKING',
+        weightKg: 60,
+        repsCompleted: 10,
+        clientSideId: randomUUID(),
+      })
+      .expect(201);
+
+    // Skip toggle on/off & reorder
+    await request(app.getHttpServer())
+      .patch(`/api/v1/workout/logs/exercises/${exBId}/skip`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ isSkipped: true })
+      .expect(200);
+    await request(app.getHttpServer())
+      .patch(`/api/v1/workout/logs/exercises/${exBId}/skip`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ isSkipped: false })
+      .expect(200);
+    await request(app.getHttpServer())
+      .patch(`/api/v1/workout/logs/${logId}/exercises/reorder`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        exercises: [
+          {
+            id: exBId,
+            orderIndex: 0,
+            blockId: 'blk-live-a',
+            blockType: 'SUPERSET',
+            blockPosition: 1,
+            roundRestSeconds: 120,
+            intraBlockRestSeconds: 15,
+          },
+          {
+            id: exAId,
+            orderIndex: 1,
+            blockId: 'blk-live-a',
+            blockType: 'SUPERSET',
+            blockPosition: 2,
+            roundRestSeconds: 120,
+            intraBlockRestSeconds: 15,
+          },
+        ],
+      })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/workout/logs/${logId}/finish`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(201);
+
+    // 3. Weekly Muscle Volume Heatmap (13 groups, fractional sets, warmup excluded, dual camel/snake aliases)
+    const heatmapRes = await request(app.getHttpServer())
+      .get('/api/v1/workout/volume/heatmap?weeks=1')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    const muscles = heatmapRes.body.data.muscles as Array<{
+      muscleGroup: string;
+      muscle_group: string;
+      effectiveSets: number;
+      effective_sets: number;
+      primarySets: number;
+      secondarySets: number;
+    }>;
+    expect(muscles).toHaveLength(13);
+    const benchMuscle = muscles.find((m) => m.muscleGroup === bench.primaryMuscleGroup);
+    expect(benchMuscle).toBeDefined();
+    expect(benchMuscle?.muscle_group).toBe(bench.primaryMuscleGroup);
+    expect(benchMuscle?.effectiveSets).toBe(benchMuscle?.effective_sets);
+    expect(benchMuscle?.primarySets).toBeGreaterThanOrEqual(2);
+    expect(
+      (heatmapRes.body.data.macroSummary as Array<{ macroCategory: string }>).map(
+        (m) => m.macroCategory,
+      ),
+    ).toEqual(expect.arrayContaining(['CHEST', 'BACK', 'LEGS', 'SHOULDERS', 'ARMS', 'CORE']));
+
+    // 4. Threshold validation (MEV > MRV rejected 400) + 3-tier override + DELETE reset
+    await request(app.getHttpServer())
+      .put('/api/v1/workout/volume/thresholds')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        thresholds: [{ muscleGroup: 'CHEST', mev: 20, mavMin: 12, mavMax: 16, mrv: 10 }],
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .put('/api/v1/workout/volume/thresholds')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        thresholds: [{ muscleGroup: 'CHEST', mev: 2, mavMin: 8, mavMax: 14, mrv: 18 }],
+      })
+      .expect(200);
+
+    const customHeatmap = await request(app.getHttpServer())
+      .get('/api/v1/workout/volume/heatmap?weeks=1')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    const chestCustom = (
+      customHeatmap.body.data.muscles as Array<{
+        muscleGroup: string;
+        thresholdSource: string;
+        thresholds: { mev: number };
+      }>
+    ).find((m) => m.muscleGroup === 'CHEST');
+    expect(chestCustom?.thresholdSource).toBe('USER');
+    expect(chestCustom?.thresholds.mev).toBe(2);
+
+    await request(app.getHttpServer())
+      .delete('/api/v1/workout/volume/thresholds/CHEST')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+
+    // 5. Sync Batch & Pull parity for UPSERT_MUSCLE_THRESHOLD and superset CREATE_WORKOUT_LOG
+    const thrSyncId = randomUUID();
+    const logSyncId = randomUUID();
+    const syncTs = new Date().toISOString();
+    const batchRes = await request(app.getHttpServer())
+      .post('/api/v1/sync/batch')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({
+        mutations: [
+          {
+            id: thrSyncId,
+            type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+            timestamp: syncTs,
+            payload: {
+              muscleGroup: 'LATS',
+              mesocycleKey: 'meso-e2e',
+              mev: 6,
+              mavMin: 10,
+              mavMax: 16,
+              mrv: 22,
+            },
+          },
+          {
+            id: logSyncId,
+            type: MutationType.CREATE_WORKOUT_LOG,
+            timestamp: syncTs,
+            payload: {
+              clientSideId: logSyncId,
+              dayNameSnapshot: 'Sync Superset Session',
+              date: syncTs,
+              finishedAt: syncTs,
+              exercises: [
+                {
+                  exerciseId: bench.id,
+                  exerciseNameSnapshot: bench.name,
+                  orderIndex: 0,
+                  blockId: 'sync-blk-1',
+                  blockType: 'SUPERSET',
+                  blockPosition: 1,
+                  roundRestSeconds: 90,
+                  sets: [{ orderIndex: 1, setOrder: 1, setType: 'WORKING', weightKg: 70, repsCompleted: 8 }],
+                },
+                {
+                  exerciseId: row.id,
+                  exerciseNameSnapshot: row.name,
+                  orderIndex: 1,
+                  blockId: 'sync-blk-1',
+                  blockType: 'SUPERSET',
+                  blockPosition: 2,
+                  roundRestSeconds: 90,
+                  sets: [{ orderIndex: 1, setOrder: 1, setType: 'WORKING', weightKg: 55, repsCompleted: 10 }],
+                },
+              ],
+            },
+          },
+        ],
+      })
+      .expect(201);
+    expect(
+      (batchRes.body.data.results as Array<{ status: string }>).every(
+        (r) => r.status === 'SYNCED',
+      ),
+    ).toBe(true);
+
+    const pullRes = await request(app.getHttpServer())
+      .get('/api/v1/sync/pull')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(
+      (
+        pullRes.body.data.changes.muscleVolumeThresholds as Array<{
+          muscleGroup?: string;
+          mesocycleKey?: string;
+        }>
+      ).some((t) => t.muscleGroup === 'LATS' && t.mesocycleKey === 'meso-e2e'),
+    ).toBe(true);
+    expect(
+      (pullRes.body.data.changes.workoutLogs as Array<{ clientSideId?: string }>).some(
+        (l) => l.clientSideId === logSyncId,
       ),
     ).toBe(true);
   });

@@ -108,6 +108,12 @@ describe('SyncService', () => {
         upsert: vi.fn(),
         update: vi.fn(),
       },
+      muscleVolumeThreshold: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
+        upsert: vi.fn(),
+        update: vi.fn(),
+      },
     };
 
     service = new SyncService(mockPrisma as unknown as PrismaService);
@@ -597,6 +603,7 @@ describe('SyncService', () => {
         expect.objectContaining({
           include: {
             logExercises: {
+              orderBy: { orderIndex: 'asc' },
               include: {
                 logSets: {
                   orderBy: { orderIndex: 'asc' },
@@ -1974,7 +1981,444 @@ describe('SyncService', () => {
       });
     });
   });
+
+  describe('Sprint 8 Sync (CREATE_WORKOUT_LOG parity/blocks, CREATE_WORKOUT_PLAN blocks/muscles, UPSERT_MUSCLE_THRESHOLD, pullChanges)', () => {
+    it('CREATE_WORKOUT_LOG preserves exerciseId, exerciseNameSnapshot, orderIndex, notes, isExtraExercise, and normalizes SUPERSET/CIRCUIT & <2 dissolution', async () => {
+      mockPrisma.workoutLog.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.exercise.findFirst
+        // 1st ex in payload array (orderIndex 2): unknown local exerciseId -> falls back to exact name lookup
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'seed-rematore-con-bilanciere-a-45' })
+        // 2nd ex in payload array (orderIndex 1): valid exerciseId found directly
+        .mockResolvedValueOnce({ id: 'seed-panca-piana-con-bilanciere' })
+        // 3rd ex in payload array (orderIndex 3): no exerciseId, unknown name -> null (never crashes FK)
+        .mockResolvedValueOnce(null);
+
+      mockPrisma.measurement.findFirst.mockResolvedValueOnce({ weightKg: 80 });
+      mockPrisma.user.findUnique.mockResolvedValueOnce({ birthDate: new Date('1990-01-01') });
+      mockPrisma.workoutLog.create.mockResolvedValueOnce({ id: 'wlog-srv-s8' });
+      mockPrisma.workoutLogExercise.create
+        .mockResolvedValueOnce({ id: 'lex-1' })
+        .mockResolvedValueOnce({ id: 'lex-2' })
+        .mockResolvedValueOnce({ id: 'lex-3' });
+      mockPrisma.workoutLogSet.create.mockResolvedValue({ id: 'lset-any' });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-wlog-s8',
+          type: MutationType.CREATE_WORKOUT_LOG,
+          timestamp: '2026-12-25T10:00:00.000Z',
+          payload: {
+            dayNameSnapshot: 'Upper Push/Pull',
+            exercises: [
+              {
+                exerciseId: 'local-only-row-id',
+                exerciseNameSnapshot: 'Rematore con Bilanciere a 45°',
+                orderIndex: 2,
+                notes: 'Controlla negativa',
+                isExtraExercise: false,
+                isSkipped: false,
+                blockId: 'blk-superset-a',
+                blockType: 'SUPERSET',
+                blockPosition: 2,
+                roundRestSeconds: 120,
+                intraBlockRestSeconds: 15,
+                sets: [{ orderIndex: 1, setType: 'WORKING', repsCompleted: 10, weightKg: 70 }],
+              },
+              {
+                exerciseId: 'seed-panca-piana-con-bilanciere',
+                exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+                orderIndex: 1,
+                notes: 'Fermo al petto',
+                isExtraExercise: false,
+                isSkipped: false,
+                blockId: 'blk-superset-a',
+                blockType: 'CIRCUIT', // normalized to SUPERSET because 2 exercises share blk-superset-a
+                blockPosition: 1,
+                roundRestSeconds: 120,
+                intraBlockRestSeconds: 15,
+                sets: [{ orderIndex: 1, setType: 'WORKING', repsCompleted: 8, weightKg: 90 }],
+              },
+              {
+                exerciseNameSnapshot: 'Esercizio Custom Solo Locale',
+                orderIndex: 3,
+                isExtraExercise: true,
+                isSkipped: true,
+                blockId: 'blk-orphan-single',
+                blockType: 'SUPERSET', // only 1 exercise -> dissolved to STRAIGHT
+                blockPosition: 1,
+                roundRestSeconds: 90,
+                sets: [{ orderIndex: 1, setType: 'WORKING', repsCompleted: 12, weightKg: 20 }],
+              },
+            ],
+          },
+        },
+      ]);
+
+      expect(res.results[0]).toEqual({
+        id: 'cs-wlog-s8',
+        status: 'SYNCED',
+        serverId: 'wlog-srv-s8',
+      });
+
+      expect(mockPrisma.workoutLogExercise.create).toHaveBeenCalledTimes(3);
+      // Sorted by orderIndex ascending: 1 -> 2 -> 3
+      expect(mockPrisma.workoutLogExercise.create).toHaveBeenNthCalledWith(1, {
+        data: {
+          workoutLogId: 'wlog-srv-s8',
+          exerciseId: 'seed-panca-piana-con-bilanciere',
+          exerciseNameSnapshot: 'Panca Piana con Bilanciere',
+          orderIndex: 1,
+          blockId: 'blk-superset-a',
+          blockType: 'SUPERSET',
+          blockPosition: 1,
+          roundRestSeconds: 120,
+          intraBlockRestSeconds: 15,
+          notes: 'Fermo al petto',
+          isExtraExercise: false,
+          isSkipped: false,
+        },
+      });
+      expect(mockPrisma.workoutLogExercise.create).toHaveBeenNthCalledWith(2, {
+        data: {
+          workoutLogId: 'wlog-srv-s8',
+          exerciseId: 'seed-rematore-con-bilanciere-a-45',
+          exerciseNameSnapshot: 'Rematore con Bilanciere a 45°',
+          orderIndex: 2,
+          blockId: 'blk-superset-a',
+          blockType: 'SUPERSET',
+          blockPosition: 2,
+          roundRestSeconds: 120,
+          intraBlockRestSeconds: 15,
+          notes: 'Controlla negativa',
+          isExtraExercise: false,
+          isSkipped: false,
+        },
+      });
+      expect(mockPrisma.workoutLogExercise.create).toHaveBeenNthCalledWith(3, {
+        data: {
+          workoutLogId: 'wlog-srv-s8',
+          exerciseId: null,
+          exerciseNameSnapshot: 'Esercizio Custom Solo Locale',
+          orderIndex: 3,
+          blockId: null,
+          blockType: 'STRAIGHT',
+          blockPosition: null,
+          roundRestSeconds: null,
+          intraBlockRestSeconds: null,
+          notes: null,
+          isExtraExercise: true,
+          isSkipped: true,
+        },
+      });
+    });
+
+    it('CREATE_WORKOUT_PLAN preserves normalized block fields, dissolves <2 blocks, and infers muscles on auto-created exercises', async () => {
+      mockPrisma.workoutPlan.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.exercise.findFirst
+        .mockResolvedValueOnce({ id: 'ex-bench', createdByUserId: null })
+        .mockResolvedValueOnce({ id: 'ex-row', createdByUserId: null })
+        .mockResolvedValueOnce(null); // custom exercise auto-created
+      mockPrisma.exercise.create.mockResolvedValueOnce({ id: 'ex-custom-tricep' });
+      mockPrisma.workoutPlan.create.mockResolvedValueOnce({ id: 'plan-srv-s8' });
+
+      const res = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-plan-s8',
+          type: MutationType.CREATE_WORKOUT_PLAN,
+          timestamp: '2026-12-25T10:00:00.000Z',
+          payload: {
+            name: 'Superset Plan',
+            isActive: true,
+            workoutDays: [
+              {
+                name: 'Day A',
+                orderIndex: 1,
+                exercises: [
+                  {
+                    exerciseId: 'ex-bench',
+                    orderIndex: 1,
+                    sets: 3,
+                    repsTarget: '8-10',
+                    restSeconds: 90,
+                    blockId: 'blk-1',
+                    blockType: 'SUPERSET',
+                    blockPosition: 1,
+                    roundRestSeconds: 110,
+                    intraBlockRestSeconds: 10,
+                  },
+                  {
+                    exerciseId: 'ex-row',
+                    orderIndex: 2,
+                    sets: 3,
+                    repsTarget: '8-10',
+                    restSeconds: 90,
+                    blockId: 'blk-1',
+                    blockType: 'SUPERSET',
+                    blockPosition: 2,
+                    roundRestSeconds: 110,
+                    intraBlockRestSeconds: 10,
+                  },
+                  {
+                    exerciseName: 'Kickback Tricipiti Unilaterale Custom',
+                    category: 'ARMS',
+                    orderIndex: 3,
+                    sets: 3,
+                    repsTarget: '12-15',
+                    restSeconds: 60,
+                    blockId: 'blk-orphan',
+                    blockType: 'SUPERSET',
+                    blockPosition: 1,
+                    roundRestSeconds: 90,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ]);
+
+      expect(res.results[0].status).toBe('SYNCED');
+      expect(mockPrisma.exercise.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          name: 'Kickback Tricipiti Unilaterale Custom',
+          category: 'ARMS',
+          primaryMuscleGroup: 'TRICEPS',
+          secondaryMuscleGroups: [],
+          isUnilateral: true,
+        }),
+      });
+
+      const planCreateCall = mockPrisma.workoutPlan.create.mock.calls[0][0];
+      const createdExercises = planCreateCall.data.workoutDays.create[0].exercises.create;
+      expect(createdExercises).toHaveLength(3);
+      expect(createdExercises[0]).toEqual(
+        expect.objectContaining({
+          exerciseId: 'ex-bench',
+          blockId: 'blk-1',
+          blockType: 'SUPERSET',
+          blockPosition: 1,
+          roundRestSeconds: 110,
+          intraBlockRestSeconds: 10,
+        }),
+      );
+      expect(createdExercises[1]).toEqual(
+        expect.objectContaining({
+          exerciseId: 'ex-row',
+          blockId: 'blk-1',
+          blockType: 'SUPERSET',
+          blockPosition: 2,
+          roundRestSeconds: 110,
+          intraBlockRestSeconds: 10,
+        }),
+      );
+      expect(createdExercises[2]).toEqual(
+        expect.objectContaining({
+          exerciseId: 'ex-custom-tricep',
+          blockId: null,
+          blockType: 'STRAIGHT',
+          blockPosition: null,
+          roundRestSeconds: null,
+          intraBlockRestSeconds: null,
+        }),
+      );
+    });
+
+    it('UPSERT_MUSCLE_THRESHOLD creates, updates, rejects invalid thresholds (MEV > MAV_min), respects LWW staleness, pulls, and soft-deletes', async () => {
+      // 1. Create threshold
+      mockPrisma.muscleVolumeThreshold.findUnique
+        .mockResolvedValueOnce(null) // by clientSideId
+        .mockResolvedValueOnce(null); // by userId_mesocycleKey_muscleGroup
+      mockPrisma.muscleVolumeThreshold.upsert.mockResolvedValueOnce({
+        id: 'mvt-srv-1',
+        userId: 'user-1',
+        clientSideId: 'cs-mvt-1',
+        mesocycleKey: '',
+        muscleGroup: 'CHEST',
+        mev: 10,
+        mavMin: 14,
+        mavMax: 20,
+        mrv: 24,
+      });
+
+      const createRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-mvt-1',
+          type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+          timestamp: '2026-12-25T10:00:00.000Z',
+          payload: {
+            muscleGroup: 'chest',
+            mev: 10,
+            mavMin: 14,
+            mavMax: 20,
+            mrv: 24,
+          },
+        },
+      ]);
+
+      expect(createRes.results[0]).toEqual({
+        id: 'cs-mvt-1',
+        status: 'SYNCED',
+        serverId: 'mvt-srv-1',
+      });
+      expect(mockPrisma.muscleVolumeThreshold.upsert).toHaveBeenCalledWith({
+        where: {
+          userId_mesocycleKey_muscleGroup: {
+            userId: 'user-1',
+            mesocycleKey: '',
+            muscleGroup: 'CHEST',
+          },
+        },
+        create: expect.objectContaining({
+          userId: 'user-1',
+          clientSideId: 'cs-mvt-1',
+          mesocycleKey: '',
+          muscleGroup: 'CHEST',
+          mev: 10,
+          mavMin: 14,
+          mavMax: 20,
+          mrv: 24,
+        }),
+        update: expect.objectContaining({
+          clientSideId: 'cs-mvt-1',
+          mev: 10,
+          mavMin: 14,
+          mavMax: 20,
+          mrv: 24,
+          deletedAt: null,
+        }),
+      });
+
+      // 2. Update with newer timestamp on same clientSideId
+      mockPrisma.muscleVolumeThreshold.findUnique.mockResolvedValueOnce({
+        id: 'mvt-srv-1',
+        userId: 'user-1',
+        clientSideId: 'cs-mvt-1',
+        mesocycleKey: '',
+        muscleGroup: 'CHEST',
+        clientUpdatedAt: new Date('2026-12-25T10:00:00.000Z'),
+      });
+      mockPrisma.muscleVolumeThreshold.upsert.mockResolvedValueOnce({
+        id: 'mvt-srv-1',
+        mev: 12,
+      });
+
+      const updateRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-mvt-1',
+          type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+          timestamp: '2026-12-25T11:00:00.000Z',
+          payload: {
+            clientSideId: 'cs-mvt-1',
+            muscleGroup: 'CHEST',
+            mev: 12,
+            mavMin: 14,
+            mavMax: 20,
+            mrv: 24,
+          },
+        },
+      ]);
+      expect(updateRes.results[0].status).toBe('SYNCED');
+
+      // 3. Reject invalid MEV > MAV_min cleanly as FAILED
+      const invalidRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-mvt-bad',
+          type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+          timestamp: '2026-12-25T11:05:00.000Z',
+          payload: {
+            muscleGroup: 'CHEST',
+            mev: 18,
+            mavMin: 14,
+            mavMax: 20,
+            mrv: 24,
+          },
+        },
+      ]);
+      expect(invalidRes.results[0].status).toBe('FAILED');
+      expect(invalidRes.results[0].error).toContain('MEV');
+      expect(mockPrisma.muscleVolumeThreshold.upsert).toHaveBeenCalledTimes(2);
+
+      // 4. Reject stale timestamp via LWW
+      const winner = {
+        id: 'mvt-srv-1',
+        userId: 'user-1',
+        clientSideId: 'cs-mvt-1',
+        mesocycleKey: '',
+        muscleGroup: 'CHEST',
+        mev: 12,
+        clientUpdatedAt: new Date('2026-12-25T11:00:00.000Z'),
+      };
+      mockPrisma.muscleVolumeThreshold.findUnique.mockResolvedValueOnce(winner);
+
+      const staleRes = await service.processBatchSync('user-1', [
+        {
+          id: 'cs-mvt-1',
+          type: MutationType.UPSERT_MUSCLE_THRESHOLD,
+          timestamp: '2026-12-25T10:30:00.000Z',
+          payload: {
+            muscleGroup: 'CHEST',
+            mev: 8,
+            mavMin: 12,
+            mavMax: 20,
+            mrv: 22,
+          },
+        },
+      ]);
+      expect(staleRes.results[0]).toEqual({
+        id: 'cs-mvt-1',
+        status: 'REJECTED_STALE',
+        winner,
+      });
+
+      // 5. pullChanges returns muscleVolumeThresholds (initial + delta with tombstones)
+      mockPrisma.muscleVolumeThreshold.findMany.mockResolvedValueOnce([
+        { id: 'mvt-srv-1', muscleGroup: 'CHEST', deletedAt: null },
+      ]);
+      const initialPull = await service.pullChanges('user-1');
+      expect(initialPull.changes.muscleVolumeThresholds).toHaveLength(1);
+
+      const deletedRow = {
+        id: 'mvt-srv-1',
+        muscleGroup: 'CHEST',
+        deletedAt: new Date('2026-12-25T12:00:00.000Z'),
+      };
+      mockPrisma.muscleVolumeThreshold.findMany.mockResolvedValueOnce([deletedRow]);
+      const deltaPull = await service.pullChanges('user-1', '2026-12-25T11:30:00.000Z');
+      expect(deltaPull.changes.muscleVolumeThresholds).toEqual([deletedRow]);
+
+      // 6. DELETE_RECORD supports MUSCLE_VOLUME_THRESHOLD
+      mockPrisma.muscleVolumeThreshold.findUnique.mockResolvedValueOnce({
+        id: 'mvt-srv-1',
+        userId: 'user-1',
+        deletedAt: null,
+      });
+      mockPrisma.muscleVolumeThreshold.update.mockResolvedValueOnce({ id: 'mvt-srv-1' });
+
+      const delRes = await service.processBatchSync('user-1', [
+        {
+          id: 'del-mvt-1',
+          type: MutationType.DELETE_RECORD,
+          timestamp: '2026-12-25T12:00:00.000Z',
+          payload: {
+            entityType: 'MUSCLE_VOLUME_THRESHOLD',
+            clientSideId: 'cs-mvt-1',
+          },
+        },
+      ]);
+      expect(delRes.results[0]).toEqual({
+        id: 'del-mvt-1',
+        status: 'SYNCED',
+        serverId: 'mvt-srv-1',
+      });
+      expect(mockPrisma.muscleVolumeThreshold.update).toHaveBeenCalledWith({
+        where: { id: 'mvt-srv-1' },
+        data: { deletedAt: expect.any(Date) },
+      });
+    });
+  });
 });
+
 
 
 

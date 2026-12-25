@@ -18,12 +18,18 @@ import {
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
   isExperienceMode,
+  normalizeExerciseBlocks,
   normalizeGymPlatePreferences,
   normalizeMicronutrients,
   normalizeTargetModeSettings,
+  parseAnatomicalMuscleGroup,
+  resolveExerciseMuscles,
+  resolveMuscleVolumeThresholds,
   resolveUserWeightKg,
   scaleMicronutrientsForGrams,
+  validateMuscleVolumeThresholds,
   type MicronutrientMap,
+  type MuscleVolumeThresholdOverride,
 } from '@harukaizen/shared';
 import {
   calculateWorkoutExpenditure,
@@ -38,7 +44,8 @@ export type DeleteRecordEntityType =
   | 'WORKOUT_PLAN'
   | 'RECIPE'
   | 'MEAL_SLOT'
-  | 'FOOD_ITEM';
+  | 'FOOD_ITEM'
+  | 'MUSCLE_VOLUME_THRESHOLD';
 
 export interface MutationResult {
   id: string;
@@ -89,6 +96,7 @@ export interface PullSyncChanges {
   hydrationLogs: any[];
   favoriteFoods: any[];
   adaptiveCheckIns: any[];
+  muscleVolumeThresholds: any[];
   settings: any | null;
 }
 
@@ -146,6 +154,7 @@ export class SyncService {
       hydrationLogs,
       favoriteFoods,
       adaptiveCheckIns,
+      muscleVolumeThresholds,
       rawSettings,
     ] = await Promise.all([
       this.prisma.user.findUnique({
@@ -202,6 +211,7 @@ export class SyncService {
           : { userId, deletedAt: null, date: { gte: initialCutoff } },
         include: {
           logExercises: {
+            orderBy: { orderIndex: 'asc' },
             include: {
               logSets: {
                 orderBy: { orderIndex: 'asc' },
@@ -261,6 +271,14 @@ export class SyncService {
         ? this.prisma.adaptiveTdeeCheckIn.findMany({
             where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
             orderBy: deltaFilter ? { updatedAt: 'asc' } : { createdAt: 'desc' },
+          })
+        : Promise.resolve([]),
+      this.prisma.muscleVolumeThreshold
+        ? this.prisma.muscleVolumeThreshold.findMany({
+            where: deltaFilter ? { userId, ...deltaFilter } : { userId, deletedAt: null },
+            orderBy: deltaFilter
+              ? { updatedAt: 'asc' }
+              : [{ mesocycleKey: 'asc' }, { muscleGroup: 'asc' }],
           })
         : Promise.resolve([]),
       sinceDate
@@ -334,6 +352,7 @@ export class SyncService {
         hydrationLogs,
         favoriteFoods,
         adaptiveCheckIns,
+        muscleVolumeThresholds,
         settings,
       },
     };
@@ -640,6 +659,7 @@ export class SyncService {
       case MutationType.UPDATE_SETTINGS:
       case MutationType.CREATE_MEAL_SLOT:
       case MutationType.CREATE_FOOD_ITEM:
+      case MutationType.UPSERT_MUSCLE_THRESHOLD:
         return 1;
       case MutationType.CREATE_MEASUREMENT:
       case MutationType.CREATE_WORKOUT_PLAN:
@@ -1197,8 +1217,17 @@ export class SyncService {
         const ALLOWED_SET_TYPES = ['WARMUP', 'WORKING', 'DROPSET', 'FAILURE'];
         const exercises = Array.isArray(p.exercises) ? p.exercises : [];
         const processedExercises: Array<{
+          exerciseId: string | null;
           exName: string;
+          orderIndex: number;
+          notes: string | null;
+          isExtraExercise: boolean;
           isSkipped: boolean;
+          blockId: string | null;
+          blockType: string | null;
+          blockPosition: number | null;
+          roundRestSeconds: number | null;
+          intraBlockRestSeconds: number | null;
           sets: Array<{
             orderIndex: number;
             setType: string;
@@ -1211,9 +1240,106 @@ export class SyncService {
         const flattenedSets: BiomechanicalSetInput[] = [];
 
         for (let exIdx = 0; exIdx < exercises.length; exIdx++) {
-          const exData = exercises[exIdx];
-          const exName = (exData.exerciseName || exData.name || 'Esercizio').trim();
+          const exData = exercises[exIdx] || {};
+          const rawProvidedName =
+            typeof exData.exerciseNameSnapshot === 'string' &&
+            exData.exerciseNameSnapshot.trim()
+              ? exData.exerciseNameSnapshot.trim()
+              : typeof exData.exerciseName === 'string' && exData.exerciseName.trim()
+                ? exData.exerciseName.trim()
+                : typeof exData.name === 'string' && exData.name.trim()
+                  ? exData.name.trim()
+                  : '';
+          const exName = rawProvidedName || 'Esercizio';
+
+          let resolvedExerciseId: string | null = null;
+          if (this.prisma.exercise?.findFirst) {
+            const requestedExerciseId =
+              typeof exData.exerciseId === 'string' && exData.exerciseId.trim()
+                ? exData.exerciseId.trim()
+                : null;
+            if (requestedExerciseId) {
+              const byId = await this.prisma.exercise.findFirst({
+                where: {
+                  id: requestedExerciseId,
+                  deletedAt: null,
+                  OR: [
+                    { createdByUserId: null },
+                    { isVerified: true },
+                    { createdByUserId: userId },
+                  ],
+                },
+                select: { id: true },
+              });
+              if (byId) {
+                resolvedExerciseId = byId.id;
+              }
+            }
+            if (!resolvedExerciseId && rawProvidedName) {
+              const byName = await this.prisma.exercise.findFirst({
+                where: {
+                  name: { equals: rawProvidedName, mode: 'insensitive' },
+                  deletedAt: null,
+                  OR: [
+                    { createdByUserId: null },
+                    { isVerified: true },
+                    { createdByUserId: userId },
+                  ],
+                },
+                select: { id: true },
+              });
+              if (byName) {
+                resolvedExerciseId = byName.id;
+              }
+            }
+          }
+
+          const notes = typeof exData.notes === 'string' ? exData.notes : null;
+          const isExtraExercise = Boolean(exData.isExtraExercise);
           const isSkipped = Boolean(exData.isSkipped);
+          const rawExOrder =
+            exData.orderIndex !== undefined &&
+            exData.orderIndex !== null &&
+            Number.isFinite(Number(exData.orderIndex))
+              ? Math.round(Number(exData.orderIndex))
+              : exIdx + 1;
+          const exOrderIndex =
+            clamp(rawExOrder, 1, 1000, `exercise[${exIdx}].orderIndex`) ??
+            exIdx + 1;
+
+          const blockId =
+            typeof exData.blockId === 'string' ? exData.blockId : null;
+          const blockType =
+            typeof exData.blockType === 'string' ? exData.blockType : null;
+          const blockPosition =
+            exData.blockPosition !== undefined &&
+            exData.blockPosition !== null &&
+            Number.isFinite(Number(exData.blockPosition))
+              ? Math.round(Number(exData.blockPosition))
+              : null;
+          const roundRestSeconds =
+            exData.roundRestSeconds !== undefined &&
+            exData.roundRestSeconds !== null &&
+            Number.isFinite(Number(exData.roundRestSeconds))
+              ? clamp(
+                  Math.round(Number(exData.roundRestSeconds)),
+                  0,
+                  600,
+                  `exercise[${exIdx}].roundRestSeconds`,
+                )
+              : null;
+          const intraBlockRestSeconds =
+            exData.intraBlockRestSeconds !== undefined &&
+            exData.intraBlockRestSeconds !== null &&
+            Number.isFinite(Number(exData.intraBlockRestSeconds))
+              ? clamp(
+                  Math.round(Number(exData.intraBlockRestSeconds)),
+                  0,
+                  300,
+                  `exercise[${exIdx}].intraBlockRestSeconds`,
+                )
+              : null;
+
           const rawSets = Array.isArray(exData.sets) ? exData.sets : [];
           const clampedSets: Array<{
             orderIndex: number;
@@ -1270,11 +1396,24 @@ export class SyncService {
           }
 
           processedExercises.push({
+            exerciseId: resolvedExerciseId,
             exName,
+            orderIndex: exOrderIndex,
+            notes,
+            isExtraExercise,
             isSkipped,
+            blockId,
+            blockType,
+            blockPosition,
+            roundRestSeconds,
+            intraBlockRestSeconds,
             sets: clampedSets,
           });
         }
+
+        const normalizedExercises = normalizeExerciseBlocks(
+          [...processedExercises].sort((a, b) => a.orderIndex - b.orderIndex),
+        );
 
         const expenditure = calculateWorkoutExpenditure({
           sets: flattenedSets,
@@ -1375,12 +1514,21 @@ export class SyncService {
             },
           });
 
-          for (let exIdx = 0; exIdx < processedExercises.length; exIdx++) {
-            const exData = processedExercises[exIdx];
+          for (let exIdx = 0; exIdx < normalizedExercises.length; exIdx++) {
+            const exData = normalizedExercises[exIdx];
             const logEx = await tx.workoutLogExercise.create({
               data: {
                 workoutLogId: log.id,
+                exerciseId: exData.exerciseId,
                 exerciseNameSnapshot: exData.exName,
+                orderIndex: exData.orderIndex,
+                blockId: exData.blockId,
+                blockType: exData.blockType,
+                blockPosition: exData.blockPosition,
+                roundRestSeconds: exData.roundRestSeconds,
+                intraBlockRestSeconds: exData.intraBlockRestSeconds,
+                notes: exData.notes,
+                isExtraExercise: exData.isExtraExercise,
                 isSkipped: exData.isSkipped,
               },
             });
@@ -2209,6 +2357,190 @@ export class SyncService {
         return { id: clientSideId, status: 'SYNCED', serverId: saved.id };
       }
 
+      case MutationType.UPSERT_MUSCLE_THRESHOLD: {
+        const p = mutation.payload;
+        if (!p || typeof p !== 'object' || Array.isArray(p)) {
+          throw new BadRequestException('Payload UPSERT_MUSCLE_THRESHOLD non valido.');
+        }
+
+        const muscleGroup = parseAnatomicalMuscleGroup(p.muscleGroup);
+        if (!muscleGroup) {
+          throw new BadRequestException(
+            `muscleGroup non valido per UPSERT_MUSCLE_THRESHOLD: ${String(p.muscleGroup ?? '')}`,
+          );
+        }
+
+        if (
+          p.mesocycleKey !== undefined &&
+          p.mesocycleKey !== null &&
+          typeof p.mesocycleKey !== 'string'
+        ) {
+          throw new BadRequestException('mesocycleKey deve essere una stringa.');
+        }
+        const mesocycleKey =
+          typeof p.mesocycleKey === 'string' ? p.mesocycleKey.trim() : '';
+
+        const parseThresholdVal = (key: string, val: unknown): number | null => {
+          if (val === undefined || val === null) return null;
+          if (
+            (typeof val === 'string' && val.trim() === '') ||
+            typeof val === 'boolean' ||
+            Array.isArray(val) ||
+            typeof val === 'object'
+          ) {
+            throw new BadRequestException(`${key} deve essere un numero finito o null.`);
+          }
+          const num = typeof val === 'number' ? val : Number(val);
+          if (!Number.isFinite(num)) {
+            throw new BadRequestException(`${key} deve essere un numero finito o null.`);
+          }
+          return num;
+        };
+
+        const mev = parseThresholdVal('mev', p.mev);
+        const mavMin = parseThresholdVal('mavMin', p.mavMin);
+        const mavMax = parseThresholdVal('mavMax', p.mavMax);
+        const mrv = parseThresholdVal('mrv', p.mrv);
+
+        const incomingOverride: MuscleVolumeThresholdOverride = {
+          mev,
+          mavMin,
+          mavMax,
+          mrv,
+        };
+
+        let userOverride: MuscleVolumeThresholdOverride | null = null;
+        if (mesocycleKey !== '') {
+          const userRow = await this.prisma.muscleVolumeThreshold.findUnique({
+            where: {
+              userId_mesocycleKey_muscleGroup: {
+                userId,
+                mesocycleKey: '',
+                muscleGroup,
+              },
+            },
+          });
+          if (userRow && !userRow.deletedAt) {
+            userOverride = {
+              mev: userRow.mev,
+              mavMin: userRow.mavMin,
+              mavMax: userRow.mavMax,
+              mrv: userRow.mrv,
+            };
+          }
+        }
+
+        const resolved =
+          mesocycleKey === ''
+            ? resolveMuscleVolumeThresholds(muscleGroup, incomingOverride, null)
+            : resolveMuscleVolumeThresholds(
+                muscleGroup,
+                userOverride,
+                incomingOverride,
+              );
+
+        const validation = validateMuscleVolumeThresholds(resolved.values);
+        if (!validation.valid) {
+          throw new BadRequestException(
+            `Soglie di volume muscolare non valide per ${muscleGroup}: ${validation.errors.join(' ')}`,
+          );
+        }
+
+        const targetClientSideId =
+          typeof p.clientSideId === 'string' && p.clientSideId.trim()
+            ? p.clientSideId.trim()
+            : clientSideId;
+
+        const existingByClient = await this.prisma.muscleVolumeThreshold.findUnique({
+          where: {
+            userId_clientSideId: {
+              userId,
+              clientSideId: targetClientSideId,
+            },
+          },
+        });
+
+        if (
+          existingByClient?.clientUpdatedAt &&
+          safeClientUpdatedAt < existingByClient.clientUpdatedAt
+        ) {
+          return {
+            id: clientSideId,
+            status: 'REJECTED_STALE',
+            winner: existingByClient,
+          };
+        }
+
+        const existingByKey =
+          existingByClient &&
+          existingByClient.mesocycleKey === mesocycleKey &&
+          existingByClient.muscleGroup === muscleGroup
+            ? existingByClient
+            : await this.prisma.muscleVolumeThreshold.findUnique({
+                where: {
+                  userId_mesocycleKey_muscleGroup: {
+                    userId,
+                    mesocycleKey,
+                    muscleGroup,
+                  },
+                },
+              });
+
+        if (
+          existingByKey?.clientUpdatedAt &&
+          safeClientUpdatedAt < existingByKey.clientUpdatedAt
+        ) {
+          return {
+            id: clientSideId,
+            status: 'REJECTED_STALE',
+            winner: existingByKey,
+          };
+        }
+
+        if (
+          existingByClient &&
+          (existingByClient.mesocycleKey !== mesocycleKey ||
+            existingByClient.muscleGroup !== muscleGroup)
+        ) {
+          await this.prisma.muscleVolumeThreshold.update({
+            where: { id: existingByClient.id },
+            data: { clientSideId: null },
+          });
+        }
+
+        const saved = await this.prisma.muscleVolumeThreshold.upsert({
+          where: {
+            userId_mesocycleKey_muscleGroup: {
+              userId,
+              mesocycleKey,
+              muscleGroup,
+            },
+          },
+          create: {
+            userId,
+            clientSideId: targetClientSideId,
+            mesocycleKey,
+            muscleGroup,
+            mev,
+            mavMin,
+            mavMax,
+            mrv,
+            clientUpdatedAt: safeClientUpdatedAt,
+          },
+          update: {
+            clientSideId: targetClientSideId,
+            mev,
+            mavMin,
+            mavMax,
+            mrv,
+            deletedAt: null,
+            clientUpdatedAt: safeClientUpdatedAt,
+          },
+        });
+
+        return { id: clientSideId, status: 'SYNCED', serverId: saved.id };
+      }
+
       case MutationType.DELETE_RECORD: {
         return this.handleDeleteRecord(userId, clientSideId, mutation.payload);
       }
@@ -2334,6 +2666,11 @@ export class SyncService {
         weightTargetKg: number | null;
         rpeTarget: number | null;
         restSeconds: number;
+        blockId: string | null;
+        blockType: string;
+        blockPosition: number | null;
+        roundRestSeconds: number | null;
+        intraBlockRestSeconds: number | null;
         notes: string | null;
       }>;
     };
@@ -2357,11 +2694,33 @@ export class SyncService {
           : undefined;
 
       const rawExercises = Array.isArray(day.exercises) ? day.exercises : [];
-      const resolvedExercises = [];
+      const resolvedExercises: Array<{
+        exerciseId: string;
+        orderIndex: number;
+        sets: number;
+        repsTarget: string;
+        weightTarget: string | null;
+        weightTargetKg: number | null;
+        rpeTarget: number | null;
+        restSeconds: number;
+        blockId: string | null;
+        blockType: string | null;
+        blockPosition: number | null;
+        roundRestSeconds: number | null;
+        intraBlockRestSeconds: number | null;
+        notes: string | null;
+      }> = [];
 
       for (let exIdx = 0; exIdx < rawExercises.length; exIdx++) {
         const ex = rawExercises[exIdx] || {};
         let resolvedExerciseId: string | undefined;
+        const rawExName =
+          typeof ex.exerciseName === 'string' && ex.exerciseName.trim()
+            ? ex.exerciseName.trim()
+            : typeof ex.exerciseNameSnapshot === 'string' &&
+                ex.exerciseNameSnapshot.trim()
+              ? ex.exerciseNameSnapshot.trim()
+              : '';
 
         if (ex.exerciseId) {
           const requestedId = String(ex.exerciseId);
@@ -2379,7 +2738,7 @@ export class SyncService {
 
           if (visibleExercise) {
             resolvedExerciseId = visibleExercise.id;
-          } else if (typeof ex.exerciseName === 'string' && ex.exerciseName.trim()) {
+          } else if (rawExName) {
             const existingAny = await tx.exercise.findFirst({
               where: { id: requestedId },
             });
@@ -2391,7 +2750,7 @@ export class SyncService {
 
             const byName = await tx.exercise.findFirst({
               where: {
-                name: { equals: ex.exerciseName.trim(), mode: 'insensitive' },
+                name: { equals: rawExName, mode: 'insensitive' },
                 deletedAt: null,
                 OR: [
                   { createdByUserId: null },
@@ -2404,10 +2763,31 @@ export class SyncService {
             if (byName) {
               resolvedExerciseId = byName.id;
             } else if (typeof ex.category === 'string' && ex.category.trim()) {
+              const category = ex.category.trim().toUpperCase();
+              const resolvedMuscles = resolveExerciseMuscles({
+                name: rawExName,
+                category,
+                primaryMuscleGroup:
+                  typeof ex.primaryMuscleGroup === 'string'
+                    ? ex.primaryMuscleGroup
+                    : undefined,
+                secondaryMuscleGroups: Array.isArray(ex.secondaryMuscleGroups)
+                  ? ex.secondaryMuscleGroups.filter(
+                      (s: unknown): s is string => typeof s === 'string',
+                    )
+                  : undefined,
+                isUnilateral:
+                  typeof ex.isUnilateral === 'boolean'
+                    ? ex.isUnilateral
+                    : undefined,
+              });
               const createdEx = await tx.exercise.create({
                 data: {
-                  name: ex.exerciseName.trim(),
-                  category: ex.category.trim().toUpperCase(),
+                  name: rawExName,
+                  category,
+                  primaryMuscleGroup: resolvedMuscles.primaryMuscleGroup,
+                  secondaryMuscleGroups: resolvedMuscles.secondaryMuscleGroups,
+                  isUnilateral: resolvedMuscles.isUnilateral,
                   equipment: typeof ex.equipment === 'string' ? ex.equipment : null,
                   defaultMetValue: Number.isFinite(Number(ex.defaultMetValue))
                     ? Number(ex.defaultMetValue)
@@ -2427,10 +2807,10 @@ export class SyncService {
               `Esercizio non trovato o non autorizzato (${requestedId}).`,
             );
           }
-        } else if (typeof ex.exerciseName === 'string' && ex.exerciseName.trim()) {
+        } else if (rawExName) {
           const byName = await tx.exercise.findFirst({
             where: {
-              name: { equals: ex.exerciseName.trim(), mode: 'insensitive' },
+              name: { equals: rawExName, mode: 'insensitive' },
               deletedAt: null,
               OR: [
                 { createdByUserId: null },
@@ -2443,13 +2823,34 @@ export class SyncService {
           if (byName) {
             resolvedExerciseId = byName.id;
           } else {
+            const category =
+              typeof ex.category === 'string' && ex.category.trim()
+                ? ex.category.trim().toUpperCase()
+                : 'CHEST';
+            const resolvedMuscles = resolveExerciseMuscles({
+              name: rawExName,
+              category,
+              primaryMuscleGroup:
+                typeof ex.primaryMuscleGroup === 'string'
+                  ? ex.primaryMuscleGroup
+                  : undefined,
+              secondaryMuscleGroups: Array.isArray(ex.secondaryMuscleGroups)
+                ? ex.secondaryMuscleGroups.filter(
+                    (s: unknown): s is string => typeof s === 'string',
+                  )
+                : undefined,
+              isUnilateral:
+                typeof ex.isUnilateral === 'boolean'
+                  ? ex.isUnilateral
+                  : undefined,
+            });
             const createdEx = await tx.exercise.create({
               data: {
-                name: ex.exerciseName.trim(),
-                category:
-                  typeof ex.category === 'string' && ex.category.trim()
-                    ? ex.category.trim().toUpperCase()
-                    : 'CHEST',
+                name: rawExName,
+                category,
+                primaryMuscleGroup: resolvedMuscles.primaryMuscleGroup,
+                secondaryMuscleGroups: resolvedMuscles.secondaryMuscleGroups,
+                isUnilateral: resolvedMuscles.isUnilateral,
                 equipment: typeof ex.equipment === 'string' ? ex.equipment : null,
                 defaultMetValue: Number.isFinite(Number(ex.defaultMetValue))
                   ? Number(ex.defaultMetValue)
@@ -2486,6 +2887,27 @@ export class SyncService {
             ? Math.max(1, Math.min(10, Math.round(Number(ex.rpeTarget))))
             : null;
 
+        const blockId = typeof ex.blockId === 'string' ? ex.blockId : null;
+        const blockType = typeof ex.blockType === 'string' ? ex.blockType : null;
+        const blockPosition =
+          ex.blockPosition !== undefined &&
+          ex.blockPosition !== null &&
+          Number.isFinite(Number(ex.blockPosition))
+            ? Math.round(Number(ex.blockPosition))
+            : null;
+        const roundRestSeconds =
+          ex.roundRestSeconds !== undefined &&
+          ex.roundRestSeconds !== null &&
+          Number.isFinite(Number(ex.roundRestSeconds))
+            ? Math.max(0, Math.min(600, Math.round(Number(ex.roundRestSeconds))))
+            : null;
+        const intraBlockRestSeconds =
+          ex.intraBlockRestSeconds !== undefined &&
+          ex.intraBlockRestSeconds !== null &&
+          Number.isFinite(Number(ex.intraBlockRestSeconds))
+            ? Math.max(0, Math.min(300, Math.round(Number(ex.intraBlockRestSeconds))))
+            : null;
+
         if (!resolvedExerciseId) {
           throw new BadRequestException('Esercizio della scheda non risolto.');
         }
@@ -2505,16 +2927,25 @@ export class SyncService {
           weightTargetKg,
           rpeTarget,
           restSeconds,
+          blockId,
+          blockType,
+          blockPosition,
+          roundRestSeconds,
+          intraBlockRestSeconds,
           notes: typeof ex.notes === 'string' ? ex.notes : null,
         });
       }
+
+      const normalizedDayExercises = normalizeExerciseBlocks(
+        [...resolvedExercises].sort((a, b) => a.orderIndex - b.orderIndex),
+      );
 
       resolvedDays.push({
         name: dayName,
         orderIndex: dayOrderIndex,
         ...(dayOrder !== undefined && { dayOrder }),
         exercises: {
-          create: resolvedExercises,
+          create: normalizedDayExercises,
         },
       });
     }
@@ -2544,6 +2975,7 @@ export class SyncService {
       RECIPE: this.prisma.recipe,
       MEAL_SLOT: this.prisma.mealSlot,
       FOOD_ITEM: this.prisma.foodItem,
+      MUSCLE_VOLUME_THRESHOLD: this.prisma.muscleVolumeThreshold,
     };
 
     const delegate = delegateMap[entityType as DeleteRecordEntityType];

@@ -10,6 +10,7 @@ export * from './nutritionLogRepository';
 export * from './hydrationRepository';
 export * from './recipeRepository';
 export * from './workoutRepository';
+export * from './muscleVolumeRepository';
 export * from './progressMediaRepository';
 export * from './outboxRepository';
 export * from './syncStateRepository';

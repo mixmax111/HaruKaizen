@@ -1,3 +1,5 @@
+import type { WorkoutBlockType } from '@harukaizen/shared';
+
 export interface LocalWorkoutSet {
   id: string;
   setNumber: number;
@@ -14,11 +16,19 @@ export interface LocalWorkoutExercise {
   id: string;
   exerciseId: string;
   exerciseName: string;
+  orderIndex?: number;
   notes?: string;
   isExtraExercise?: boolean;
+  isSkipped?: boolean;
   restSeconds?: number;
   repsTarget?: string;
   weightTarget?: number;
+  blockId?: string | null;
+  blockType?: WorkoutBlockType | 'STRAIGHT' | 'SUPERSET' | 'CIRCUIT';
+  blockPosition?: number | null;
+  roundRestSeconds?: number | null;
+  intraBlockRestSeconds?: number | null;
+  autoAdvanceEnabled?: boolean;
   sets: LocalWorkoutSet[];
 }
 
@@ -29,6 +39,13 @@ export interface QueuedWorkoutLog {
   clientCapturedAt: string;
   exercises: {
     exerciseId: string;
+    exerciseNameSnapshot?: string;
+    orderIndex?: number;
+    blockId?: string | null;
+    blockType?: WorkoutBlockType | 'STRAIGHT' | 'SUPERSET' | 'CIRCUIT';
+    blockPosition?: number | null;
+    roundRestSeconds?: number | null;
+    intraBlockRestSeconds?: number | null;
     sets: {
       setNumber: number;
       weightKg: number;

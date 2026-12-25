@@ -147,5 +147,12 @@ export enum MutationType {
   TOGGLE_FAVORITE_FOOD = 'TOGGLE_FAVORITE_FOOD',
   CREATE_ADAPTIVE_CHECKIN = 'CREATE_ADAPTIVE_CHECKIN',
   CREATE_HYDRATION_LOG = 'CREATE_HYDRATION_LOG',
+  UPSERT_MUSCLE_THRESHOLD = 'UPSERT_MUSCLE_THRESHOLD',
 }
 
+// Re-export enum di dominio Sprint 8 (single source of truth senza duplicazione simboli)
+export {
+  AnatomicalMuscleGroup,
+  MuscleVolumeStatus,
+} from '../workout/muscle-volume.js';
+export { WorkoutBlockType } from '../workout/superset-blocks.js';

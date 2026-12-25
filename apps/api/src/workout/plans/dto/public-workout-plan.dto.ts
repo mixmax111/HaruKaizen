@@ -18,6 +18,9 @@ export interface PublicExerciseDto {
   id: string;
   name: string;
   category: string;
+  primaryMuscleGroup: string | null;
+  secondaryMuscleGroups: Prisma.JsonValue | null;
+  isUnilateral: boolean;
   equipment: string | null;
   defaultMetValue: number;
   isVerified: boolean;
@@ -33,6 +36,11 @@ export interface PublicWorkoutDayExerciseDto {
   sets: number;
   repsTarget: string;
   restSeconds: number;
+  blockId: string | null;
+  blockType: string;
+  blockPosition: number | null;
+  roundRestSeconds: number | null;
+  intraBlockRestSeconds: number | null;
   exercise: PublicExerciseDto;
 }
 
@@ -82,10 +90,18 @@ export function mapPublicWorkoutPlan(plan: WorkoutPlanWithRelations): PublicWork
         sets: dayEx.sets,
         repsTarget: dayEx.repsTarget,
         restSeconds: dayEx.restSeconds,
+        blockId: dayEx.blockId ?? null,
+        blockType: dayEx.blockType ?? 'STRAIGHT',
+        blockPosition: dayEx.blockPosition ?? null,
+        roundRestSeconds: dayEx.roundRestSeconds ?? null,
+        intraBlockRestSeconds: dayEx.intraBlockRestSeconds ?? null,
         exercise: {
           id: dayEx.exercise.id,
           name: dayEx.exercise.name,
           category: dayEx.exercise.category,
+          primaryMuscleGroup: dayEx.exercise.primaryMuscleGroup ?? null,
+          secondaryMuscleGroups: dayEx.exercise.secondaryMuscleGroups ?? null,
+          isUnilateral: dayEx.exercise.isUnilateral ?? false,
           equipment: dayEx.exercise.equipment,
           defaultMetValue: dayEx.exercise.defaultMetValue,
           isVerified: dayEx.exercise.isVerified,

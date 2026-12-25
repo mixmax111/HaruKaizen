@@ -10,11 +10,13 @@ import {
   ExerciseHistorySession,
   OneRmFormula,
   PrType,
+  WorkoutBlockType,
   buildExerciseGhostAndOverload,
   buildExerciseProgressionSeries,
   detectExercisePRs,
   getCalorieEstimateEligibility,
   isEligibleForCalorieEstimate,
+  normalizeExerciseBlocks,
   resolveUserWeightKg,
 } from '@harukaizen/shared';
 import {
@@ -23,6 +25,7 @@ import {
   AddLogSetDto,
   FinishWorkoutLogDto,
   GhostBatchDto,
+  ReorderLogExercisesDto,
 } from './dto/workout-log.dto.js';
 import { mapPublicWorkoutPlan } from '../plans/dto/public-workout-plan.dto.js';
 import { calculateWorkoutExpenditure, BiomechanicalSetInput } from '../expenditure/biomechanical-expenditure.js';
@@ -33,10 +36,38 @@ export class WorkoutLogsService {
 
   async startSession(userId: string, dto: StartWorkoutLogDto) {
     let isForeignPublicPlan = false;
+    let resolvedPlanId = dto.planId;
+    let seededExercises: Array<{
+      exerciseId: string;
+      exerciseNameSnapshot: string;
+      orderIndex: number;
+      blockId: string | null;
+      blockType: string;
+      blockPosition: number | null;
+      roundRestSeconds: number | null;
+      intraBlockRestSeconds: number | null;
+      notes?: string;
+      isExtraExercise: boolean;
+    }> = [];
 
     if (dto.planId) {
       const plan = await this.prisma.workoutPlan.findUnique({
         where: { id: dto.planId },
+        ...(dto.workoutDayId
+          ? {
+              include: {
+                workoutDays: {
+                  where: { id: dto.workoutDayId },
+                  include: {
+                    exercises: {
+                      orderBy: { orderIndex: 'asc' },
+                      include: { exercise: true },
+                    },
+                  },
+                },
+              },
+            }
+          : {}),
       });
 
       if (!plan || plan.deletedAt) {
@@ -48,23 +79,109 @@ export class WorkoutLogsService {
       }
 
       isForeignPublicPlan = plan.userId !== userId && plan.isPublic;
+
+      if (dto.workoutDayId) {
+        const selectedDay = (
+          plan as {
+            workoutDays?: Array<{
+              exercises?: Array<{
+                exerciseId: string;
+                orderIndex: number;
+                blockId?: string | null;
+                blockType?: string | null;
+                blockPosition?: number | null;
+                roundRestSeconds?: number | null;
+                intraBlockRestSeconds?: number | null;
+                notes?: string | null;
+                exercise?: { name?: string | null } | null;
+              }>;
+            }>;
+          }
+        ).workoutDays?.[0];
+
+        if (!selectedDay) {
+          throw new NotFoundException('Giorno della scheda non trovato.');
+        }
+
+        const normalizedDayExercises = normalizeExerciseBlocks(
+          [...(selectedDay.exercises ?? [])].sort((a, b) => a.orderIndex - b.orderIndex),
+        );
+        seededExercises = normalizedDayExercises.map((dayEx) => ({
+          exerciseId: dayEx.exerciseId,
+          exerciseNameSnapshot: dayEx.exercise?.name ?? 'Esercizio',
+          orderIndex: dayEx.orderIndex,
+          blockId: dayEx.blockId,
+          blockType: dayEx.blockType,
+          blockPosition: dayEx.blockPosition,
+          roundRestSeconds: dayEx.roundRestSeconds,
+          intraBlockRestSeconds: dayEx.intraBlockRestSeconds,
+          notes: dayEx.notes ?? undefined,
+          isExtraExercise: false,
+        }));
+      }
+    } else if (dto.workoutDayId) {
+      const selectedDay = await this.prisma.workoutDay.findUnique({
+        where: { id: dto.workoutDayId },
+        include: {
+          workoutPlan: true,
+          exercises: {
+            orderBy: { orderIndex: 'asc' },
+            include: { exercise: true },
+          },
+        },
+      });
+
+      if (!selectedDay || !selectedDay.workoutPlan || selectedDay.workoutPlan.deletedAt) {
+        throw new NotFoundException('Giorno della scheda non trovato.');
+      }
+
+      if (selectedDay.workoutPlan.userId !== userId && !selectedDay.workoutPlan.isPublic) {
+        throw new ForbiddenException('Non hai accesso a questa scheda.');
+      }
+
+      isForeignPublicPlan =
+        selectedDay.workoutPlan.userId !== userId && selectedDay.workoutPlan.isPublic;
+      resolvedPlanId = selectedDay.workoutPlanId;
+
+      const normalizedDayExercises = normalizeExerciseBlocks(
+        [...(selectedDay.exercises ?? [])].sort((a, b) => a.orderIndex - b.orderIndex),
+      );
+      seededExercises = normalizedDayExercises.map((dayEx) => ({
+        exerciseId: dayEx.exerciseId,
+        exerciseNameSnapshot: dayEx.exercise?.name ?? 'Esercizio',
+        orderIndex: dayEx.orderIndex,
+        blockId: dayEx.blockId,
+        blockType: dayEx.blockType,
+        blockPosition: dayEx.blockPosition,
+        roundRestSeconds: dayEx.roundRestSeconds,
+        intraBlockRestSeconds: dayEx.intraBlockRestSeconds,
+        notes: dayEx.notes ?? undefined,
+        isExtraExercise: false,
+      }));
     }
 
     const created = await this.prisma.workoutLog.create({
       data: {
         userId,
         dayNameSnapshot: dto.dayNameSnapshot,
-        planId: dto.planId,
+        planId: resolvedPlanId,
         date: dto.date ? new Date(dto.date) : new Date(),
         startedAt: new Date(),
+        ...(seededExercises.length > 0 && {
+          logExercises: {
+            create: seededExercises,
+          },
+        }),
       },
       include: {
         workoutPlan: isForeignPublicPlan
           ? {
               include: {
                 workoutDays: {
+                  orderBy: { orderIndex: 'asc' },
                   include: {
                     exercises: {
+                      orderBy: { orderIndex: 'asc' },
                       include: { exercise: true },
                     },
                   },
@@ -73,8 +190,9 @@ export class WorkoutLogsService {
             }
           : true,
         logExercises: {
+          orderBy: { orderIndex: 'asc' },
           include: {
-            logSets: true,
+            logSets: { orderBy: { orderIndex: 'asc' } },
             exercise: true,
           },
         },
@@ -97,17 +215,38 @@ export class WorkoutLogsService {
     if (log.userId !== userId) throw new ForbiddenException('Non autorizzato.');
     if (log.finishedAt) throw new BadRequestException('Sessione già terminata.');
 
+    let resolvedOrderIndex = dto.orderIndex;
+    if (resolvedOrderIndex === undefined) {
+      const existing = this.prisma.workoutLogExercise.findMany
+        ? await this.prisma.workoutLogExercise.findMany({
+            where: { workoutLogId: logId },
+            select: { orderIndex: true },
+          })
+        : [];
+      const maxExistingOrderIndex = existing.reduce(
+        (max, ex) => (ex.orderIndex > max ? ex.orderIndex : max),
+        0,
+      );
+      resolvedOrderIndex = maxExistingOrderIndex + 1;
+    }
+
     return this.prisma.workoutLogExercise.create({
       data: {
         workoutLogId: logId,
         exerciseId: dto.exerciseId,
         exerciseNameSnapshot: dto.exerciseNameSnapshot,
+        orderIndex: resolvedOrderIndex,
+        blockId: dto.blockId ?? null,
+        blockType: dto.blockType ?? WorkoutBlockType.STRAIGHT,
+        blockPosition: dto.blockPosition ?? null,
+        roundRestSeconds: dto.roundRestSeconds ?? null,
+        intraBlockRestSeconds: dto.intraBlockRestSeconds ?? null,
         notes: dto.notes,
         isExtraExercise: dto.isExtraExercise ?? false,
       },
       include: {
         exercise: true,
-        logSets: true,
+        logSets: { orderBy: { orderIndex: 'asc' } },
       },
     });
   }
@@ -196,7 +335,50 @@ export class WorkoutLogsService {
     });
   }
 
-  async skipExercise(userId: string, logExerciseId: string) {
+  async removeSet(userId: string, logExerciseId: string, setId: string) {
+    const logExercise = await this.prisma.workoutLogExercise.findUnique({
+      where: { id: logExerciseId },
+      include: { workoutLog: true },
+    });
+
+    if (!logExercise || logExercise.workoutLog.deletedAt) {
+      throw new NotFoundException('Esercizio di sessione non trovato.');
+    }
+    if (logExercise.workoutLog.userId !== userId) {
+      throw new ForbiddenException('Non autorizzato.');
+    }
+    if (logExercise.workoutLog.finishedAt) {
+      throw new BadRequestException('Sessione già terminata.');
+    }
+
+    const cleanSetId = setId.trim();
+    if (!cleanSetId) {
+      throw new NotFoundException('Serie non trovata.');
+    }
+
+    const existingSet = await this.prisma.workoutLogSet.findFirst({
+      where: {
+        workoutLogExerciseId: logExerciseId,
+        OR: [{ id: cleanSetId }, { clientSideId: cleanSetId }],
+      },
+    });
+
+    if (!existingSet) {
+      throw new NotFoundException('Serie non trovata.');
+    }
+
+    await this.prisma.workoutLogSet.delete({
+      where: { id: existingSet.id },
+    });
+
+    return {
+      deleted: true,
+      setId,
+      workoutLogExerciseId: logExerciseId,
+    };
+  }
+
+  async skipExercise(userId: string, logExerciseId: string, isSkipped = true) {
     const logExercise = await this.prisma.workoutLogExercise.findUnique({
       where: { id: logExerciseId },
       include: { workoutLog: true },
@@ -211,7 +393,99 @@ export class WorkoutLogsService {
 
     return this.prisma.workoutLogExercise.update({
       where: { id: logExerciseId },
-      data: { isSkipped: true },
+      data: { isSkipped },
+    });
+  }
+
+  async reorderLogExercises(userId: string, logId: string, dto: ReorderLogExercisesDto) {
+    const log = await this.prisma.workoutLog.findUnique({
+      where: { id: logId },
+      include: {
+        logExercises: {
+          orderBy: { orderIndex: 'asc' },
+        },
+      },
+    });
+
+    if (!log || log.deletedAt) {
+      throw new NotFoundException('Sessione non trovata.');
+    }
+    if (log.userId !== userId) {
+      throw new ForbiddenException('Non autorizzato.');
+    }
+    if (log.finishedAt) {
+      throw new BadRequestException('Sessione già terminata.');
+    }
+
+    const existingById = new Map(log.logExercises.map((ex) => [ex.id, ex]));
+    const seenIds = new Set<string>();
+    const updatesById = new Map<string, ReorderLogExercisesDto['exercises'][number]>();
+
+    for (const item of dto.exercises) {
+      if (!existingById.has(item.id)) {
+        throw new BadRequestException(`Esercizio ${item.id} non appartiene alla sessione.`);
+      }
+      if (seenIds.has(item.id)) {
+        throw new BadRequestException(`Esercizio duplicato ${item.id} nel riordino.`);
+      }
+      seenIds.add(item.id);
+      updatesById.set(item.id, item);
+    }
+
+    const merged = log.logExercises.map((ex) => {
+      const patch = updatesById.get(ex.id);
+      if (!patch) {
+        return {
+          id: ex.id,
+          orderIndex: ex.orderIndex,
+          blockId: ex.blockId,
+          blockType: ex.blockType,
+          blockPosition: ex.blockPosition,
+          roundRestSeconds: ex.roundRestSeconds,
+          intraBlockRestSeconds: ex.intraBlockRestSeconds,
+        };
+      }
+      return {
+        id: ex.id,
+        orderIndex: patch.orderIndex,
+        blockId: patch.blockId !== undefined ? patch.blockId : ex.blockId,
+        blockType: patch.blockType !== undefined ? patch.blockType : ex.blockType,
+        blockPosition: patch.blockPosition !== undefined ? patch.blockPosition : ex.blockPosition,
+        roundRestSeconds:
+          patch.roundRestSeconds !== undefined ? patch.roundRestSeconds : ex.roundRestSeconds,
+        intraBlockRestSeconds:
+          patch.intraBlockRestSeconds !== undefined
+            ? patch.intraBlockRestSeconds
+            : ex.intraBlockRestSeconds,
+      };
+    });
+
+    const sorted = [...merged].sort((a, b) => a.orderIndex - b.orderIndex);
+    const normalized = normalizeExerciseBlocks(sorted);
+
+    return this.prisma.$transaction(async (tx) => {
+      for (const item of normalized) {
+        await tx.workoutLogExercise.update({
+          where: { id: item.id },
+          data: {
+            orderIndex: item.orderIndex,
+            blockId: item.blockId,
+            blockType: item.blockType,
+            blockPosition: item.blockPosition,
+            roundRestSeconds: item.roundRestSeconds,
+            intraBlockRestSeconds: item.intraBlockRestSeconds,
+          },
+        });
+      }
+
+      return tx.workoutLogExercise.findMany({
+        where: { workoutLogId: logId },
+        orderBy: { orderIndex: 'asc' },
+        include: {
+          exercise: true,
+          logSets: { orderBy: { orderIndex: 'asc' } },
+        },
+      });
     });
   }
 
@@ -220,8 +494,9 @@ export class WorkoutLogsService {
       where: { id: logId },
       include: {
         logExercises: {
+          orderBy: { orderIndex: 'asc' },
           include: {
-            logSets: true,
+            logSets: { orderBy: { orderIndex: 'asc' } },
             exercise: true,
           },
         },
@@ -463,7 +738,11 @@ export class WorkoutLogsService {
       },
       include: {
         logExercises: {
-          include: { logSets: true },
+          orderBy: { orderIndex: 'asc' },
+          include: {
+            logSets: { orderBy: { orderIndex: 'asc' } },
+            exercise: true,
+          },
         },
       },
     });
@@ -895,7 +1174,11 @@ export class WorkoutLogsService {
       where: { userId, deletedAt: null },
       include: {
         logExercises: {
-          include: { logSets: true },
+          orderBy: { orderIndex: 'asc' },
+          include: {
+            logSets: { orderBy: { orderIndex: 'asc' } },
+            exercise: true,
+          },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -907,7 +1190,11 @@ export class WorkoutLogsService {
       where: { id },
       include: {
         logExercises: {
-          include: { logSets: true },
+          orderBy: { orderIndex: 'asc' },
+          include: {
+            logSets: { orderBy: { orderIndex: 'asc' } },
+            exercise: true,
+          },
         },
       },
     });
