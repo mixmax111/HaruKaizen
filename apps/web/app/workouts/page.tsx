@@ -95,7 +95,7 @@ function extractApiError(err: unknown, fallback: string): string {
 
 export default function WorkoutsPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const { isAdvanced } = useExperienceMode();
 
   const [plans, setPlans] = useState<WorkoutPlanItem[]>([]);
@@ -137,6 +137,7 @@ export default function WorkoutsPage() {
   }, []);
 
   useEffect(() => {
+    if (authLoading || !user) return;
     let active = true;
 
     Promise.all([
@@ -167,7 +168,7 @@ export default function WorkoutsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, user]);
 
   const handleOpenCreateModal = () => {
     setEditingPlan(null);

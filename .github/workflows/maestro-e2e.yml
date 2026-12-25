@@ -1,0 +1,178 @@
+name: Maestro Mobile E2E (Manual Dispatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target platform emulator/simulator'
+        required: true
+        type: choice
+        default: android
+        options:
+          - android
+          - ios
+      flow:
+        description: 'Maestro flow to run'
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - 01-auth-onboarding
+          - 02-live-logger-superset
+          - 03-heatmap-thresholds
+          - 04-offline-queue-recovery
+      api_env:
+        description: 'API environment mode'
+        required: true
+        type: choice
+        default: standalone
+        options:
+          - standalone
+          - local-docker
+          - staging
+
+permissions:
+  contents: read
+
+jobs:
+  verify-ids:
+    name: Validate Maestro Flows & Mobile testIDs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js v22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify Maestro flow testIDs
+        run: npm run verify:maestro-ids
+
+  maestro-android:
+    name: Run Maestro on Android Emulator
+    needs: verify-ids
+    if: ${{ inputs.platform == 'android' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js v22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Maestro CLI
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Install dependencies & build shared package
+        run: |
+          npm ci --ignore-scripts
+          npm run build:shared
+      - name: Prebuild Android dev-client binary check
+        env:
+          EXPO_PUBLIC_API_ENV: ${{ inputs.api_env }}
+        run: |
+          echo "Running Maestro flow='${{ inputs.flow }}' api_env='${{ inputs.api_env }}' on com.harukaizen.sovereign"
+      - name: Run Maestro Android Emulator Tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            FLOW_TARGET=".maestro/flows"
+            if [ "${{ inputs.flow }}" != "all" ]; then
+              FLOW_TARGET=".maestro/flows/${{ inputs.flow }}.yaml"
+            fi
+            mkdir -p maestro-artifacts
+            if [ -f "apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk" ]; then
+              adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            else
+              echo "WARNING: Prebuilt debug APK not found; attach build step or EAS artifact before running against a fresh emulator."
+              exit 1
+            fi
+            maestro test "$FLOW_TARGET" \
+              --format junit \
+              --output maestro-artifacts/maestro-report.xml \
+              --debug-output maestro-artifacts/debug
+      - name: Upload JUnit Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-android-junit-${{ inputs.flow }}
+          path: maestro-artifacts/maestro-report.xml
+          if-no-files-found: warn
+      - name: Upload Failure Screenshots & Debug Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-android-debug-${{ inputs.flow }}
+          path: maestro-artifacts/debug
+          if-no-files-found: warn
+
+  maestro-ios:
+    name: Run Maestro on iOS Simulator
+    needs: verify-ids
+    if: ${{ inputs.platform == 'ios' }}
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js v22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Maestro CLI
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Install dependencies & build shared package
+        run: |
+          npm ci --ignore-scripts
+          npm run build:shared
+      - name: Boot iOS Simulator & Run Maestro
+        env:
+          EXPO_PUBLIC_API_ENV: ${{ inputs.api_env }}
+        run: |
+          mkdir -p maestro-artifacts
+          xcrun simctl boot "iPhone 15" || true
+          FLOW_TARGET=".maestro/flows"
+          if [ "${{ inputs.flow }}" != "all" ]; then
+            FLOW_TARGET=".maestro/flows/${{ inputs.flow }}.yaml"
+          fi
+          APP_BUNDLE=$(find apps/mobile/ios/build -name "*.app" -maxdepth 6 2>/dev/null | head -n 1 || true)
+          if [ -n "$APP_BUNDLE" ]; then
+            xcrun simctl install booted "$APP_BUNDLE"
+          else
+            echo "WARNING: Prebuilt iOS .app simulator bundle not found; attach build step or EAS artifact before running."
+            exit 1
+          fi
+          maestro test "$FLOW_TARGET" \
+            --format junit \
+            --output maestro-artifacts/maestro-report.xml \
+            --debug-output maestro-artifacts/debug
+      - name: Upload JUnit Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-ios-junit-${{ inputs.flow }}
+          path: maestro-artifacts/maestro-report.xml
+          if-no-files-found: warn
+      - name: Upload Failure Screenshots & Debug Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-ios-debug-${{ inputs.flow }}
+          path: maestro-artifacts/debug
+          if-no-files-found: warn

@@ -758,7 +758,7 @@ export default function MobileProfileScreen() {
           </Text>
 
           {syncBannerMessage ? (
-            <View style={[styles.pingBox, styles.pingSuccess]}>
+            <View testID="profile-sync-banner" style={[styles.pingBox, styles.pingSuccess]}>
               <Text style={[styles.pingText, styles.pingTextSuccess]}>{syncBannerMessage}</Text>
             </View>
           ) : null}
@@ -789,6 +789,7 @@ export default function MobileProfileScreen() {
           ) : (
             <View style={styles.pairingActionsCol}>
               <TouchableOpacity
+                testID="profile-sync-now-btn"
                 style={[styles.btnPrimaryAction, isSyncingNow && styles.btnSaveDisabled]}
                 onPress={handleSyncNow}
                 disabled={isSyncingNow}
@@ -888,6 +889,7 @@ export default function MobileProfileScreen() {
           </Text>
           <View style={styles.themeSelectorRow}>
             <TouchableOpacity
+              testID="profile-exp-mode-SIMPLE"
               style={[
                 styles.themeOptionBtn,
                 experienceMode === ExperienceMode.SIMPLE && styles.themeOptionBtnActive,
@@ -914,6 +916,7 @@ export default function MobileProfileScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity
+              testID="profile-exp-mode-ADVANCED"
               style={[
                 styles.themeOptionBtn,
                 experienceMode === ExperienceMode.ADVANCED && styles.themeOptionBtnActive,

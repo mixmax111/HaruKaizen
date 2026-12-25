@@ -1,0 +1,33 @@
+appId: com.harukaizen.sovereign
+---
+# Flow 04: Offline Queue Recovery (Airplane Mode -> mutations -> reconnect -> flush)
+- launchApp:
+    clearState: false
+- setAirplaneMode: enabled
+- tapOn:
+    id: "tab-nutrition"
+- assertVisible:
+    id: "hydration-card"
+- tapOn:
+    id: "hydration-quick-250"
+- tapOn:
+    id: "hydration-quick-500"
+- tapOn:
+    id: "tab-workout"
+- tapOn:
+    id: "set-toggle-0-0"
+- tapOn:
+    id: "workout-finish-btn"
+- tapOn:
+    id: "tab-home"
+- assertVisible:
+    id: "home-overview-screen"
+- assertVisible:
+    id: "home-sync-card"
+- assertVisible:
+    id: "home-sync-pending-count"
+- setAirplaneMode: disabled
+- tapOn:
+    id: "home-sync-now-btn"
+- assertVisible:
+    id: "home-sync-card"

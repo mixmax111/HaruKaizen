@@ -63,6 +63,7 @@ export default function TabsLayout() {
         options={{
           title: 'Panoramica',
           headerTitle: 'HaruKaizen',
+          tabBarButtonTestID: 'tab-home',
           tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
             <HomeIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
           ),
@@ -73,6 +74,7 @@ export default function TabsLayout() {
         options={{
           title: 'Allenamenti',
           headerTitle: 'Allenamento',
+          tabBarButtonTestID: 'tab-workout',
           tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
             <DumbbellIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
           ),
@@ -83,6 +85,7 @@ export default function TabsLayout() {
         options={{
           title: 'Nutrizione',
           headerTitle: 'Diario Alimentare',
+          tabBarButtonTestID: 'tab-nutrition',
           tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
             <LeafIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
           ),
@@ -93,6 +96,7 @@ export default function TabsLayout() {
         options={{
           title: 'Progressi',
           headerTitle: 'Progressi Visivi',
+          tabBarButtonTestID: 'tab-progress',
           tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
             <CameraIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
           ),
@@ -103,6 +107,7 @@ export default function TabsLayout() {
         options={{
           title: 'Profilo',
           headerTitle: 'Profilo e Preferenze',
+          tabBarButtonTestID: 'tab-profile',
           tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) => (
             <UserIcon color={color} size={21} strokeWidth={focused ? 2.1 : 1.75} />
           ),

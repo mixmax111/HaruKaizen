@@ -260,7 +260,7 @@ export default function MobileHomeOverviewScreen() {
   const cleanHost = API_BASE_URL.replace(/^https?:\/\//, '').replace(/\/api\/v1$/, '');
 
   return (
-    <View style={styles.container}>
+    <View testID="home-overview-screen" style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* 1. Header con titolo sereno e toggle Tema Chiaro / Scuro */}
         <View style={styles.headerRow}>
@@ -290,12 +290,13 @@ export default function MobileHomeOverviewScreen() {
         <View style={styles.statusCard}>
           <View style={styles.statusTopRow}>
             {isStandalone ? (
-              <View style={styles.connectionPill}>
+              <View testID="home-connection-pill" style={styles.connectionPill}>
                 <ShieldCheckIcon size={13} color={colors.primary} />
                 <Text style={styles.connectionText}>Solo telefono · Locale</Text>
               </View>
             ) : (
               <View
+                testID="home-connection-pill"
                 style={[
                   styles.connectionPill,
                   !isConnected && styles.connectionPillOffline,
@@ -462,11 +463,11 @@ export default function MobileHomeOverviewScreen() {
 
         {/* 4. Scheda Sincronizzazione Offline (solo Cloud Paired) */}
         {!isStandalone && (isAdvanced || totalPending > 0) && (
-          <View style={styles.syncCard}>
+          <View testID="home-sync-card" style={styles.syncCard}>
             <View style={styles.syncHeaderRow}>
               <View style={styles.syncTitleGroup}>
                 <Text style={styles.syncTitle}>Sincronizzazione dati</Text>
-                <Text style={styles.syncSubtitle}>
+                <Text testID="home-sync-pending-count" style={styles.syncSubtitle}>
                   {totalPending === 0
                     ? 'Tutti gli eventi locali sono aggiornati'
                     : `${totalPending} elementi in attesa di invio`}
@@ -511,6 +512,7 @@ export default function MobileHomeOverviewScreen() {
 
             <View style={styles.actionRow}>
               <TouchableOpacity
+                testID="home-sync-now-btn"
                 style={[styles.btnSync, isAnySyncing && styles.btnSyncDisabled]}
                 disabled={isAnySyncing}
                 onPress={handleManualSync}
@@ -524,6 +526,7 @@ export default function MobileHomeOverviewScreen() {
 
               {isAdvanced && (
                 <TouchableOpacity
+                  testID="home-sync-logs-btn"
                   style={styles.btnLogs}
                   onPress={handleOpenLogs}
                   activeOpacity={0.8}

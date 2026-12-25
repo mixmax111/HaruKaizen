@@ -2079,6 +2079,7 @@ export default function NutritionScreen() {
                 {HYDRATION_QUICK_PRESETS_ML.map((presetMl) => (
                   <TouchableOpacity
                     key={presetMl}
+                    testID={`hydration-quick-${presetMl}`}
                     style={[
                       styles.hydrationQuickBtn,
                       isHydrationMutating && styles.hydrationBtnDisabled,
@@ -2094,6 +2095,7 @@ export default function NutritionScreen() {
 
                 {latestHydrationEntry ? (
                   <TouchableOpacity
+                    testID="hydration-undo-btn"
                     style={[
                       styles.hydrationUndoBtn,
                       isHydrationMutating && styles.hydrationBtnDisabled,

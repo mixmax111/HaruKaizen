@@ -809,11 +809,64 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
       let failed = 0;
       const syncedOrDroppedIds = new Set<string>();
       const failedErrors = new Map<string, string>();
+      const persistedSyncedIds = new Set<string>();
 
       const db = dbOverride ?? (isDatabaseInitialized() ? getDatabase() : null);
 
+      const persistReconciliation = async (
+        chunkSyncedIds: Set<string>,
+        chunkFailedErrors: Map<string, string>,
+        markIsSyncing: boolean,
+        lastSyncErrorValue: string | null,
+      ) => {
+        const now = new Date().toISOString();
+        let reconciledQueue: OfflineMutation[] = [];
+
+        // Riconcilia contro l'ultima get().queue dentro set funzionale per preservare mutazioni aggiunte durante il flush
+        set((currentState) => {
+          reconciledQueue = currentState.queue
+            .filter((item) => !chunkSyncedIds.has(item.id))
+            .map((item) => {
+              if (chunkFailedErrors.has(item.id)) {
+                return {
+                  ...item,
+                  retryCount: (item.retryCount || 0) + 1,
+                  lastError: chunkFailedErrors.get(item.id),
+                };
+              }
+              return item;
+            });
+
+          return {
+            queue: reconciledQueue,
+            isSyncing: markIsSyncing,
+            ...(chunkSyncedIds.size > 0 ? { lastSyncAt: now } : {}),
+            ...(lastSyncErrorValue !== null ? { lastSyncError: lastSyncErrorValue } : {}),
+          };
+        });
+
+        await AsyncStorage.setItem(OFFLINE_OUTBOX_STORAGE_KEY, JSON.stringify(reconciledQueue));
+        if (isDatabaseInitialized()) {
+          try {
+            for (const syncedId of chunkSyncedIds) {
+              if (!persistedSyncedIds.has(syncedId)) {
+                markOutboxSynced(syncedId);
+                persistedSyncedIds.add(syncedId);
+              }
+            }
+            for (const [failedId, errorText] of chunkFailedErrors.entries()) {
+              markOutboxFailed(failedId, errorText);
+            }
+          } catch {
+            // ignore SQLite mirror failure
+          }
+        }
+      };
+
       for (let i = 0; i < sortedQueue.length; i += BATCH_CHUNK_SIZE) {
         const chunk = sortedQueue.slice(i, i + BATCH_CHUNK_SIZE);
+        const chunkSyncedIds = new Set<string>();
+        const chunkFailedErrors = new Map<string, string>();
         const payloadMutations = chunk.map((m) => ({
           id: m.id,
           type: m.type,
@@ -824,90 +877,74 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, get) => ({
               : m.payload,
         }));
 
-        const res = await apiClient.post('/sync/batch', { mutations: payloadMutations });
-        const responseJson = res.data;
-        const data: BatchSyncResponse = responseJson?.data || responseJson;
+        try {
+          const res = await apiClient.post('/sync/batch', { mutations: payloadMutations });
+          const responseJson = res.data;
+          const data: BatchSyncResponse = responseJson?.data || responseJson;
 
-        const resultMap = new Map<string, MutationResult>();
-        if (data && Array.isArray(data.results)) {
-          for (const r of data.results) {
-            resultMap.set(r.id, r);
+          const resultMap = new Map<string, MutationResult>();
+          if (data && Array.isArray(data.results)) {
+            for (const r of data.results) {
+              resultMap.set(r.id, r);
+            }
           }
-        }
 
-        for (const item of chunk) {
-          const result = resultMap.get(item.id);
-          if (result) {
-            if (result.status === 'SYNCED' || result.status === 'ALREADY_SYNCED') {
-              synced++;
-              syncedOrDroppedIds.add(item.id);
-              if (db) {
-                try {
-                  markLocalEntitySyncedByMutation(item, result.serverId, db);
-                } catch {
-                  // ignore individual mark-synced error
-                }
-              }
-            } else if (result.status === 'REJECTED_STALE') {
-              synced++;
-              syncedOrDroppedIds.add(item.id);
-              if (result.winner) {
-                await applyWinnerRecordToLocalState(item.type, item.id, result.winner);
-                if (db && !isDatabaseInitialized()) {
+          for (const item of chunk) {
+            const result = resultMap.get(item.id);
+            if (result) {
+              if (result.status === 'SYNCED' || result.status === 'ALREADY_SYNCED') {
+                synced++;
+                syncedOrDroppedIds.add(item.id);
+                chunkSyncedIds.add(item.id);
+                if (db) {
                   try {
-                    applySingleWinnerToSqlite(item.type, result.winner, db);
+                    markLocalEntitySyncedByMutation(item, result.serverId, db);
                   } catch {
-                    // ignore
+                    // ignore individual mark-synced error
                   }
                 }
+              } else if (result.status === 'REJECTED_STALE') {
+                synced++;
+                syncedOrDroppedIds.add(item.id);
+                chunkSyncedIds.add(item.id);
+                if (result.winner) {
+                  await applyWinnerRecordToLocalState(item.type, item.id, result.winner);
+                  if (db && !isDatabaseInitialized()) {
+                    try {
+                      applySingleWinnerToSqlite(item.type, result.winner, db);
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }
+              } else {
+                failed++;
+                const errText = result.error || 'Fallimento sincronizzazione server';
+                failedErrors.set(item.id, errText);
+                chunkFailedErrors.set(item.id, errText);
               }
             } else {
               failed++;
-              failedErrors.set(item.id, result.error || 'Fallimento sincronizzazione server');
             }
-          } else {
-            failed++;
           }
+
+          // Persisti subito il chunk completato prima di inviare il successivo
+          const isLastChunk = i + BATCH_CHUNK_SIZE >= sortedQueue.length;
+          await persistReconciliation(chunkSyncedIds, chunkFailedErrors, !isLastChunk, null);
+        } catch (chunkErr: any) {
+          const errorMsg =
+            chunkErr?.response?.data?.message ||
+            chunkErr?.response?.data?.error?.message ||
+            chunkErr?.message ||
+            'Errore di rete durante la sincronizzazione';
+          console.warn('[OfflineSyncQueue] Errore durante il flush della coda offline:', errorMsg);
+          await persistReconciliation(syncedOrDroppedIds, new Map(), false, errorMsg);
+          return { synced, failed: Math.max(failed, sortedQueue.length - synced) };
         }
       }
 
-      const now = new Date().toISOString();
-      let reconciledQueue: OfflineMutation[] = [];
-
-      // Riconcilia contro l'ultima get().queue dentro set funzionale per preservare mutazioni aggiunte durante il flush
-      set((currentState) => {
-        reconciledQueue = currentState.queue
-          .filter((item) => !syncedOrDroppedIds.has(item.id))
-          .map((item) => {
-            if (failedErrors.has(item.id)) {
-              return {
-                ...item,
-                retryCount: (item.retryCount || 0) + 1,
-                lastError: failedErrors.get(item.id),
-              };
-            }
-            return item;
-          });
-
-        return {
-          queue: reconciledQueue,
-          isSyncing: false,
-          lastSyncAt: now,
-        };
-      });
-
-      await AsyncStorage.setItem(OFFLINE_OUTBOX_STORAGE_KEY, JSON.stringify(reconciledQueue));
-      if (isDatabaseInitialized()) {
-        try {
-          for (const syncedId of syncedOrDroppedIds) {
-            markOutboxSynced(syncedId);
-          }
-          for (const [failedId, errorText] of failedErrors.entries()) {
-            markOutboxFailed(failedId, errorText);
-          }
-        } catch {
-          // ignore SQLite mirror failure
-        }
+      if (syncedOrDroppedIds.size === 0 && failedErrors.size === 0) {
+        set({ isSyncing: false });
       }
       return { synced, failed };
     } catch (err: any) {

@@ -1,0 +1,59 @@
+appId: com.harukaizen.sovereign
+---
+# Flow 03: Weekly Muscle Volume Heatmap & 3-tier MEV/MAV/MRV threshold validation
+- launchApp:
+    clearState: false
+- tapOn:
+    id: "tab-workout"
+- assertVisible:
+    id: "workout-open-heatmap-btn"
+- tapOn:
+    id: "workout-open-heatmap-btn"
+- assertVisible:
+    id: "volume-heatmap-panel"
+- assertVisible:
+    id: "heatmap-muscle-CHEST"
+- assertVisible:
+    id: "heatmap-status-CHEST"
+- tapOn:
+    id: "heatmap-muscle-CHEST"
+- assertVisible:
+    id: "heatmap-breakdown-tooltip"
+- tapOn:
+    id: "heatmap-edit-thresholds-btn"
+- assertVisible:
+    id: "threshold-editor-modal"
+# Invalid ordering (MEV > MRV) triggers inline validation error
+- tapOn:
+    id: "threshold-input-mev"
+- eraseText: 10
+- inputText: "25"
+- tapOn:
+    id: "threshold-input-mrv"
+- eraseText: 10
+- inputText: "10"
+- tapOn:
+    id: "threshold-save-btn"
+- assertVisible:
+    id: "threshold-validation-error"
+# Valid thresholds save & close cleanly
+- tapOn:
+    id: "threshold-input-mev"
+- eraseText: 10
+- inputText: "6"
+- tapOn:
+    id: "threshold-input-mav-min"
+- eraseText: 10
+- inputText: "10"
+- tapOn:
+    id: "threshold-input-mav-max"
+- eraseText: 10
+- inputText: "16"
+- tapOn:
+    id: "threshold-input-mrv"
+- eraseText: 10
+- inputText: "22"
+- tapOn:
+    id: "threshold-save-btn"
+- assertVisible:
+    id: "volume-heatmap-panel"

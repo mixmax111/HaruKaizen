@@ -131,6 +131,7 @@ export default function WelcomeOnboardingScreen() {
 
   return (
     <KeyboardAvoidingView
+      testID="welcome-screen"
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
@@ -188,6 +189,7 @@ export default function WelcomeOnboardingScreen() {
           </Text>
 
           <TouchableOpacity
+            testID="welcome-quick-setup-toggle"
             style={styles.quickToggleBtn}
             onPress={() => setShowQuickSetup((prev) => !prev)}
             activeOpacity={0.8}
@@ -205,6 +207,7 @@ export default function WelcomeOnboardingScreen() {
                 <View style={styles.col}>
                   <Text style={styles.label}>Altezza (cm)</Text>
                   <TextInput
+                    testID="welcome-height-input"
                     value={heightCm}
                     onChangeText={setHeightCm}
                     placeholder="175"
@@ -216,6 +219,7 @@ export default function WelcomeOnboardingScreen() {
                 <View style={styles.col}>
                   <Text style={styles.label}>Peso attuale (kg)</Text>
                   <TextInput
+                    testID="welcome-weight-input"
                     value={weightKg}
                     onChangeText={setWeightKg}
                     placeholder="72.4"
@@ -229,6 +233,7 @@ export default function WelcomeOnboardingScreen() {
               <View>
                 <Text style={styles.label}>Data di nascita (AAAA-MM-GG)</Text>
                 <TextInput
+                  testID="welcome-birthdate-input"
                   value={birthDate}
                   onChangeText={setBirthDate}
                   placeholder="1994-06-15"
@@ -247,6 +252,7 @@ export default function WelcomeOnboardingScreen() {
                   ].map((opt) => (
                     <TouchableOpacity
                       key={opt.key}
+                      testID={`welcome-sex-${opt.key}`}
                       style={[styles.chip, sex === opt.key && styles.chipActive]}
                       onPress={() => setSex((prev) => (prev === opt.key ? null : opt.key))}
                     >
@@ -292,6 +298,7 @@ export default function WelcomeOnboardingScreen() {
                   ].map((opt) => (
                     <TouchableOpacity
                       key={opt.key}
+                      testID={`welcome-exp-${opt.key}`}
                       style={[
                         styles.chip,
                         selectedExpMode === opt.key && styles.chipActive,
@@ -320,6 +327,7 @@ export default function WelcomeOnboardingScreen() {
           )}
 
           <TouchableOpacity
+            testID="welcome-start-standalone-btn"
             style={[styles.primaryBtn, isStartingStandalone && { opacity: 0.7 }]}
             onPress={handleStartStandalone}
             disabled={isStartingStandalone}
@@ -352,6 +360,7 @@ export default function WelcomeOnboardingScreen() {
           </Text>
 
           <TouchableOpacity
+            testID="welcome-open-qr-btn"
             style={styles.qrBtn}
             onPress={() => setIsQrModalOpen(true)}
             activeOpacity={0.85}
@@ -361,12 +370,14 @@ export default function WelcomeOnboardingScreen() {
 
           <View style={styles.authLinksRow}>
             <TouchableOpacity
+              testID="welcome-go-login-btn"
               style={styles.linkBtn}
               onPress={() => router.push('/(auth)/login')}
             >
               <Text style={styles.linkBtnText}>Accedi con Email</Text>
             </TouchableOpacity>
             <TouchableOpacity
+              testID="welcome-go-register-btn"
               style={styles.linkBtn}
               onPress={() => router.push('/(auth)/register')}
             >

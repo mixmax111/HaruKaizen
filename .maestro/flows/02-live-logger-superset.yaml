@@ -1,0 +1,49 @@
+appId: com.harukaizen.sovereign
+---
+# Flow 02: Live Logger Superset rotation, INTRA_BLOCK / END_OF_ROUND timer & Undo
+- launchApp:
+    clearState: false
+- tapOn:
+    id: "tab-workout"
+- assertVisible:
+    id: "workout-screen"
+- tapOn:
+    id: "workout-merge-superset-btn"
+- assertVisible:
+    id: "superset-block-A"
+- assertVisible:
+    id: "superset-badge-A1"
+- assertVisible:
+    id: "superset-badge-A2"
+# Complete A1 set 1 -> focus advances to A2
+- tapOn:
+    id: "set-toggle-0-0"
+- assertVisible:
+    id: "set-row-active-indicator"
+# Complete A2 set 1 -> triggers END_OF_ROUND rest banner
+- tapOn:
+    id: "set-toggle-1-0"
+- assertVisible:
+    id: "rest-timer-banner"
+- assertVisible:
+    id: "rest-timer-phase-label"
+- assertVisible:
+    id: "rest-timer-countdown"
+- tapOn:
+    id: "rest-timer-plus-15-btn"
+- tapOn:
+    id: "rest-timer-minus-15-btn"
+# Undo A2 set 1 cancels round rest timer
+- tapOn:
+    id: "set-toggle-1-0"
+- assertNotVisible:
+    id: "rest-timer-banner"
+# Re-complete A2 set 1, skip timer, finish workout
+- tapOn:
+    id: "set-toggle-1-0"
+- assertVisible:
+    id: "rest-timer-skip-btn"
+- tapOn:
+    id: "rest-timer-skip-btn"
+- tapOn:
+    id: "workout-finish-btn"

@@ -187,8 +187,13 @@ test.describe('HaruKaizen Web E2E Smoke Journeys', () => {
     ).toBeVisible();
 
     const ingredientInput = page.getByPlaceholder('Cerca ingrediente da aggiungere...');
+    const searchResponsePromise = page
+      .waitForResponse((res) => res.url().includes('/food') && res.status() < 500, {
+        timeout: 5_000,
+      })
+      .catch(() => null);
     await ingredientInput.fill('avena');
-    await page.waitForTimeout(400);
+    await searchResponsePromise;
     await page.getByRole('button', { name: /^Annulla$/i }).click();
     await expect(
       page.getByRole('heading', { name: /Nuova Ricetta Personalizzata/i })

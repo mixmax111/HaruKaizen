@@ -288,6 +288,7 @@ export default function MobileLoginScreen() {
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>Email</Text>
             <TextInput
+              testID="login-email-input"
               style={[
                 styles.textInput,
                 isFocusedEmail && styles.textInputFocused,
@@ -307,6 +308,7 @@ export default function MobileLoginScreen() {
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>Password</Text>
             <TextInput
+              testID="login-password-input"
               style={[
                 styles.textInput,
                 isFocusedPassword && styles.textInputFocused,
@@ -331,6 +333,7 @@ export default function MobileLoginScreen() {
 
           {/* Sign In Button */}
           <TouchableOpacity
+            testID="login-submit-btn"
             style={[
               styles.btnSignIn,
               isLoading && styles.btnSignInDisabled,

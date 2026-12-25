@@ -26,6 +26,7 @@
     "db:seed": "prisma db seed",
     "db:dedup-foods": "npm run db:dedup-foods --workspace=api",
     "lint:no-disabled-tests": "oxlint --vitest-plugin --jest-plugin -A all -D vitest/no-disabled-tests -D jest/no-disabled-tests",
+    "verify:maestro-ids": "node scripts/verify-maestro-ids.mjs",
     "postinstall": "npm run build:shared && prisma generate"
   },
   "prisma": {

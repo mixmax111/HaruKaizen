@@ -297,7 +297,7 @@ export default function LiveGymLoggerPage() {
   const [catalogCategory, setCatalogCategory] = useState<string>('ALL');
 
   // Auth & Profile state
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const { isAdvanced } = useExperienceMode();
   const [measurements, setMeasurements] = useState<MeasurementRecord[]>([]);
 
@@ -366,6 +366,7 @@ export default function LiveGymLoggerPage() {
 
   // 1. Initial Data Fetch: Check for unfinished session, load plans, measurements & settings
   useEffect(() => {
+    if (authLoading || !user) return;
     let mounted = true;
 
     async function init() {
@@ -530,7 +531,7 @@ export default function LiveGymLoggerPage() {
     return () => {
       mounted = false;
     };
-  }, [fetchGhostBatch]);
+  }, [authLoading, user, fetchGhostBatch]);
 
   // 2. Timer allenamento continuo (derivato da startedAt per evitare drift o reset)
   const sessionId = session?.id;

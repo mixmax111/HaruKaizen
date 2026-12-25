@@ -1,0 +1,38 @@
+appId: com.harukaizen.sovereign
+---
+# Flow 01: Auth & Onboarding (Standalone quick setup + ExperienceMode toggle)
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "welcome-screen"
+- tapOn:
+    id: "welcome-quick-setup-toggle"
+- inputText:
+    id: "welcome-height-input"
+    text: "178"
+- inputText:
+    id: "welcome-weight-input"
+    text: "75.5"
+- inputText:
+    id: "welcome-birthdate-input"
+    text: "1994-06-15"
+- tapOn:
+    id: "welcome-sex-M"
+- tapOn:
+    id: "welcome-exp-SIMPLE"
+- tapOn:
+    id: "welcome-start-standalone-btn"
+- assertVisible:
+    id: "home-overview-screen"
+- assertVisible:
+    id: "home-connection-pill"
+- tapOn:
+    id: "tab-profile"
+- tapOn:
+    id: "profile-exp-mode-ADVANCED"
+- tapOn:
+    id: "tab-nutrition"
+- assertVisible:
+    id: "hydration-card"
+- assertVisible:
+    id: "micronutrients-advanced-card"
