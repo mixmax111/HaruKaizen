@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { ADAPTIVE_TDEE_CONSTANTS } from '@harukaizen/shared';
 import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
+import { useAuth } from '../../lib/auth-context';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 import type {
   AdaptiveCheckInHistoryEntry,
@@ -189,6 +190,7 @@ function WeightTrendSparkline({ series }: { series: WeightTrendPoint[] }) {
 }
 
 export function AdaptiveTdeeCard({ refreshKey, onTargetsUpdated }: AdaptiveTdeeCardProps) {
+  const { user, isLoading: authLoading } = useAuth();
   const { isAdvanced } = useExperienceMode();
   const [data, setData] = useState<AdaptiveTdeeResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -243,6 +245,11 @@ export function AdaptiveTdeeCard({ refreshKey, onTargetsUpdated }: AdaptiveTdeeC
 
   useEffect(() => {
     isMountedRef.current = true;
+    if (authLoading || !user) {
+      return () => {
+        isMountedRef.current = false;
+      };
+    }
     const timer = setTimeout(() => {
       void loadAdaptiveTdee();
     }, 0);
@@ -255,7 +262,7 @@ export function AdaptiveTdeeCard({ refreshKey, onTargetsUpdated }: AdaptiveTdeeC
         abortRef.current = null;
       }
     };
-  }, [refreshKey, loadAdaptiveTdee]);
+  }, [authLoading, user, refreshKey, loadAdaptiveTdee]);
 
   const handleCheckInDecision = async (decision: 'ACCEPT' | 'DISMISS') => {
     setIsSubmitting(true);

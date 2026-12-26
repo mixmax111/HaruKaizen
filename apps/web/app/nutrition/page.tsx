@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
 import { apiClient, getApiErrorMessage, isCanceledError } from '../../lib/api';
+import { useAuth } from '../../lib/auth-context';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 import type { NutritionSummaryData } from '../../lib/nutrition-types';
 import {
@@ -56,6 +57,7 @@ function getPreviousIsoDate(dateStr: string): string {
 }
 
 export default function NutritionPage() {
+  const { user, isLoading: authLoading } = useAuth();
   const { isAdvanced } = useExperienceMode();
   const [selectedDate, setSelectedDate] = useState<string>(
     new Date().toISOString().split('T')[0],
@@ -122,6 +124,7 @@ export default function NutritionPage() {
   );
 
   useEffect(() => {
+    if (authLoading || !user) return;
     const timer = setTimeout(() => {
       void fetchNutrition(selectedDate);
     }, 0);
@@ -131,7 +134,7 @@ export default function NutritionPage() {
         fetchAbortRef.current.abort();
       }
     };
-  }, [selectedDate, fetchNutrition]);
+  }, [authLoading, user, selectedDate, fetchNutrition]);
 
   const handleNutritionChanged = useCallback(() => {
     void fetchNutrition();

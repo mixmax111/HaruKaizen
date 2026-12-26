@@ -9,6 +9,7 @@ import { initializeDatabase, resetDatabaseForTests } from '../db/client';
 import { upsertDailyBiometricFromServer } from '../db/repositories/biometricsRepository';
 import { createHydrationLog } from '../db/repositories/hydrationRepository';
 import { createWorkoutLog } from '../db/repositories/workoutRepository';
+import { updateLocalSettings } from '../db/repositories/settingsRepository';
 import {
   buildLocalWellnessContext,
   generateDeterministicStandaloneReport,
@@ -124,7 +125,11 @@ describe('standaloneAiCoach (Sprint 11 Hybrid Enrichment)', () => {
   });
 
   it('evaluates clinicalGuardrails for pregnancy and injects warnings into contextText', () => {
-    db.runSync(`UPDATE local_settings SET is_pregnant = 1, target_mode = 'MANUAL', target_calories = 1100 WHERE id = 'default'`);
+    updateLocalSettings(
+      { isPregnant: true, targetMode: 'MANUAL', targetCalories: 1100 },
+      undefined,
+      db,
+    );
     const snapshot = buildLocalWellnessContext();
     expect(snapshot.clinicalGuardrails.isPregnant).toBe(true);
     expect(snapshot.clinicalGuardrails.blockPrescriptiveDeficit).toBe(true);

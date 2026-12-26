@@ -344,7 +344,7 @@ test.describe('HaruKaizen Sprint 10–11 Pro E2E Journeys', () => {
       });
       await expect(page.getByText('Operativo')).toBeVisible({ timeout: 15_000 });
       await expect(page.getByText('PostgreSQL 17').first()).toBeVisible();
-      await expect(page.getByText('Redis 7')).toBeVisible();
+      await expect(page.getByText('Redis 7', { exact: true })).toBeVisible();
       await expect(page.getByText('Conteggio record principali')).toBeVisible();
       await expect(page.getByText('Archivi Backup PostgreSQL')).toBeVisible();
       await expect(page.getByText(/scripts\/restore-db\.sh/).first()).toBeVisible();
