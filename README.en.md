@@ -24,16 +24,18 @@
 
 ---
 
-## 📊 Project Status (`main`)
+## 📊 Project Status (`main` — `v1.0.0-rc1`)
+
+All 12 planned sprints (Blocks 1–4, Checkpoints #1–#4 `PASSED`) are complete and verified on `main`:
 
 | Module | Channel | Status | Implemented Reality on `main` |
 |---|---|:---:|---|
-| **Backend API (`apps/api`)** | REST NestJS 12 / Prisma 7 | **Late Beta** | TDEE engine, biomechanical gym expenditure, dynamic meal slots & recipes, Open Food Facts / USDA lookup, Redis shared service (food cache + distributed `ThrottlerGuard` + rotating/revoked refresh tokens `auth:rt:${jti}`), `POST /api/v1/sync/batch` + `GET /api/v1/sync/pull`, `PATCH /api/v1/workout/plans/:id`, AI `.md` knowledge assets bundled in `dist/`, production-safe `prisma/seed.ts`, GDPR export/deletion. |
-| **Frontend Web (`apps/web`)** | Next.js 16.3.8 / React 19 | **Late Beta** | Soft & Zen Light/Dark UI, `/api/v1/[...path]` reverse proxy, `/register` initial weight, dashboard telemetry, meal diary/recipes/CoW modals, manual `WorkoutPlanBuilderModal` & live gym logger, authenticated `/progress` gallery, `/insights` BYOK AI Coach & PDF Semi-RAG, CSV/XLSX/JSON portability. |
-| **Mobile App (`apps/mobile`)** | Expo SDK 58 (`~58.1.1`) / RN `0.88.1` | **Early Beta** | Soft & Zen Light/Dark UI, direct Open Food Facts lookup with delta sync, AsyncStorage outbox with Sync Push + Pull (`GET /api/v1/sync/pull`), native `RecipeEditorModal`, `/insights` AI Coach screen, barcode scanner, live workout logger & rest timer. *(Planned in Sprints 1–2: `expo-sqlite` + FTS5 local DB, zero-server Play Store Standalone mode, `Simple ↔ Avanzata` toggle, and Web -> Mobile QR Code Pairing).* |
-| **Shared Core (`packages/shared`)** | TypeScript | **Stable** | Deterministic TDEE, calorie balance, recipe nutrition calculator, biomechanical gym expenditure, rest timer state machine, eligibility & weight resolution cascade (60/60 unit tests passing). |
+| **Backend API (`apps/api`)** | REST NestJS 12 / Prisma 7 | **RC `v1.0.0-rc1`** | Adaptive TDEE V2 & Workout/Rest V3, Italian **CREA/INRAN** catalog, hydration & 18 micronutrients `JSONB`, ACSM net expenditure + weekly muscle volume heatmap (`MEV/MAV/MRV`) & supersets, **Wearables Bridge** (HMAC-SHA256 `rawBody`, CSV/JSON/XXE-safe TCX, weight dedup), optional **2FA TOTP** RFC 6238, **`hk_pat_*` API tokens & read-only MCP server** (`/api/v1/mcp`), **`/api/v1/admin/system`** RBAC diagnostics, Redis rate-limit/revocation, bidirectional sync, Hybrid AI Coach, GDPR export `1.0.0-rc1`. |
+| **Frontend Web (`apps/web`)** | Next.js 16.3.8 / React 19 | **RC `v1.0.0-rc1`** | Soft & Zen Light/Dark UI, free **`Simple ↔ Avanzata`** progressive disclosure, `15/15` routes incl. `/wearables`, `/security` (2FA QR + PAT + MCP snippet), `/admin` (live PG17/Redis/backups RBAC), `/workouts/live` supersets, `/nutrition` Health Hub, `/progress`, `/insights`, and Web → Mobile QR pairing. |
+| **Mobile App (`apps/mobile`)** | Expo SDK 58 (`~58.1.1`) / RN `0.88.1` | **RC `v1.0.0-rc1`** | Soft & Zen Light/Dark UI, **`expo-sqlite` v7 + FTS5**, **`expo-secure-store`**, **100% Standalone zero-server mode**, **QR Code Pairing** + bidirectional merge, live logger (ghost/PR/superset/heatmap), **Health Connect (Android) & HealthKit (iOS)**, enriched standalone AI Coach, Play Store `.aab` config (`versionCode: 1`, `buildNumber: "1"`), and **Maestro E2E** flows (`01..04`). |
+| **Shared Core (`packages/shared`)** | TypeScript | **Stable (`v1.0.0-rc1`)** | Deterministic TDEE V1/V2/V3, nutrition/hydration/micronutrients, CREA/INRAN, ACSM, 1RM/plate calc, `MEV/MAV/MRV` heatmap, wearables normalization & Anti-Double-Counting (`13` files, `131/131` passing). |
 
-> 📌 **Full Roadmap & Live Sprint Tracker**: see [`docs/full-development-plan-objective.md`](docs/full-development-plan-objective.md), [`docs/sprints/STATUS.md`](docs/sprints/STATUS.md), and [`ROADMAP.md`](ROADMAP.md).
+> 📌 **Docs & Tracking**: [`docs/full-development-plan-objective.md`](docs/full-development-plan-objective.md), [`docs/sprints/STATUS.md`](docs/sprints/STATUS.md), [`docs/sprints/sprint-12-debug.md`](docs/sprints/sprint-12-debug.md), [`docs/play-store-release.md`](docs/play-store-release.md), and [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
@@ -84,34 +86,36 @@ docker compose -f docker-compose.local.yml up -d --build
 
 ---
 
-## 🐳 Production Docker & Security (`docker-compose.prod.yml`)
+## 🐳 Production Docker, Caddy HTTPS & Security (`docker-compose.prod.yml`)
 
 - **Network isolation**: `postgres` (`17-alpine`) and `redis` (`7-alpine`) expose **zero host ports** and communicate solely over `backend-network`.
+- **Optional automatic HTTPS (`--profile proxy`)**: `caddy:2-alpine` (`deploy/Caddyfile`, `HARUKAIZEN_DOMAIN`, `CADDY_EMAIL`) proxies `/api/v1/*` → `api:8080` and `/*` → `web:3000`.
+- **Automated `db-backup` daemon & DR restore**: runs `pg_dump --clean --if-exists | gzip` every 6 hours inside `postgres_backups_data` (mounted `:ro` on `api` for `/admin`); restore safely with `./scripts/restore-db.sh` (live PG17 drill verified).
+- **GHCR Multi-Arch CI**: `.github/workflows/release-ghcr.yml` publishes `linux/amd64,linux/arm64` images for `api` and `web`.
 - **Fail-fast required secrets**: `POSTGRES_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `ENCRYPTION_KEY`, and `ALTCHA_HMAC_KEY` are enforced with `:?` syntax.
-- **Automated `db-backup` daemon**: runs `pg_dump | gzip` every 6 hours inside `postgres_backups_data`, retaining the latest 7 compressed dumps.
-- **Production-safe `prisma/seed.ts`**: idempotently seeds **58 verified exercises** and **10 `CERTIFIED_SEED` foods**. When `NODE_ENV=production`, default admin creation is **skipped** unless both `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (`>= 12` chars) are explicitly provided.
-- **Redis security**: used for food search caching, distributed `ThrottlerGuard` rate limiting, and rotating/revoked refresh tokens (`auth:rt:${jti}`).
-- **Key environment variables**: `REDIS_URL`, `INTERNAL_API_URL`, `WEB_ORIGIN`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, plus optional `OFF_CONTACT_EMAIL`, `OFF_PRODUCT_RATE_LIMIT`, `OFF_SEARCH_RATE_LIMIT`, `USDA_API_KEY`, `COOKIE_SECURE`, and `SHADOW_DATABASE_URL`.
+- **Production-safe `prisma/seed.ts`**: skips default admin creation in `NODE_ENV=production` unless `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (`>= 12` chars) are explicitly set.
 - **Update flow**:
   ```bash
   git pull origin main
-  docker compose -f docker-compose.prod.yml up -d --build
+  docker compose -f docker-compose.prod.yml --profile proxy up -d --build
   ```
 
 ---
 
-## 🧪 Verification & Test Baseline
+## 🧪 Verification & Test Baseline (`v1.0.0-rc1`)
 
 ```bash
-npm test --workspace=@harukaizen/shared            # 4 files, 60/60 tests passed
-npx tsc --noEmit -p packages/shared/tsconfig.json  # 0 errors
-npm run lint:no-disabled-tests                     # 0 errors, 0 warnings
-npm run lint --workspace=api                       # oxlint: 0 errors (10 unused-var warnings)
-npx tsc --noEmit -p apps/api/tsconfig.build.json   # 0 errors
-npm test --workspace=api                           # 179 unit tests (31 files) + 25 DB integration tests (4 files, requires live Postgres)
-npx tsc --noEmit -p apps/web/tsconfig.json         # 0 errors (75E/8W Web ESLint cleanup scheduled Sprint 3)
-npx tsc --noEmit -p apps/mobile/tsconfig.json      # 0 errors
-npx vitest run apps/mobile/src/services/offlineSyncQueue.spec.ts  # 1 file, 9/9 tests passed
+npm test --workspace=@harukaizen/shared            # 13 files, 131/131 passed
+npm run lint:no-disabled-tests                     # 0 errors, 0 warnings (423 files)
+npm run verify:maestro-ids                         # 92 mobile files, 4/4 flows, 68 refs, 0 missing
+npm run lint --workspace=api                       # oxlint: 0 errors, 0 warnings (199 files)
+npm test --workspace=api                           # 50 files, 357/357 unit + PG17 integration passed
+npm run test:e2e --workspace=api                   # 1 file, 11/11 HTTP E2E flows passed
+npm run lint --workspace=apps/web                  # ESLint: 0 errors, 0 warnings
+npm run build --workspace=apps/web                 # next build: 15/15 routes (Turbopack)
+npm run test:e2e --workspace=apps/web              # Playwright: 5 files, 14/14 passed (0 waitForTimeout)
+npm run lint --workspace=apps/mobile               # expo lint: 0 errors, 0 warnings
+npm test --workspace=apps/mobile                   # 14 files, 115/115 passed (+ Android bundle 1506 modules)
 ```
 
 ---

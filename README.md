@@ -25,18 +25,18 @@
 
 ---
 
-## 📊 Stato del Progetto
+## 📊 Stato del Progetto (`v1.0.0-rc1` — Sprint 0–12 completati)
 
-Sul branch `main` (consolidato con l'integrazione Docker/Sync/Security) la piattaforma si presenta nel seguente stato reale:
+Sul branch `main` (piano completo in 12 Sprint concluso, Checkpoint #1–#4 `PASSED`) la piattaforma è pronta come **Release Candidate `v1.0.0-rc1`**:
 
 | Modulo / Applicazione | Canale | Stato Attuale | Capacità Reali su `main` |
 |---|---|:---:|---|
-| **Backend API (`apps/api`)** | NestJS 12 / Prisma 7 | **Beta Avanzata** | Motore TDEE & bilancio calorico, dispendio gym ACSM, ricette e slot pasto dinamici, lookup Open Food Facts / USDA, Redis condiviso (cache alimenti + `ThrottlerGuard` distribuito + rotazione/revoca refresh token `auth:rt:${jti}`), `POST /api/v1/sync/batch` + `GET /api/v1/sync/pull`, `PATCH /api/v1/workout/plans/:id`, asset `.md` AI Coach inclusi in `dist/`, seed sicuro per produzione, export GDPR e cancellazione account. |
-| **Frontend Web (`apps/web`)** | Next.js 16.3.8 / React 19 | **Beta Avanzata** | UI Soft & Zen Light/Dark, reverse proxy App Router `/api/v1/[...path]`, `/register` con peso iniziale, dashboard telemetria, diario nutrizionale, modal ricette/quick-add/CoW, `WorkoutPlanBuilderModal` manuale e live gym logger, galleria progressi autenticata (`/progress`), `/insights` BYOK AI Coach & documenti PDF Semi-RAG, import/export CSV/XLSX/JSON. |
-| **App Mobile (`apps/mobile`)** | Expo SDK 58 (`~58.1.1`) / RN `0.88.1` | **Beta Iniziale** | UI Soft & Zen Light/Dark, lookup diretto Open Food Facts con sync delta, coda offline `AsyncStorage` con Push + Pull (`GET /api/v1/sync/pull`), `RecipeEditorModal` nativo, schermata `/insights` Coach AI, scanner barcode, live workout logger e timer di riposo. *(Nota: persistenza `expo-sqlite` + FTS5, modalità Standalone zero-server per Play Store, toggle `Simple ↔ Avanzata` e QR Code Pairing sono **pianificati negli Sprint 1–2**).* |
-| **Libreria Condivisa (`packages/shared`)** | TypeScript | **Stabile** | Motore deterministico TDEE, ripartizione macronutrienti, bilancio calorico, calcolatore ricette, spesa energetica gym ACSM, state machine timer di riposo, regole di idoneità clinica e risoluzione peso a cascata (60/60 test passati). |
+| **Backend API (`apps/api`)** | NestJS 12 / Prisma 7 | **RC v1.0.0-rc1** | Motore TDEE V2 adattivo & Workout/Rest V3, catalogo italiano **CREA/INRAN**, idratazione & 18 micronutrienti `JSONB`, dispendio gym ACSM + volume muscolare settimanale (`MEV/MAV/MRV`) & superset/circuiti, **Wearables Bridge** (HMAC-SHA256 `rawBody`, CSV/JSON/TCX anti-XXE, deduplica peso), **2FA TOTP** RFC 6238, **Token API `hk_pat_*` & server MCP read-only** (`/api/v1/mcp`), diagnostica **`/api/v1/admin/system`**, Redis condiviso, `sync/batch` + `sync/pull`, Coach AI ibrido, export GDPR `1.0.0-rc1` e cancellazione account. |
+| **Frontend Web (`apps/web`)** | Next.js 16.3.8 / React 19 | **RC v1.0.0-rc1** | UI Soft & Zen Light/Dark con modalità gratuita **`Simple ↔ Avanzata`**, `15/15` route statiche/dinamiche: dashboard, diario nutrizionale & idratazione, ricette/CoW, `WorkoutPlanBuilderModal` con superset, live gym logger, heatmap volume muscolare, galleria `/progress`, `/wearables`, `/insights` BYOK AI Coach & PDF Semi-RAG, `/security` (QR 2FA TOTP + token PAT + config MCP), `/admin` (diagnostica PG17/Redis/backup RBAC) e QR Code Pairing Web → Mobile. |
+| **App Mobile (`apps/mobile`)** | Expo SDK 58 (`~58.1.1`) / RN `0.88.1` | **RC v1.0.0-rc1** | UI Soft & Zen Light/Dark con **`Simple ↔ Avanzata`**, persistenza locale **`expo-sqlite` v7 + ricerca FTS5**, token in **`expo-secure-store`**, modalità **Standalone 100% locale** zero-server, **QR Code Pairing** Web → Mobile con merge bidirezionale, live workout logger con ghost/PR/superset/heatmap, **Health Connect (Android) & HealthKit (iOS)**, Coach AI standalone arricchito (idratazione/biometria/volume), configurazione EAS `.aab` (`versionCode: 1`, `buildNumber: "1"`) e suite **Maestro E2E** (`01..04`). |
+| **Libreria Condivisa (`packages/shared`)** | TypeScript | **Stabile (`v1.0.0-rc1`)** | Motore deterministico TDEE V1/V2/V3, macro/fibre/idratazione/micronutrienti, CREA/INRAN, ACSM, 1RM/plate calculator, heatmap `MEV/MAV/MRV`, normalizzazione wearables & Anti-Double-Counting (`13` file, `131/131` test passati). |
 
-> 📌 **Pianificazione completa e tracciamento sprint**: consulta [`docs/full-development-plan-objective.md`](docs/full-development-plan-objective.md), [`docs/sprints/STATUS.md`](docs/sprints/STATUS.md) e [`ROADMAP.md`](ROADMAP.md).
+> 📌 **Pianificazione, report e tracciamento**: consulta [`docs/full-development-plan-objective.md`](docs/full-development-plan-objective.md), [`docs/sprints/STATUS.md`](docs/sprints/STATUS.md), [`docs/sprints/sprint-12-debug.md`](docs/sprints/sprint-12-debug.md), [`docs/play-store-release.md`](docs/play-store-release.md) e [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
@@ -296,41 +296,45 @@ L'app mobile usa **Expo SDK 58 (`~58.1.1`)**, **React Native `0.88.1`** e **Reac
    ```
 3. Nella schermata di login è inoltre disponibile il selettore URL server per puntare al proprio backend Docker locale.
 
-### Roadmap Mobile Imminente (Sprint 1–2)
-Su `main` l'app mobile utilizza ancora `AsyncStorage` con autenticazione server e coda offline (`offlineSyncQueue.ts` Push + Pull). Negli **Sprint 1–2** verranno introdotti:
-- Persistenza locale relazionale **`expo-sqlite` + ricerca FTS5** e migrazione token in `expo-secure-store`.
-- Modalità **Standalone 100% locale** (zero PC/server richiesto per utenti Play Store).
-- Toggle UI gratuito **`Simple ↔ Avanzata`** (`experienceMode`) e **QR Code Pairing** Web → Mobile con merge bidirezionale.
-- Configurazione **Expo Dev Build** (`expo-dev-client`) e **`apps/mobile/eas.json`** per build `.apk` e Google Play `.aab`.
+### Capacità Mobile (`v1.0.0-rc1`)
+Su `main` l'app mobile integra già l'intera suite sovrana offline-first:
+- Persistenza locale relazionale **`expo-sqlite` v7 + ricerca FTS5** e token cifrati in **`expo-secure-store`**.
+- Modalità **Standalone 100% locale** (zero PC/server richiesto per utenti Play Store) e **QR Code Pairing** Web → Mobile con merge bidirezionale.
+- Toggle UI gratuito **`Simple ↔ Avanzata`** (`experienceMode`), **Health Connect (Android) & HealthKit (iOS)**, Coach AI standalone arricchito (idratazione/biometria/volume).
+- Configurazione **Expo Dev Build** (`expo-dev-client`), **`apps/mobile/eas.json`** / `app.json` (`versionCode: 1`, `buildNumber: "1"`, guida [`docs/play-store-release.md`](docs/play-store-release.md)) e suite **Maestro E2E** (`01..04`).
 
 ---
 
-## 🧪 8. Verifica e Controllo Qualità
+## 🧪 8. Verifica e Controllo Qualità (`v1.0.0-rc1`)
 
-Comandi di verifica reali del monorepo (baseline verificata su `main`):
+Comandi di verifica reali del monorepo (baseline verificata su `main` per `v1.0.0-rc1`):
 
 ```bash
-# 1. Libreria condivisa (@harukaizen/shared): 60 test unitari (4 file) + typecheck
+# 1. Libreria condivisa (@harukaizen/shared): 13 file, 131/131 test + typecheck
 npm test --workspace=@harukaizen/shared
 npx tsc --noEmit -p packages/shared/tsconfig.json
 
-# 2. Regola anti-test disabilitati (.skip / .todo) su tutto il repo (0 errori)
-npm run lint:no-disabled-tests
+# 2. Regola anti-test disabilitati (.skip / .todo) e Maestro ID verifier (0 errori)
+npm run lint:no-disabled-tests   # 423 file, 0 errori, 0 warning
+npm run verify:maestro-ids       # 92 file mobile, 4/4 flow, 68 ref, 0 mancanti
 
-# 3. Backend API: oxlint (0 errori), typecheck build (0 errori) e test
+# 3. Backend API: oxlint (0 errori / 0 warning, 199 file), typecheck, test e HTTP E2E
 npm run lint --workspace=api
-npx tsc --noEmit -p apps/api/tsconfig.build.json
-# Suite API: 179 test unitari non-DB (31 file) + 25 test di integrazione su 4 file (richiedono Postgres attivo)
-npm test --workspace=api
+npx tsc --noEmit -p apps/api/tsconfig.json
+npm test --workspace=api         # 50 file, 357/357 test unit + PG17 integration
+npm run test:e2e --workspace=api # 1 file, 11/11 flow HTTP E2E
 
-# 4. Frontend Web: typecheck (0 errori) e build Next.js
+# 4. Frontend Web: ESLint (0 errori / 0 warning), typecheck, build Next.js e Playwright E2E
+npm run lint --workspace=apps/web
 npx tsc --noEmit -p apps/web/tsconfig.json
-npm run build --workspace=web
-# Nota: il cleanup dei 75 errori / 8 warning ESLint residui in apps/web è pianificato nello Sprint 3
+npm run build --workspace=apps/web    # 15/15 route (Turbopack)
+npm run test:e2e --workspace=apps/web # Playwright: 5 file, 14/14 test (0 waitForTimeout)
 
-# 5. App Mobile: typecheck (0 errori) e test coda offline (9/9 test)
+# 5. App Mobile: expo lint (0/0), typecheck, test SQLite/sync e bundle Android
+npm run lint --workspace=apps/mobile
 npx tsc --noEmit -p apps/mobile/tsconfig.json
-npx vitest run apps/mobile/src/services/offlineSyncQueue.spec.ts
+npm test --workspace=apps/mobile      # 14 file, 115/115 test
+npm run build:bundle --workspace=apps/mobile # 1506 moduli (2.8MB)
 ```
 
 ### 🏋️‍♂️ Modello Fisiologico Gym / Live Workout & Calcolo Calorie
