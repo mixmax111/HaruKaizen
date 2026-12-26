@@ -47,34 +47,41 @@ model User {
   lifestyleMultiplier Float     @default(1.2) @map("lifestyle_multiplier")
 
   // Dati biologici per calcolo TDEE (formula Mifflin-St Jeor)
-  heightCm            Float?    @map("height_cm")
-  birthDate           DateTime? @map("birth_date") @db.Date
-  sex                 String?   // "M" | "F"
+  heightCm              Float?    @map("height_cm")
+  birthDate             DateTime? @map("birth_date") @db.Date
+  sex                   String?   // "M" | "F"
 
-  createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt           DateTime  @updatedAt @map("updated_at")
-  deletedAt           DateTime? @map("deleted_at")
+  // 2FA TOTP opzionale (Sprint 11 — RFC 6238, segreto cifrato AES-256-GCM)
+  totpEnabled           Boolean   @default(false) @map("totp_enabled")
+  totpSecretEncrypted   String?   @map("totp_secret_encrypted")
+  totpRecoveryCodesHash Json?     @map("totp_recovery_codes_hash")
+  totpEnabledAt         DateTime? @map("totp_enabled_at")
 
-  userSettings       UserSettings?
-  measurements       Measurement[]
-  progressMedia      ProgressMedia[]
-  aiInsightReports   AiInsightReport[]
-  createdExercises   Exercise[]
-  workoutPlans       WorkoutPlan[]
-  workoutLogs        WorkoutLog[]
-  dietPlans          DietPlan[]
-  nutritionLogs      NutritionLog[]
-  createdFoodItems   FoodItem[]
-  mealSlots          MealSlot[]
-  recipes            Recipe[]
-  documents          UserDocument[]
-  favoriteFoods      UserFavoriteFood[]
-  adaptiveCheckIns       AdaptiveTdeeCheckIn[]
-  hydrationLogs          HydrationLog[]
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  deletedAt             DateTime? @map("deleted_at")
+
+  userSettings          UserSettings?
+  measurements          Measurement[]
+  progressMedia         ProgressMedia[]
+  aiInsightReports      AiInsightReport[]
+  createdExercises      Exercise[]
+  workoutPlans          WorkoutPlan[]
+  workoutLogs           WorkoutLog[]
+  dietPlans             DietPlan[]
+  nutritionLogs         NutritionLog[]
+  createdFoodItems      FoodItem[]
+  mealSlots             MealSlot[]
+  recipes               Recipe[]
+  documents             UserDocument[]
+  favoriteFoods         UserFavoriteFood[]
+  adaptiveCheckIns      AdaptiveTdeeCheckIn[]
+  hydrationLogs         HydrationLog[]
   muscleVolumeThresholds MuscleVolumeThreshold[]
-  wearableConnection     WearableConnection?
-  dailyBiometrics        DailyBiometric[]
-  biometricSamples       BiometricSample[]
+  wearableConnection    WearableConnection?
+  dailyBiometrics       DailyBiometric[]
+  biometricSamples      BiometricSample[]
+  personalApiTokens     PersonalApiToken[]
 
   @@map("users")
 }
@@ -765,4 +772,28 @@ model BiometricSample {
   @@index([userId, updatedAt])
   @@map("biometric_samples")
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PERSONAL API TOKENS & READ-ONLY MCP (SPRINT 11)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model PersonalApiToken {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  name        String
+  tokenPrefix String    @map("token_prefix")
+  tokenHash   String    @unique @map("token_hash")
+  scopes      String[]  @default(["mcp:read"])
+  lastUsedAt  DateTime? @map("last_used_at")
+  expiresAt   DateTime? @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@map("personal_api_tokens")
+}
+
 

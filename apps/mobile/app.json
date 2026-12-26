@@ -20,6 +20,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.harukaizen.sovereign",
+      "buildNumber": "1",
       "infoPlist": {
         "NSHealthShareUsageDescription": "HaruKaizen legge passi, sonno, frequenza cardiaca a riposo, HRV (SDNN), peso e calorie attive (solo a scopo informativo) da Apple Salute.",
         "NSHealthUpdateUsageDescription": "HaruKaizen scrive facoltativamente allenamenti completati e peso corporeo su Apple Salute solo quando attivi esplicitamente le relative opzioni."
@@ -31,6 +32,7 @@
         "backgroundColor": "#F7F5F0"
       },
       "package": "com.harukaizen.sovereign",
+      "versionCode": 1,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.VIBRATE",

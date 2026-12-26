@@ -1,0 +1,39 @@
+# HaruKaizen — Caddy Automatic HTTPS Reverse Proxy
+# Attivato opzionalmente con: docker compose -f docker-compose.prod.yml --profile proxy up -d
+# Per un dominio pubblico imposta HARUKAIZEN_DOMAIN=tuodominio.it e CADDY_EMAIL=tu@email.it
+
+{
+	email {$CADDY_EMAIL:}
+}
+
+{$HARUKAIZEN_DOMAIN::80} {
+	encode gzip zstd
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	@api path /api/v1/*
+	handle @api {
+		reverse_proxy api:8080 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		reverse_proxy web:3000 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

@@ -66,17 +66,24 @@ describe('UsersService', () => {
         findMany: vi.fn().mockResolvedValue([]),
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
+      personalApiToken: {
+        findMany: vi.fn().mockResolvedValue([]),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
       $transaction: vi.fn(),
     };
     mockPrisma.$transaction.mockImplementation(async (cb: (tx: any) => Promise<any>) => cb(mockPrisma));
     service = new UsersService(mockPrisma as unknown as PrismaService);
   });
 
-  it('findMe explicitly selects experienceMode in userSettings and strips passwordHash', async () => {
+  it('findMe explicitly selects experienceMode in userSettings and strips passwordHash and TOTP secrets', async () => {
     mockPrisma.user.findUnique.mockResolvedValueOnce({
       id: 'user-1',
       email: 'test@harukaizen.local',
       passwordHash: 'secret-hash',
+      totpEnabled: true,
+      totpSecretEncrypted: 'enc-totp',
+      totpRecoveryCodesHash: [{ hash: 'abc', usedAt: null }],
       role: 'USER',
       userSettings: {
         experienceMode: ExperienceMode.SIMPLE,
@@ -104,10 +111,13 @@ describe('UsersService', () => {
       },
     });
     expect((result as any).passwordHash).toBeUndefined();
+    expect((result as any).totpSecretEncrypted).toBeUndefined();
+    expect((result as any).totpRecoveryCodesHash).toBeUndefined();
+    expect((result as any).totpEnabled).toBe(true);
     expect(result.userSettings?.experienceMode).toBe(ExperienceMode.SIMPLE);
   });
 
-  it('exportData explicitly selects experienceMode and includes favoriteFoods, adaptiveCheckIns, hydrationLogs, muscleVolumeThresholds, and wearables (without encrypted secret)', async () => {
+  it('exportData explicitly selects experienceMode and includes favoriteFoods, adaptiveCheckIns, hydrationLogs, muscleVolumeThresholds, wearables, and personalApiTokens (no secrets)', async () => {
     // First call from verifyPasswordOrThrow (no passwordHash => OAuth/local skip)
     mockPrisma.user.findUnique
       .mockResolvedValueOnce({ passwordHash: null, authProvider: 'google' })
@@ -115,6 +125,7 @@ describe('UsersService', () => {
         id: 'user-1',
         email: 'test@harukaizen.local',
         role: 'USER',
+        totpEnabled: false,
       });
     mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
       timezone: 'Europe/Rome',
@@ -161,6 +172,9 @@ describe('UsersService', () => {
     mockPrisma.biometricSample.findMany.mockResolvedValueOnce([
       { id: 'bs-1', dateKey: '2026-12-25', source: 'GARMIN_CSV', externalId: 'ext-1' },
     ]);
+    mockPrisma.personalApiToken.findMany.mockResolvedValueOnce([
+      { id: 'pat-1', name: 'Claude Desktop', tokenPrefix: 'hk_pat_abcd1', scopes: ['mcp:read'] },
+    ]);
 
     const exported = await service.exportData('user-1');
 
@@ -190,6 +204,20 @@ describe('UsersService', () => {
         updatedAt: true,
       },
     });
+    expect(mockPrisma.personalApiToken.findMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+      select: {
+        id: true,
+        name: true,
+        tokenPrefix: true,
+        scopes: true,
+        lastUsedAt: true,
+        expiresAt: true,
+        revokedAt: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
     expect(mockPrisma.muscleVolumeThreshold.findMany).toHaveBeenCalledWith({
       where: { userId: 'user-1', deletedAt: null },
       orderBy: [{ mesocycleKey: 'asc' }, { muscleGroup: 'asc' }],
@@ -208,9 +236,10 @@ describe('UsersService', () => {
     expect(exported.wearableConnection?.userToken).toBe('tok-123');
     expect(exported.dailyBiometrics).toHaveLength(1);
     expect(exported.biometricSamples).toHaveLength(1);
+    expect(exported.personalApiTokens).toHaveLength(1);
   });
 
-  it('deleteAccount deletes muscleVolumeThresholds and wearable records inside the atomic transaction before deleting the user', async () => {
+  it('deleteAccount deletes muscleVolumeThresholds, wearables, and personalApiTokens inside the atomic transaction before deleting the user', async () => {
     const deletionOrder: string[] = [];
     const txMock: any = {
       nutritionLog: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
@@ -247,6 +276,12 @@ describe('UsersService', () => {
       wearableConnection: {
         deleteMany: vi.fn().mockImplementation(async () => {
           deletionOrder.push('wearableConnection');
+          return { count: 1 };
+        }),
+      },
+      personalApiToken: {
+        deleteMany: vi.fn().mockImplementation(async () => {
+          deletionOrder.push('personalApiToken');
           return { count: 1 };
         }),
       },
@@ -288,6 +323,9 @@ describe('UsersService', () => {
     expect(txMock.wearableConnection.deleteMany).toHaveBeenCalledWith({
       where: { userId: 'user-1' },
     });
+    expect(txMock.personalApiToken.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+    });
     expect(txMock.user.delete).toHaveBeenCalledWith({
       where: { id: 'user-1' },
     });
@@ -296,6 +334,7 @@ describe('UsersService', () => {
       'biometricSample',
       'dailyBiometric',
       'wearableConnection',
+      'personalApiToken',
       'user',
     ]);
   });

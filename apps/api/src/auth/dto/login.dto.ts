@@ -13,4 +13,12 @@ export class LoginDto {
   @IsOptional()
   @IsString()
   altchaPayload?: string;
+
+  @IsOptional()
+  @IsString()
+  totpCode?: string;
+
+  @IsOptional()
+  @IsString()
+  recoveryCode?: string;
 }

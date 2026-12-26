@@ -127,4 +127,98 @@ describe('DataAggregatorService Spec', () => {
     expect(snapshot.nutrition.estimatedTdeeCalories).toBeGreaterThan(2000);
     expect(snapshot.nutrition.calorieBalanceDiff).toBeNull();
   });
+
+  it('dovrebbe includere idratazione, biometria wearable (Anti-Double-Counting) e volume muscolare quando disponibili', async () => {
+    const birthDate = new Date();
+    birthDate.setFullYear(birthDate.getFullYear() - 30);
+
+    const richPrisma = {
+      ...mockPrisma,
+      hydrationLog: { findMany: vi.fn() },
+      dailyBiometric: { findMany: vi.fn() },
+    };
+
+    richPrisma.user.findUnique.mockResolvedValue({
+      id: 'user-2',
+      email: 'hybrid@harukaizen.dev',
+      heightCm: 175,
+      birthDate,
+      sex: 'F',
+      lifestyleMultiplier: 1.4,
+      userSettings: { coachTone: 'KAIZEN' },
+    });
+    richPrisma.measurement.findMany.mockResolvedValue([{ weightKg: 62, recordedAt: new Date() }]);
+    richPrisma.nutritionLog.findMany.mockResolvedValue([]);
+    richPrisma.workoutLog.findMany.mockResolvedValue([
+      {
+        id: 'wlog-2',
+        dayNameSnapshot: 'Upper A',
+        startedAt: new Date(),
+        durationMinutes: 50,
+        caloriesBurned: 320,
+        logExercises: [
+          {
+            exerciseId: 'ex-bench',
+            exerciseNameSnapshot: 'Panca Piana',
+            isSkipped: false,
+            exercise: {
+              id: 'ex-bench',
+              category: 'CHEST',
+              primaryMuscleGroup: 'CHEST',
+              secondaryMuscleGroups: ['TRICEPS', 'ANTERIOR_DELT'],
+              isUnilateral: false,
+            },
+            logSets: [
+              { setType: 'WORKING', repsCompleted: 8, weightKg: 45 },
+              { setType: 'WORKING', repsCompleted: 8, weightKg: 45 },
+              { setType: 'WORKING', repsCompleted: 8, weightKg: 45 },
+            ],
+          },
+        ],
+      },
+    ]);
+    richPrisma.hydrationLog.findMany.mockResolvedValue([
+      { amountMl: 1000, loggedAt: new Date('2026-12-25T10:00:00Z') },
+      { amountMl: 1200, loggedAt: new Date('2026-12-25T16:00:00Z') },
+      { amountMl: 1800, loggedAt: new Date('2026-12-26T12:00:00Z') },
+    ]);
+    richPrisma.dailyBiometric.findMany.mockResolvedValue([
+      {
+        dateKey: '2026-12-25',
+        steps: 9000,
+        sleepMinutes: 450,
+        restingHeartRateBpm: 56,
+        hrvMs: 64.2,
+        activeCaloriesKcal: 420,
+      },
+      {
+        dateKey: '2026-12-26',
+        steps: 11000,
+        sleepMinutes: 470,
+        restingHeartRateBpm: 54,
+        hrvMs: 68.4,
+        activeCaloriesKcal: 500,
+      },
+    ]);
+
+    const hybridService = new DataAggregatorService(richPrisma as never);
+    const snapshot = await hybridService.buildWeeklySnapshot('user-2');
+
+    expect(snapshot.hydration).toEqual({
+      totalDaysLogged: 2,
+      totalMl: 4000,
+      avgDailyMl: 2000,
+    });
+    expect(snapshot.biometrics).toMatchObject({
+      daysWithData: 2,
+      avgSteps: 10000,
+      avgSleepMinutes: 460,
+      avgRestingHeartRateBpm: 55,
+      avgHrvMs: 66.3,
+      avgActiveCaloriesKcal: 460,
+      includedInCalorieBalance: false,
+    });
+    expect(snapshot.biometrics?.activeCaloriesDisclaimer).toContain('non sommato');
+    expect(snapshot.muscleVolume?.totalEffectiveSets).toBeGreaterThan(0);
+  });
 });

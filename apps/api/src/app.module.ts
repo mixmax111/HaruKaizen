@@ -19,6 +19,8 @@ import { DocumentsModule } from './documents/documents.module.js';
 import { PortabilityModule } from './portability/portability.module.js';
 import { SyncModule } from './sync/sync.module.js';
 import { WearablesModule } from './wearables/wearables.module.js';
+import { McpModule } from './mcp/mcp.module.js';
+import { AdminModule } from './admin/admin.module.js';
 import { HealthModule } from './common/health/health.module.js';
 import { RedisModule } from './common/redis/redis.module.js';
 import { RedisService } from './common/redis/redis.service.js';
@@ -78,6 +80,10 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
 
     // ── Sprint 10 — Wearables Bridge ──────────────────────────────────
     WearablesModule,
+
+    // ── Sprint 11 — MCP Read-Only, API Tokens & Admin Diagnostics ─────
+    McpModule,
+    AdminModule,
   ],
   controllers: [AppController],
   providers: [

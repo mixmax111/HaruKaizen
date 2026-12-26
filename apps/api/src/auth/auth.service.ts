@@ -15,10 +15,12 @@ import { RedisService } from '../common/redis/redis.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { JwtPayload } from './strategies/jwt.strategy.js';
+import { TotpService } from './totp.service.js';
 
 const BCRYPT_ROUNDS = 12;
 const ACCESS_TOKEN_TTL = '15m';
 const REFRESH_TOKEN_TTL = '7d';
+const TWO_FACTOR_CHALLENGE_TTL = '5m';
 export const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 604800
 export const PAIRING_TTL_SECONDS = 180;
 
@@ -26,6 +28,13 @@ export interface AuthTokens {
   accessToken: string;
   refreshToken: string;
 }
+
+export interface TwoFactorChallengeResult {
+  requiresTwoFactor: true;
+  twoFactorToken: string;
+}
+
+export type LoginResult = AuthTokens | TwoFactorChallengeResult;
 
 export interface CreatePairingResult {
   pairingId: string;
@@ -55,6 +64,7 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     @Optional() private readonly redis?: RedisService,
+    @Optional() private readonly totpService?: TotpService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthTokens> {
@@ -80,7 +90,7 @@ export class AuthService {
     return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
   }
 
-  async login(dto: LoginDto): Promise<AuthTokens> {
+  async login(dto: LoginDto): Promise<LoginResult> {
     const normalizedEmail = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
@@ -95,6 +105,60 @@ export class AuthService {
       throw new UnauthorizedException('Credenziali non valide.');
     }
 
+    if (user.totpEnabled) {
+      const providedCode = dto.totpCode?.trim() || dto.recoveryCode?.trim();
+      if (providedCode && this.totpService) {
+        await this.totpService.verifyCodeOrRecovery(user.id, providedCode);
+        return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
+      }
+
+      const twoFactorToken = await this.jwt.signAsync(
+        {
+          sub: user.id,
+          email: user.email,
+          role: user.role,
+          purpose: '2fa_challenge',
+        },
+        {
+          secret: this.config.getOrThrow('JWT_SECRET'),
+          expiresIn: TWO_FACTOR_CHALLENGE_TTL,
+        },
+      );
+      return {
+        requiresTwoFactor: true,
+        twoFactorToken,
+      };
+    }
+
+    return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
+  }
+
+  async completeTwoFactorLogin(twoFactorToken: string, code: string): Promise<AuthTokens> {
+    if (!this.totpService) {
+      throw new ServiceUnavailableException('Servizio 2FA non disponibile.');
+    }
+
+    let payload: JwtPayload & { purpose?: string };
+    try {
+      payload = await this.jwt.verifyAsync<JwtPayload & { purpose?: string }>(twoFactorToken, {
+        secret: this.config.getOrThrow('JWT_SECRET'),
+      });
+    } catch {
+      throw new UnauthorizedException('Sessione 2FA scaduta o non valida. Ripeti il login.');
+    }
+
+    if (payload.purpose !== '2fa_challenge' || !payload.sub) {
+      throw new UnauthorizedException('Token di sfida 2FA non valido.');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+    });
+    if (!user || user.deletedAt || !user.totpEnabled) {
+      throw new UnauthorizedException('Utente non trovato o 2FA non attiva.');
+    }
+
+    await this.totpService.verifyCodeOrRecovery(user.id, code);
     return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
   }
 

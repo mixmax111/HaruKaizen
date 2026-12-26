@@ -30,6 +30,7 @@ export class TestDbTeardown {
       'biometric_samples',
       'daily_biometrics',
       'wearable_connections',
+      'personal_api_tokens',
       'user_settings',
       'users',
     ];
@@ -65,6 +66,7 @@ export class TestDbTeardown {
         prisma.biometricSample.deleteMany(),
         prisma.dailyBiometric.deleteMany(),
         prisma.wearableConnection.deleteMany(),
+        prisma.personalApiToken.deleteMany(),
         prisma.userSettings.deleteMany(),
         prisma.user.deleteMany(),
       ]);

@@ -1,7 +1,21 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { ContextSnapshot } from './context-snapshot.interface.js';
-import { calculateBMR, calculateTDEE, SetType } from '@harukaizen/shared';
+import {
+  calculateBMR,
+  calculateMuscleVolumeHeatmap,
+  calculateTDEE,
+  MuscleVolumeStatus,
+  SetType,
+  WEARABLE_ACTIVE_CALORIES_DISCLAIMER_IT,
+} from '@harukaizen/shared';
+
+function averageOrNull(values: Array<number | null | undefined>, roundToInt = true): number | null {
+  const valid = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (valid.length === 0) return null;
+  const avg = valid.reduce((acc, v) => acc + v, 0) / valid.length;
+  return roundToInt ? Math.round(avg) : Math.round(avg * 10) / 10;
+}
 
 @Injectable()
 export class DataAggregatorService {
@@ -10,6 +24,8 @@ export class DataAggregatorService {
   async buildWeeklySnapshot(userId: string, startDate?: Date, endDate?: Date): Promise<ContextSnapshot> {
     const end = endDate || new Date();
     const start = startDate || new Date(end.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const startKey = start.toISOString().split('T')[0];
+    const endKey = end.toISOString().split('T')[0];
 
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -78,7 +94,18 @@ export class DataAggregatorService {
       },
       include: {
         logExercises: {
-          include: { logSets: true },
+          include: {
+            logSets: true,
+            exercise: {
+              select: {
+                id: true,
+                category: true,
+                primaryMuscleGroup: true,
+                secondaryMuscleGroups: true,
+                isUnilateral: true,
+              },
+            },
+          },
         },
       },
       orderBy: { startedAt: 'asc' },
@@ -114,6 +141,130 @@ export class DataAggregatorService {
       };
     });
 
+    // 4. Idratazione (Sprint 11 Hybrid Coach)
+    const hydrationLogs = this.prisma.hydrationLog?.findMany
+      ? await this.prisma.hydrationLog.findMany({
+          where: { userId, deletedAt: null, loggedAt: { gte: start, lte: end } },
+          select: { amountMl: true, loggedAt: true },
+        })
+      : [];
+
+    let hydration: ContextSnapshot['hydration'];
+    if (hydrationLogs.length > 0) {
+      const hydrationDays = new Set(hydrationLogs.map(h => h.loggedAt.toISOString().split('T')[0]));
+      const totalMl = hydrationLogs.reduce((acc, h) => acc + h.amountMl, 0);
+      hydration = {
+        totalDaysLogged: hydrationDays.size,
+        totalMl,
+        avgDailyMl: Math.round(totalMl / Math.max(1, hydrationDays.size)),
+      };
+    }
+
+    // 5. Biometria wearable (Anti-Double-Counting: calorie attive solo informative)
+    const biometricRows = this.prisma.dailyBiometric?.findMany
+      ? await this.prisma.dailyBiometric.findMany({
+          where: { userId, deletedAt: null, dateKey: { gte: startKey, lte: endKey } },
+          select: {
+            dateKey: true,
+            steps: true,
+            sleepMinutes: true,
+            restingHeartRateBpm: true,
+            hrvMs: true,
+            activeCaloriesKcal: true,
+          },
+        })
+      : [];
+
+    let biometrics: ContextSnapshot['biometrics'];
+    if (biometricRows.length > 0) {
+      const distinctDays = new Set(biometricRows.map(b => b.dateKey));
+      biometrics = {
+        daysWithData: distinctDays.size,
+        avgSteps: averageOrNull(biometricRows.map(b => b.steps)),
+        avgSleepMinutes: averageOrNull(biometricRows.map(b => b.sleepMinutes)),
+        avgRestingHeartRateBpm: averageOrNull(biometricRows.map(b => b.restingHeartRateBpm)),
+        avgHrvMs: averageOrNull(biometricRows.map(b => b.hrvMs), false),
+        avgActiveCaloriesKcal: averageOrNull(biometricRows.map(b => b.activeCaloriesKcal)),
+        includedInCalorieBalance: false,
+        activeCaloriesDisclaimer: WEARABLE_ACTIVE_CALORIES_DISCLAIMER_IT,
+      };
+    }
+
+    // 6. Volume muscolare settimanale (13 gruppi MEV/MAV/MRV)
+    let muscleVolume: ContextSnapshot['muscleVolume'];
+    if (workoutLogs.length > 0) {
+      const windowDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400_000));
+      const weeksDivisor = Math.max(1, windowDays / 7);
+      const heatmap = calculateMuscleVolumeHeatmap({
+        weeksDivisor,
+        sessions: workoutLogs.map(w => ({
+          logId: w.id,
+          exercises: w.logExercises.map(ex => {
+            const exerciseMeta = (ex as {
+              exercise?: {
+                id?: string | null;
+                category?: string | null;
+                primaryMuscleGroup?: string | null;
+                secondaryMuscleGroups?: unknown;
+                isUnilateral?: boolean | null;
+              } | null;
+            }).exercise;
+            const secondary = Array.isArray(exerciseMeta?.secondaryMuscleGroups)
+              ? exerciseMeta.secondaryMuscleGroups.filter((g): g is string => typeof g === 'string')
+              : null;
+            return {
+              exerciseId: ex.exerciseId ?? exerciseMeta?.id ?? null,
+              exerciseName: ex.exerciseNameSnapshot,
+              category: exerciseMeta?.category ?? null,
+              primaryMuscleGroup: exerciseMeta?.primaryMuscleGroup ?? null,
+              secondaryMuscleGroups: secondary,
+              isUnilateral: exerciseMeta?.isUnilateral ?? false,
+              isSkipped: ex.isSkipped,
+              sets: ex.logSets.map(s => ({
+                setType: s.setType,
+                repsCompleted: s.repsCompleted,
+                weightKg: s.weightKg,
+              })),
+            };
+          }),
+        })),
+      });
+
+      const totalEffectiveSets = Math.round(
+        heatmap.muscles.reduce((acc, m) => acc + m.effectiveSets, 0) * 10,
+      ) / 10;
+
+      if (totalEffectiveSets > 0) {
+        muscleVolume = {
+          windowDays,
+          totalEffectiveSets,
+          underMev: heatmap.muscles
+            .filter(m => m.status === MuscleVolumeStatus.BELOW_MEV && m.effectiveSets > 0)
+            .map(m => ({
+              muscleGroup: m.muscleGroup,
+              labelIt: m.labelIt,
+              effectiveSets: m.effectiveSets,
+              mev: m.thresholds.mev,
+            })),
+          optimalMav: heatmap.muscles
+            .filter(m => m.status === MuscleVolumeStatus.OPTIMAL_MAV)
+            .map(m => ({
+              muscleGroup: m.muscleGroup,
+              labelIt: m.labelIt,
+              effectiveSets: m.effectiveSets,
+            })),
+          overMrv: heatmap.muscles
+            .filter(m => m.status === MuscleVolumeStatus.OVER_MRV)
+            .map(m => ({
+              muscleGroup: m.muscleGroup,
+              labelIt: m.labelIt,
+              effectiveSets: m.effectiveSets,
+              mrv: m.thresholds.mrv,
+            })),
+        };
+      }
+    }
+
     return {
       user: {
         id: user.id,
@@ -126,8 +277,8 @@ export class DataAggregatorService {
         coachTone: user.userSettings?.coachTone || 'KAIZEN',
       },
       timeframe: {
-        dateStart: start.toISOString().split('T')[0],
-        dateEnd: end.toISOString().split('T')[0],
+        dateStart: startKey,
+        dateEnd: endKey,
       },
       measurements: {
         currentWeightKg: currentWeight,
@@ -156,6 +307,9 @@ export class DataAggregatorService {
         totalEstimatedCaloriesBurned: Math.round(totalCalsBurned),
         sessions,
       },
+      ...(hydration ? { hydration } : {}),
+      ...(biometrics ? { biometrics } : {}),
+      ...(muscleVolume ? { muscleVolume } : {}),
     };
   }
 }

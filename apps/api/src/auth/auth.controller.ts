@@ -17,9 +17,15 @@ import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service.js';
 import { AltchaService } from './altcha.service.js';
+import { TotpService } from './totp.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { PairingExchangeDto } from './dto/pairing.dto.js';
+import {
+  DisableTotpDto,
+  EnableTotpDto,
+  VerifyTwoFactorLoginDto,
+} from './dto/totp.dto.js';
 import { Public } from '../common/decorators/public.decorator.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { AuthGuard } from '@nestjs/passport';
@@ -33,6 +39,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly altchaService: AltchaService,
+    private readonly totpService: TotpService,
   ) {}
 
   @Public()
@@ -70,9 +77,50 @@ export class AuthController {
       this.altchaService.verifySolution(dto.altchaPayload);
     }
 
-    const tokens = await this.authService.login(dto);
+    const result = await this.authService.login(dto);
+    if ('requiresTwoFactor' in result) {
+      return result;
+    }
+    this.setRefreshCookie(res, result.refreshToken);
+    return { accessToken: result.accessToken, refreshToken: result.refreshToken };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('login/2fa')
+  @HttpCode(HttpStatus.OK)
+  async verifyTwoFactorLogin(
+    @Body() dto: VerifyTwoFactorLoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const tokens = await this.authService.completeTwoFactorLogin(dto.twoFactorToken, dto.code);
     this.setRefreshCookie(res, tokens.refreshToken);
     return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+  }
+
+  @Get('2fa/status')
+  getTwoFactorStatus(@CurrentUser() user: JwtPayload) {
+    return this.totpService.getStatus(user.sub);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('2fa/setup')
+  setupTwoFactor(@CurrentUser() user: JwtPayload) {
+    return this.totpService.beginSetup(user.sub, user.email);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('2fa/enable')
+  @HttpCode(HttpStatus.OK)
+  enableTwoFactor(@CurrentUser() user: JwtPayload, @Body() dto: EnableTotpDto) {
+    return this.totpService.enable(user.sub, dto.code);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('2fa/disable')
+  @HttpCode(HttpStatus.OK)
+  disableTwoFactor(@CurrentUser() user: JwtPayload, @Body() dto: DisableTotpDto) {
+    return this.totpService.disable(user.sub, dto.code, dto.password);
   }
 
   @Public()

@@ -55,7 +55,12 @@ export class UsersService {
 
     if (!user) throw new NotFoundException('Utente non trovato.');
 
-    const { passwordHash: _pw, ...safeUser } = user;
+    const {
+      passwordHash: _pw,
+      totpSecretEncrypted: _totpSecret,
+      totpRecoveryCodesHash: _totpRecovery,
+      ...safeUser
+    } = user;
     return safeUser;
   }
 
@@ -140,6 +145,7 @@ export class UsersService {
       wearableConnection,
       dailyBiometrics,
       biometricSamples,
+      personalApiTokens,
     ] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: userId },
@@ -151,6 +157,8 @@ export class UsersService {
           birthDate: true,
           sex: true,
           lifestyleMultiplier: true,
+          totpEnabled: true,
+          totpEnabledAt: true,
           createdAt: true,
           updatedAt: true,
         },
@@ -266,12 +274,26 @@ export class UsersService {
         where: { userId, deletedAt: null },
         orderBy: { recordedAt: 'asc' },
       }),
+      this.prisma.personalApiToken.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          name: true,
+          tokenPrefix: true,
+          scopes: true,
+          lastUsedAt: true,
+          expiresAt: true,
+          revokedAt: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
     ]);
 
     return {
       exportMetadata: {
         exportedAt: new Date().toISOString(),
-        version: '1.0.0',
+        version: '1.0.0-rc1',
         app: 'HaruKaizen Sovereign Edition',
       },
       profile: user,
@@ -291,6 +313,7 @@ export class UsersService {
       wearableConnection,
       dailyBiometrics,
       biometricSamples,
+      personalApiTokens,
     };
   }
 
@@ -334,10 +357,11 @@ export class UsersService {
       await tx.workoutPlan.deleteMany({ where: { userId } });
       await tx.muscleVolumeThreshold.deleteMany({ where: { userId } });
 
-      // 5b. WearableConnection, DailyBiometrics & BiometricSamples
+      // 5b. WearableConnection, DailyBiometrics, BiometricSamples & PersonalApiTokens
       await tx.biometricSample.deleteMany({ where: { userId } });
       await tx.dailyBiometric.deleteMany({ where: { userId } });
       await tx.wearableConnection.deleteMany({ where: { userId } });
+      await tx.personalApiToken.deleteMany({ where: { userId } });
 
       // 6. DietPlans, Days, Items
       await tx.dietDayItem.deleteMany({

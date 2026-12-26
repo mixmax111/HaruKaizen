@@ -8,7 +8,7 @@ import { apiClient } from '../../lib/api';
 import { AuthCard } from './auth-card';
 import { AltchaChallenge } from './altcha-challenge';
 import { AuthSplashScreen } from './auth-splash-screen';
-import { AlertCircle, Lock, Mail, ArrowRight, Loader2, Eye, EyeOff } from 'lucide-react';
+import { AlertCircle, Lock, Mail, ArrowRight, Loader2, Eye, EyeOff, ShieldCheck, ArrowLeft } from 'lucide-react';
 
 function extractErrorMessage(err: unknown, fallback: string): string {
   const errObj = err as {
@@ -29,6 +29,8 @@ export function LoginForm() {
   const [isAltchaVerified, setIsAltchaVerified] = useState(false);
   const [altchaPayload, setAltchaPayload] = useState('');
   const [altchaResetKey, setAltchaResetKey] = useState(0);
+  const [twoFactorToken, setTwoFactorToken] = useState<string | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showSplash, setShowSplash] = useState(false);
@@ -57,7 +59,14 @@ export function LoginForm() {
         password,
         altchaPayload,
       });
-      const token = res.data.data?.accessToken || res.data.accessToken;
+      const payload = res.data.data ?? res.data;
+      if (payload?.requiresTwoFactor && payload?.twoFactorToken) {
+        setTwoFactorToken(payload.twoFactorToken);
+        setTwoFactorCode('');
+        setSubmitting(false);
+        return;
+      }
+      const token = payload?.accessToken;
       if (!token) {
         throw new Error('Nessun token restituito dal servizio di accesso.');
       }
@@ -78,8 +87,119 @@ export function LoginForm() {
     }
   };
 
+  const handleTwoFactorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFactorToken || !twoFactorCode.trim()) {
+      setError('Inserisci il codice a 6 cifre o un codice di recupero.');
+      return;
+    }
+    setError('');
+    setSubmitting(true);
+    try {
+      const res = await apiClient.post('/auth/login/2fa', {
+        twoFactorToken,
+        code: twoFactorCode.trim(),
+      });
+      const payload = res.data.data ?? res.data;
+      const token = payload?.accessToken;
+      if (!token) {
+        throw new Error('Nessun token restituito dopo la verifica 2FA.');
+      }
+      setShowSplash(true);
+      await login(token, false);
+    } catch (err: unknown) {
+      setShowSplash(false);
+      setError(extractErrorMessage(err, 'Codice 2FA o di recupero non valido.'));
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetToPassword = () => {
+    setTwoFactorToken(null);
+    setTwoFactorCode('');
+    setError('');
+    setAltchaPayload('');
+    setIsAltchaVerified(false);
+    setAltchaResetKey((k) => k + 1);
+  };
+
   if (showSplash) {
     return <AuthSplashScreen targetUrl="/dashboard" />;
+  }
+
+  if (twoFactorToken) {
+    return (
+      <AuthCard
+        title="Verifica in 2 passaggi"
+        subtitle="Inserisci il codice TOTP della tua app di autenticazione o un codice di recupero"
+      >
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 flex items-start gap-2.5 p-3 bg-error-container border border-error/30 rounded-xl text-on-error-container text-xs"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-error" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleTwoFactorSubmit} className="space-y-4">
+          <div>
+            <label
+              htmlFor="login-2fa-code"
+              className="text-xs font-semibold text-on-surface block mb-1.5"
+            >
+              Codice 2FA o di recupero
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-outline">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <input
+                id="login-2fa-code"
+                type="text"
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                value={twoFactorCode}
+                onChange={(e) => setTwoFactorCode(e.target.value)}
+                placeholder="123456 oppure XXXX-XXXX"
+                disabled={submitting}
+                className="w-full bg-surface-container border border-outline-variant rounded-xl pl-10 pr-3.5 py-2.5 text-sm font-mono tracking-wider text-on-surface placeholder:text-outline placeholder:font-sans placeholder:tracking-normal focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition disabled:opacity-50"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={!twoFactorCode.trim() || submitting}
+            className="w-full mt-2 py-3 px-4 rounded-xl font-semibold text-sm transition-all flex items-center justify-center gap-2 bg-primary hover:bg-primary-container text-on-primary shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Verifica in corso...</span>
+              </>
+            ) : (
+              <>
+                <span>Conferma accesso</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetToPassword}
+            disabled={submitting}
+            className="w-full py-2 px-3 rounded-xl text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center justify-center gap-1.5 transition cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Torna a email e password</span>
+          </button>
+        </form>
+      </AuthCard>
+    );
   }
 
   return (

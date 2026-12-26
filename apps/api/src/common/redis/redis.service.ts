@@ -139,6 +139,17 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async info(section = 'memory'): Promise<string | null> {
+    if (await this.ensureReady()) {
+      try {
+        return await this.client.info(section);
+      } catch {
+        this.lastFailedAttemptAt = Date.now();
+      }
+    }
+    return null;
+  }
+
   async get(key: string): Promise<string | null> {
     if (await this.ensureReady()) {
       try {

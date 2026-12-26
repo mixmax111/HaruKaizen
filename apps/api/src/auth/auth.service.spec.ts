@@ -486,7 +486,7 @@ describe('AuthService (Unit & Security Spec)', () => {
           user: { id: 'u1', email: 'u1@harukaizen.dev', role: 'USER' },
         }),
       };
-      const controller = new AuthController(mockAuthSvc as any, {} as any);
+      const controller = new AuthController(mockAuthSvc as any, {} as any, {} as any);
       const res = { cookie: vi.fn() } as any;
 
       const response = await controller.exchangePairing({ code: 'pair-code-1' }, res);

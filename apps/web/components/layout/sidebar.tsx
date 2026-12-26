@@ -14,6 +14,8 @@ import {
   Smartphone,
   QrCode,
   Watch,
+  ShieldCheck,
+  Server,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { ThemeToggle } from './theme-toggle';
@@ -62,12 +64,31 @@ const NAV_ITEMS = [
     icon: Sparkles,
     badge: 'AI',
   },
+  {
+    label: 'Sicurezza & MCP',
+    href: '/security',
+    icon: ShieldCheck,
+    badge: null,
+  },
 ];
 
 export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
   const [isPairingModalOpen, setIsPairingModalOpen] = useState(false);
+
+  const visibleNavItems =
+    user?.role === 'ADMIN'
+      ? [
+          ...NAV_ITEMS,
+          {
+            label: 'Sistema',
+            href: '/admin',
+            icon: Server,
+            badge: 'ADMIN',
+          },
+        ]
+      : NAV_ITEMS;
 
   useEffect(() => {
     if (!isOpen || !onClose) return;
@@ -138,9 +159,9 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
               Il tuo percorso
             </span>
 
-            {/* Navigation List (5 core routes) */}
+            {/* Navigation List */}
             <nav className="flex flex-col gap-1">
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive =
                   pathname === item.href ||

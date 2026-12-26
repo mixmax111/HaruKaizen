@@ -1,4 +1,11 @@
+import {
+  MuscleVolumeStatus,
+  WEARABLE_ACTIVE_CALORIES_DISCLAIMER_IT,
+} from '@harukaizen/shared';
 import { isDatabaseInitialized } from '../db/client';
+import { getLatestAvailableBiometricsCard } from '../db/repositories/biometricsRepository';
+import { getDailyHydrationSummary } from '../db/repositories/hydrationRepository';
+import { getLocalMuscleVolumeHeatmap } from '../db/repositories/muscleVolumeRepository';
 import { getDailyNutritionSummary } from '../db/repositories/nutritionLogRepository';
 import { listMeasurements } from '../db/repositories/measurementRepository';
 import { getProfile } from '../db/repositories/profileRepository';
@@ -19,11 +26,29 @@ export interface StandaloneWellnessSnapshot {
   targetCarbsG: number;
   fatG: number;
   targetFatG: number;
+  hydrationMl: number;
+  hydrationTargetMl: number;
   latestWeightKg: number | null;
   weightDelta14dKg: number | null;
   workoutsLast7d: number;
   recentWorkoutCalories: number;
   progressPhotosCount: number;
+  biometrics: {
+    dateKey: string;
+    steps: number | null;
+    sleepMinutes: number | null;
+    restingHeartRateBpm: number | null;
+    hrvMs: number | null;
+    hrvType: string | null;
+    activeCaloriesKcal: number | null;
+    activeCaloriesDisclaimer: string;
+  } | null;
+  muscleVolume: {
+    totalEffectiveSets: number;
+    optimalMavGroups: string[];
+    overMrvGroups: string[];
+    belowMevGroups: string[];
+  } | null;
   goalType: string;
   experienceMode: string;
   contextText: string;
@@ -51,11 +76,15 @@ export function buildLocalWellnessContext(): StandaloneWellnessSnapshot {
       targetCarbsG: 200,
       fatG: 0,
       targetFatG: 65,
+      hydrationMl: 0,
+      hydrationTargetMl: 2500,
       latestWeightKg: null,
       weightDelta14dKg: null,
       workoutsLast7d: 0,
       recentWorkoutCalories: 0,
       progressPhotosCount: 0,
+      biometrics: null,
+      muscleVolume: null,
       goalType: 'MAINTENANCE',
       experienceMode: 'SIMPLE',
       contextText: 'Dati locali non ancora inizializzati.',
@@ -70,6 +99,58 @@ export function buildLocalWellnessContext(): StandaloneWellnessSnapshot {
   const workouts = listWorkoutLogs(15);
   const workoutsLast7d = countWorkoutsInLastDays(7);
   const photos = listProgressMedia(50);
+
+  let hydrationMl = 0;
+  let hydrationTargetMl = settings.dailyWaterTargetMl ?? 2500;
+  try {
+    const hydration = getDailyHydrationSummary(todayYmd);
+    hydrationMl = hydration.totalMl;
+    hydrationTargetMl = hydration.targetMl;
+  } catch {
+    // Tabella idratazione opzionale su DB molto vecchi
+  }
+
+  let biometrics: StandaloneWellnessSnapshot['biometrics'] = null;
+  try {
+    const card = getLatestAvailableBiometricsCard();
+    if (card.sources.length > 0) {
+      biometrics = {
+        dateKey: card.dateKey,
+        steps: card.steps,
+        sleepMinutes: card.sleepMinutes,
+        restingHeartRateBpm: card.restingHeartRateBpm,
+        hrvMs: card.hrv.ms,
+        hrvType: card.hrv.type,
+        activeCaloriesKcal: card.activeCalories.kcal,
+        activeCaloriesDisclaimer: card.activeCalories.disclaimer || WEARABLE_ACTIVE_CALORIES_DISCLAIMER_IT,
+      };
+    }
+  } catch {
+    // Tabella biometria opzionale su DB non migrati
+  }
+
+  let muscleVolume: StandaloneWellnessSnapshot['muscleVolume'] = null;
+  try {
+    const heatmap = getLocalMuscleVolumeHeatmap({ weeks: 1 });
+    const totalEffectiveSets =
+      Math.round(heatmap.muscles.reduce((acc, m) => acc + m.effectiveSets, 0) * 10) / 10;
+    if (totalEffectiveSets > 0) {
+      muscleVolume = {
+        totalEffectiveSets,
+        optimalMavGroups: heatmap.muscles
+          .filter((m) => m.status === MuscleVolumeStatus.OPTIMAL_MAV)
+          .map((m) => m.labelIt),
+        overMrvGroups: heatmap.muscles
+          .filter((m) => m.status === MuscleVolumeStatus.OVER_MRV)
+          .map((m) => m.labelIt),
+        belowMevGroups: heatmap.muscles
+          .filter((m) => m.status === MuscleVolumeStatus.BELOW_MEV && m.effectiveSets > 0)
+          .map((m) => m.labelIt),
+      };
+    }
+  } catch {
+    // Heatmap opzionale se lo schema è parziale
+  }
 
   const latestWeightKg = measurements[0]?.weightKg ?? null;
   let weightDelta14dKg: number | null = null;
@@ -92,6 +173,7 @@ export function buildLocalWellnessContext(): StandaloneWellnessSnapshot {
     `Obiettivo nutrizionale: ${settings.goalType} (modalità ${settings.experienceMode})`,
     `Oggi (${todayYmd}): ${nutrition.consumed.calories} / ${nutrition.targets.calories} kcal`,
     `Macro oggi: Proteine ${nutrition.consumed.protein}/${nutrition.targets.proteinG}g, Carboidrati ${nutrition.consumed.carbs}/${nutrition.targets.carbsG}g, Grassi ${nutrition.consumed.fat}/${nutrition.targets.fatG}g`,
+    `Idratazione oggi: ${hydrationMl} / ${hydrationTargetMl} ml`,
     latestWeightKg !== null
       ? `Peso attuale: ${latestWeightKg} kg${weightDelta14dKg !== null ? ` (variazione ${weightDelta14dKg > 0 ? '+' : ''}${weightDelta14dKg} kg rispetto a ~14 giorni fa)` : ''}`
       : 'Peso attuale: non registrato',
@@ -99,6 +181,32 @@ export function buildLocalWellnessContext(): StandaloneWellnessSnapshot {
     `Altezza profilo: ${profile.heightCm ? `${profile.heightCm} cm` : 'non impostata'}`,
     `Foto progresso salvate localmente: ${photos.length}`,
   ];
+
+  if (biometrics) {
+    const bioParts: string[] = [];
+    if (biometrics.steps !== null) bioParts.push(`passi ${biometrics.steps}`);
+    if (biometrics.sleepMinutes !== null) bioParts.push(`sonno ${(biometrics.sleepMinutes / 60).toFixed(1)}h`);
+    if (biometrics.restingHeartRateBpm !== null) bioParts.push(`FC riposo ${biometrics.restingHeartRateBpm} bpm`);
+    if (biometrics.hrvMs !== null) {
+      bioParts.push(`HRV ${biometrics.hrvMs} ms${biometrics.hrvType ? ` (${biometrics.hrvType})` : ''}`);
+    }
+    if (biometrics.activeCaloriesKcal !== null) {
+      bioParts.push(
+        `calorie attive ${biometrics.activeCaloriesKcal} kcal (${biometrics.activeCaloriesDisclaimer})`,
+      );
+    }
+    if (bioParts.length > 0) {
+      contextLines.push(`Biometria wearable (${biometrics.dateKey}): ${bioParts.join(', ')}`);
+    }
+  }
+
+  if (muscleVolume) {
+    contextLines.push(
+      `Volume muscolare ultimi 7 giorni: ${muscleVolume.totalEffectiveSets} serie efficaci` +
+        (muscleVolume.optimalMavGroups.length > 0 ? ` | MAV ottimale: ${muscleVolume.optimalMavGroups.join(', ')}` : '') +
+        (muscleVolume.overMrvGroups.length > 0 ? ` | Oltre MRV (recupero consigliato): ${muscleVolume.overMrvGroups.join(', ')}` : ''),
+    );
+  }
 
   return {
     todayCalories: nutrition.consumed.calories,
@@ -109,11 +217,15 @@ export function buildLocalWellnessContext(): StandaloneWellnessSnapshot {
     targetCarbsG: nutrition.targets.carbsG,
     fatG: nutrition.consumed.fat,
     targetFatG: nutrition.targets.fatG,
+    hydrationMl,
+    hydrationTargetMl,
     latestWeightKg,
     weightDelta14dKg,
     workoutsLast7d,
     recentWorkoutCalories: Math.round(recentWorkoutCalories),
     progressPhotosCount: photos.length,
+    biometrics,
+    muscleVolume,
     goalType: settings.goalType,
     experienceMode: settings.experienceMode,
     contextText: contextLines.join('\n'),
@@ -138,6 +250,10 @@ export function generateDeterministicStandaloneReport(
     );
   }
 
+  highlights.push(
+    `Idratazione: ${snapshot.hydrationMl} / ${snapshot.hydrationTargetMl} ml oggi.`,
+  );
+
   if (snapshot.latestWeightKg !== null) {
     const deltaLabel =
       snapshot.weightDelta14dKg !== null
@@ -152,8 +268,33 @@ export function generateDeterministicStandaloneReport(
     `Allenamenti ultimi 7 giorni: ${snapshot.workoutsLast7d} sessioni (${snapshot.recentWorkoutCalories} kcal attive stimate).`,
   );
 
+  if (snapshot.biometrics) {
+    const parts: string[] = [];
+    if (snapshot.biometrics.steps !== null) parts.push(`${snapshot.biometrics.steps} passi`);
+    if (snapshot.biometrics.sleepMinutes !== null) parts.push(`${(snapshot.biometrics.sleepMinutes / 60).toFixed(1)}h sonno`);
+    if (snapshot.biometrics.activeCaloriesKcal !== null) {
+      parts.push(`${snapshot.biometrics.activeCaloriesKcal} kcal attive (${snapshot.biometrics.activeCaloriesDisclaimer})`);
+    }
+    if (parts.length > 0) {
+      highlights.push(`Biometria (${snapshot.biometrics.dateKey}): ${parts.join(' • ')}.`);
+    }
+  }
+
+  if (snapshot.muscleVolume && snapshot.muscleVolume.totalEffectiveSets > 0) {
+    highlights.push(
+      `Volume muscolare settimanale: ${snapshot.muscleVolume.totalEffectiveSets} serie efficaci.` +
+        (snapshot.muscleVolume.overMrvGroups.length > 0
+          ? ` Attenzione recupero: ${snapshot.muscleVolume.overMrvGroups.join(', ')}.`
+          : ''),
+    );
+  }
+
   let nextStep = 'Continua con passi piccoli e regolari: registra un pasto o una pesata oggi.';
-  if (snapshot.proteinG < snapshot.targetProteinG * 0.5 && snapshot.todayCalories > 0) {
+  if (snapshot.muscleVolume && snapshot.muscleVolume.overMrvGroups.length > 0) {
+    nextStep = `Valuta una giornata di recupero attivo o deload per: ${snapshot.muscleVolume.overMrvGroups.join(', ')}.`;
+  } else if (snapshot.hydrationMl < snapshot.hydrationTargetMl * 0.5) {
+    nextStep = `Bevi un bicchiere d'acqua ora: sei a ${snapshot.hydrationMl} / ${snapshot.hydrationTargetMl} ml oggi.`;
+  } else if (snapshot.proteinG < snapshot.targetProteinG * 0.5 && snapshot.todayCalories > 0) {
     nextStep = `Concentrati su una fonte proteica nei prossimi pasti (sei a ${snapshot.proteinG}g su ${snapshot.targetProteinG}g target).`;
   } else if (snapshot.workoutsLast7d === 0) {
     nextStep = 'Pianifica una sessione leggera nella scheda Allenamento per riattivare la settimana.';
@@ -222,7 +363,8 @@ export async function sendStandaloneByokChat(
   const systemPrompt = [
     'Sei HaruKaizen Coach, un assistente italiano gentile, pragmatico ed empatico (filosofia Kaizen: miglioramento graduale e sostenibile).',
     `Tono richiesto: ${coachTone}.`,
-    'Non formulare mai diagnosi mediche né sostituirti a un medico o dietista.',
+    'Regole cliniche assolute: non formulare mai diagnosi mediche né sostituirti a un medico o dietista; non consigliare mai sostanze dopanti (AAS, SARM, farmaci non autorizzati); rispetta le soglie caloriche minime di sicurezza (1500 kcal uomini / 1200 kcal donne).',
+    'Regola Anti-Double-Counting: eventuali calorie attive wearable sono strettamente informative e NON vanno sommate al bilancio calorico o al TDEE.',
     'Contesto attuale letto localmente dal dispositivo:',
     snapshot.contextText,
   ].join('\n');

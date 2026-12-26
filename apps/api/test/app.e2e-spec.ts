@@ -12,6 +12,7 @@ import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter
 import { TransformInterceptor } from '../src/common/interceptors/transform.interceptor.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { UsersService } from '../src/users/users.service.js';
+import { generateTotpCode } from '../src/auth/totp.util.js';
 
 interface AltchaChallengePayload {
   algorithm: string;
@@ -1470,6 +1471,223 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     expect(dailyRes.body.data.latest.activeCalories.includedInCalorieBalance).toBe(false);
   });
 
+  it('Flow 11: Sprint 11 2FA TOTP, Personal API Tokens/MCP (read-only + IDOR) & Admin RBAC', async () => {
+    // 1. 2FA TOTP lifecycle
+    const initialStatus = await request(app.getHttpServer())
+      .get('/api/v1/auth/2fa/status')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(initialStatus.body.data.enabled).toBe(false);
+
+    const setupRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/2fa/setup')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(201);
+    const { secret, otpauthUrl } = setupRes.body.data as { secret: string; otpauthUrl: string };
+    expect(secret).toBeTruthy();
+    expect(otpauthUrl).toContain('otpauth://totp/');
+
+    const enableCode = generateTotpCode(secret, Date.now());
+    const enableRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/2fa/enable')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ code: enableCode })
+      .expect(200);
+    expect(enableRes.body.data.enabled).toBe(true);
+    const recoveryCodes = enableRes.body.data.recoveryCodes as string[];
+    expect(recoveryCodes).toHaveLength(8);
+
+    // Users/me never leaks encrypted TOTP secret or recovery hashes
+    const meWith2fa = await request(app.getHttpServer())
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(meWith2fa.body.data.totpEnabled).toBe(true);
+    expect(meWith2fa.body.data.totpSecretEncrypted).toBeUndefined();
+    expect(meWith2fa.body.data.totpRecoveryCodesHash).toBeUndefined();
+
+    // Login without TOTP returns challenge
+    const challengeAltcha = await fetchSolvedAltcha();
+    const loginChallengeRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        email: userAEmail,
+        password,
+        altchaPayload: challengeAltcha,
+      })
+      .expect(200);
+    expect(loginChallengeRes.body.data.requiresTwoFactor).toBe(true);
+    const twoFactorToken = loginChallengeRes.body.data.twoFactorToken as string;
+    expect(twoFactorToken).toBeTruthy();
+
+    // Invalid code rejected
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/login/2fa')
+      .send({ twoFactorToken, code: '000000' })
+      .expect(401);
+
+    // Single-use recovery code succeeds
+    const usedRecovery = recoveryCodes[0];
+    const login2faOk = await request(app.getHttpServer())
+      .post('/api/v1/auth/login/2fa')
+      .send({ twoFactorToken, code: usedRecovery })
+      .expect(200);
+    expect(login2faOk.body.data.accessToken).toEqual(expect.any(String));
+
+    // Replaying same recovery code must fail with 401
+    const replayAltcha = await fetchSolvedAltcha();
+    const replayChallenge = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        email: userAEmail,
+        password,
+        altchaPayload: replayAltcha,
+      })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/login/2fa')
+      .send({
+        twoFactorToken: replayChallenge.body.data.twoFactorToken,
+        code: usedRecovery,
+      })
+      .expect(401);
+
+    // Disable 2FA using password + second unused recovery code
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/2fa/disable')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ password, code: recoveryCodes[1] })
+      .expect(200);
+    const afterDisable = await request(app.getHttpServer())
+      .get('/api/v1/auth/2fa/status')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    expect(afterDisable.body.data.enabled).toBe(false);
+    expect(afterDisable.body.data.remainingRecoveryCodes).toBe(0);
+
+    // 2. Personal API Tokens (hk_pat_*) & Read-Only MCP
+    const createTokRes = await request(app.getHttpServer())
+      .post('/api/v1/tokens')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .send({ name: 'Claude Desktop E2E', scopes: ['mcp:read'], expiresInDays: 30 })
+      .expect(201);
+    const createdTokenId = createTokRes.body.data.id as string;
+    const rawPat = createTokRes.body.data.token as string;
+    expect(rawPat.startsWith('hk_pat_')).toBe(true);
+
+    const listTokRes = await request(app.getHttpServer())
+      .get('/api/v1/tokens')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+    const listedToken = (listTokRes.body.data as Array<Record<string, unknown>>).find(
+      (t) => t.id === createdTokenId,
+    );
+    expect(listedToken).toBeTruthy();
+    expect(listedToken?.tokenHash).toBeUndefined();
+    expect(listedToken?.token).toBeUndefined();
+
+    // MCP initialize
+    const mcpInit = await request(app.getHttpServer())
+      .post('/api/v1/mcp')
+      .set('Authorization', `Bearer ${rawPat}`)
+      .send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
+      .expect(200);
+    expect(mcpInit.body.data.result.protocolVersion).toBe('2025-03-26');
+
+    // MCP tools/list -> 5 read-only tools
+    const mcpList = await request(app.getHttpServer())
+      .post('/api/v1/mcp')
+      .set('Authorization', `Bearer ${rawPat}`)
+      .send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      .expect(200);
+    const tools = mcpList.body.data.result.tools as Array<{
+      name: string;
+      annotations: { readOnlyHint: boolean };
+    }>;
+    expect(tools).toHaveLength(5);
+    expect(tools.every((t) => t.annotations.readOnlyHint === true)).toBe(true);
+
+    // MCP tools/call -> sanitized payload
+    const mcpCall = await request(app.getHttpServer())
+      .post('/api/v1/mcp')
+      .set('Authorization', `Bearer ${rawPat}`)
+      .send({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'get_wellness_summary', arguments: { days: 7 } },
+      })
+      .expect(200);
+    const callText = mcpCall.body.data.result.content[0].text as string;
+    expect(callText).not.toContain('passwordHash');
+    expect(callText).not.toContain('totpSecretEncrypted');
+    expect(callText).not.toContain('tokenHash');
+
+    // MCP unknown / mutating method -> -32601
+    const mcpMut = await request(app.getHttpServer())
+      .post('/api/v1/mcp')
+      .set('Authorization', `Bearer ${rawPat}`)
+      .send({ jsonrpc: '2.0', id: 4, method: 'tools/delete_all' })
+      .expect(200);
+    expect(mcpMut.body.data.error.code).toBe(-32601);
+
+    // IDOR: User B cannot revoke User A's token
+    await request(app.getHttpServer())
+      .delete(`/api/v1/tokens/${createdTokenId}`)
+      .set('Authorization', `Bearer ${userBAccessToken}`)
+      .expect(403);
+
+    // Owner revokes token -> immediate 401 on MCP
+    await request(app.getHttpServer())
+      .delete(`/api/v1/tokens/${createdTokenId}`)
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/mcp')
+      .set('Authorization', `Bearer ${rawPat}`)
+      .send({ jsonrpc: '2.0', id: 5, method: 'tools/list' })
+      .expect(401);
+
+    // 3. Admin RBAC: regular USER gets 403, promoted ADMIN gets 200
+    await request(app.getHttpServer())
+      .get('/api/v1/admin/system')
+      .set('Authorization', `Bearer ${userAAccessToken}`)
+      .expect(403);
+
+    const userBRecord = await prisma.user.findUnique({ where: { email: userBEmail } });
+    expect(userBRecord).toBeTruthy();
+    await prisma.user.update({
+      where: { id: userBRecord!.id },
+      data: { role: 'ADMIN' },
+    });
+    try {
+      const adminAltcha = await fetchSolvedAltcha();
+      const adminLogin = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({
+          email: userBEmail,
+          password,
+          altchaPayload: adminAltcha,
+        })
+        .expect(200);
+      const adminToken = adminLogin.body.data.accessToken as string;
+      const diagRes = await request(app.getHttpServer())
+        .get('/api/v1/admin/system')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(diagRes.body.data.version).toBe('1.0.0-rc1');
+      expect(diagRes.body.data.database.status).toBe('ok');
+      expect(diagRes.body.data.database.counts.users).toBeGreaterThanOrEqual(2);
+      expect(diagRes.body.data.runtime.nodeVersion).toBeTruthy();
+    } finally {
+      await prisma.user.update({
+        where: { id: userBRecord!.id },
+        data: { role: 'USER' },
+      });
+    }
+  });
+
   it('Flow 8: GDPR Export & Account Delete (export-data -> delete account -> subsequent /users/me rejected)', async () => {
     const exportRes = await request(app.getHttpServer())
       .post('/api/v1/users/export-data')
@@ -1477,8 +1695,11 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
       .send({ confirmPassword: password })
       .expect(201);
 
+    expect(exportRes.body.data.exportMetadata.version).toBe('1.0.0-rc1');
     expect(exportRes.body.data.profile.id).toBe(userAId);
     expect(exportRes.body.data.profile.email).toBe(userAEmail);
+    expect(exportRes.body.data.profile.totpSecretEncrypted).toBeUndefined();
+    expect(exportRes.body.data.profile.totpRecoveryCodesHash).toBeUndefined();
     expect(exportRes.body.data.settings.experienceMode).toBe(ExperienceMode.ADVANCED);
     expect(exportRes.body.data.settings.dailyWaterTargetMl).toBe(2800);
     expect(exportRes.body.data.measurements.length).toBeGreaterThanOrEqual(1);
@@ -1489,6 +1710,10 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     expect(exportRes.body.data.dailyBiometrics.length).toBeGreaterThanOrEqual(1);
     expect(exportRes.body.data.biometricSamples.length).toBeGreaterThanOrEqual(1);
     expect(exportRes.body.data.wearableConnection.encryptedWebhookSecret).toBeUndefined();
+    expect(Array.isArray(exportRes.body.data.personalApiTokens)).toBe(true);
+    for (const tok of exportRes.body.data.personalApiTokens as Array<Record<string, unknown>>) {
+      expect(tok.tokenHash).toBeUndefined();
+    }
 
     const deleteRes = await request(app.getHttpServer())
       .delete('/api/v1/users/account')

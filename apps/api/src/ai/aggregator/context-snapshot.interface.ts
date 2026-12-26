@@ -1,4 +1,4 @@
-﻿export interface ContextSnapshot {
+export interface ContextSnapshot {
   user: {
     id: string;
     email: string;
@@ -45,5 +45,27 @@
       caloriesBurned?: number | null;
       exercisesCompleted: string[];
     }>;
+  };
+  hydration?: {
+    totalDaysLogged: number;
+    avgDailyMl: number;
+    totalMl: number;
+  };
+  biometrics?: {
+    daysWithData: number;
+    avgSteps: number | null;
+    avgSleepMinutes: number | null;
+    avgRestingHeartRateBpm: number | null;
+    avgHrvMs: number | null;
+    avgActiveCaloriesKcal: number | null;
+    includedInCalorieBalance: false;
+    activeCaloriesDisclaimer: string;
+  };
+  muscleVolume?: {
+    windowDays: number;
+    totalEffectiveSets: number;
+    underMev: Array<{ muscleGroup: string; labelIt: string; effectiveSets: number; mev: number }>;
+    optimalMav: Array<{ muscleGroup: string; labelIt: string; effectiveSets: number }>;
+    overMrv: Array<{ muscleGroup: string; labelIt: string; effectiveSets: number; mrv: number }>;
   };
 }

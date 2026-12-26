@@ -180,10 +180,28 @@ ${clinicalReportingInstruction}
   }
 
   buildUserPrompt(snapshot: ContextSnapshot): string {
+    const extras: string[] = [];
+    if (snapshot.hydration) {
+      extras.push(
+        `- Idratazione: considera la media giornaliera (${snapshot.hydration.avgDailyMl} ml/die su ${snapshot.hydration.totalDaysLogged} giorni).`,
+      );
+    }
+    if (snapshot.biometrics) {
+      extras.push(
+        `- Biometria wearable (PASSI/SONNO/FC/HRV): usali come indicatori di recupero. REGOLA ANTI-DOUBLE-COUNTING: le calorie attive wearable (${snapshot.biometrics.avgActiveCaloriesKcal ?? 'n/d'} kcal/die) sono STRETTAMENTE INFORMATIVE (${snapshot.biometrics.activeCaloriesDisclaimer}) e NON vanno mai sommate al bilancio calorico o al TDEE.`,
+      );
+    }
+    if (snapshot.muscleVolume) {
+      extras.push(
+        `- Volume muscolare settimanale: commenta lo stato MEV/MAV/MRV dei gruppi allenati (${snapshot.muscleVolume.totalEffectiveSets} serie efficaci totali).`,
+      );
+    }
+    const extraGuidance = extras.length > 0 ? `\n\nNote contestuali aggiuntive:\n${extras.join('\n')}` : '';
+
     return `
 Ecco il Context Snapshot completo dell'utente per l'intervallo temporale ${snapshot.timeframe.dateStart} - ${snapshot.timeframe.dateEnd}:
 
-${JSON.stringify(snapshot, null, 2)}
+${JSON.stringify(snapshot, null, 2)}${extraGuidance}
 
 Analizza questi dati ed elabora il tuo report di feedback settimanale Kaizen.
 `.trim();

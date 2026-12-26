@@ -63,7 +63,7 @@ services:
         TIMESTAMP=$$(date +%Y%m%d_%H%M%S)
         BACKUP_FILE="/backups/harukaizen_db_$${TIMESTAMP}.sql.gz"
         echo "[Backup] Creazione dump database compresso: $${BACKUP_FILE}..."
-        pg_dump -h $$PGHOST -p $$PGPORT -U $$PGUSER -d $$PGDATABASE | gzip > "$$BACKUP_FILE"
+        pg_dump --clean --if-exists -h $$PGHOST -p $$PGPORT -U $$PGUSER -d $$PGDATABASE | gzip > "$$BACKUP_FILE"
         if [ $$? -eq 0 ]; then
           echo "[Backup] Dump creato con successo ($$(ls -lh $$BACKUP_FILE | awk \"{print \$$5}\"))"
           # Conserva gli ultimi 7 backup ed elimina i più vecchi
@@ -102,8 +102,10 @@ services:
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      BACKUP_DIR: /backups
     volumes:
       - uploads_prod_data:/app/uploads/progress
+      - postgres_backups_data:/backups:ro
     ports:
       - "8002:8080"
     healthcheck:
@@ -144,6 +146,34 @@ services:
     networks:
       - backend-network
 
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 5. REVERSE PROXY HTTPS AUTOMATICO (Opzionale — --profile proxy)
+  # ─────────────────────────────────────────────────────────────────────────────
+  caddy:
+    image: caddy:2-alpine
+    container_name: harukaizen-caddy-prod
+    restart: always
+    profiles:
+      - proxy
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    environment:
+      HARUKAIZEN_DOMAIN: ${HARUKAIZEN_DOMAIN:-:80}
+      CADDY_EMAIL: ${CADDY_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - backend-network
+
 networks:
   backend-network:
     driver: bridge
@@ -153,3 +183,5 @@ volumes:
   redis_prod_data:
   uploads_prod_data:
   postgres_backups_data:
+  caddy_data:
+  caddy_config:
