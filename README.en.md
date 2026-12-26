@@ -108,17 +108,17 @@ docker compose -f docker-compose.local.yml up -d --build
 ## 🧪 Verification & Test Baseline (`v1.0.0-rc1`)
 
 ```bash
-npm test --workspace=@harukaizen/shared            # 13 files, 131/131 passed
-npm run lint:no-disabled-tests                     # 0 errors, 0 warnings (423 files)
-npm run verify:maestro-ids                         # 92 mobile files, 4/4 flows, 68 refs, 0 missing
+npm test --workspace=@harukaizen/shared            # 14 files, 137/137 passed
+npm run lint:no-disabled-tests                     # 0 errors, 0 warnings (428 files)
+npm run verify:maestro-ids                         # 93 mobile files, 4/4 flows, 68 refs, 0 missing
 npm run lint --workspace=api                       # oxlint: 0 errors, 0 warnings (199 files)
-npm test --workspace=api                           # 50 files, 357/357 unit + PG17 integration passed
+npm test --workspace=api                           # 50 files, 360/360 unit + PG17 integration passed
 npm run test:e2e --workspace=api                   # 1 file, 11/11 HTTP E2E flows passed
 npm run lint --workspace=apps/web                  # ESLint: 0 errors, 0 warnings
 npm run build --workspace=apps/web                 # next build: 15/15 routes (Turbopack)
-npm run test:e2e --workspace=apps/web              # Playwright: 5 files, 14/14 passed (0 waitForTimeout)
+npm run test:e2e --workspace=apps/web              # Playwright: 5 files, 15/15 passed (0 waitForTimeout)
 npm run lint --workspace=apps/mobile               # expo lint: 0 errors, 0 warnings
-npm test --workspace=apps/mobile                   # 14 files, 115/115 passed (+ Android bundle 1506 modules)
+npm test --workspace=apps/mobile                   # 14 files, 116/116 passed (+ Android bundle 1508 modules, 2.9MB)
 ```
 
 ---

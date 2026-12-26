@@ -319,31 +319,31 @@ Su `main` l'app mobile integra già l'intera suite sovrana offline-first:
 Comandi di verifica reali del monorepo (baseline verificata su `main` per `v1.0.0-rc1`):
 
 ```bash
-# 1. Libreria condivisa (@harukaizen/shared): 13 file, 131/131 test + typecheck
+# 1. Libreria condivisa (@harukaizen/shared): 14 file, 137/137 test + typecheck
 npm test --workspace=@harukaizen/shared
 npx tsc --noEmit -p packages/shared/tsconfig.json
 
 # 2. Regola anti-test disabilitati (.skip / .todo) e Maestro ID verifier (0 errori)
-npm run lint:no-disabled-tests   # 423 file, 0 errori, 0 warning
-npm run verify:maestro-ids       # 92 file mobile, 4/4 flow, 68 ref, 0 mancanti
+npm run lint:no-disabled-tests   # 428 file, 0 errori, 0 warning
+npm run verify:maestro-ids       # 93 file mobile, 4/4 flow, 68 ref, 0 mancanti
 
 # 3. Backend API: oxlint (0 errori / 0 warning, 199 file), typecheck, test e HTTP E2E
 npm run lint --workspace=api
 npx tsc --noEmit -p apps/api/tsconfig.json
-npm test --workspace=api         # 50 file, 357/357 test unit + PG17 integration
+npm test --workspace=api         # 50 file, 360/360 test unit + PG17 integration
 npm run test:e2e --workspace=api # 1 file, 11/11 flow HTTP E2E
 
 # 4. Frontend Web: ESLint (0 errori / 0 warning), typecheck, build Next.js e Playwright E2E
 npm run lint --workspace=apps/web
 npx tsc --noEmit -p apps/web/tsconfig.json
 npm run build --workspace=apps/web    # 15/15 route (Turbopack)
-npm run test:e2e --workspace=apps/web # Playwright: 5 file, 14/14 test (0 waitForTimeout)
+npm run test:e2e --workspace=apps/web # Playwright: 5 file, 15/15 test (0 waitForTimeout)
 
 # 5. App Mobile: expo lint (0/0), typecheck, test SQLite/sync e bundle Android
 npm run lint --workspace=apps/mobile
 npx tsc --noEmit -p apps/mobile/tsconfig.json
-npm test --workspace=apps/mobile      # 14 file, 115/115 test
-npm run build:bundle --workspace=apps/mobile # 1506 moduli (2.8MB)
+npm test --workspace=apps/mobile      # 14 file, 116/116 test
+npm run build:bundle --workspace=apps/mobile # 1508 moduli (2.9MB)
 ```
 
 ### 🏋️‍♂️ Modello Fisiologico Gym / Live Workout & Calcolo Calorie

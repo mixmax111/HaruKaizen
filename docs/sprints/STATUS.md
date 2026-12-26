@@ -49,32 +49,33 @@
 - **Sprint 10 Stabilization**: Fixed `WearablesController` (`UploadedFileDto` + `user.sub`), `wearables-parser.ts` ISO wake-day timezone conversion, nested `DailyBiometricCardSnapshot` alignment across API E2E/Mobile/Web, and Web `/wearables` `react-hooks/set-state-in-effect`.
 - **Sprint 11 Hardening**: Constant-time `timingSafeEqual` recovery code comparison and `Prisma.DbNull` clear in `TotpService`, `RedisService.info()` helper for `AdminService`, `--clean --if-exists` + schema reset in `scripts/restore-db.sh`, and sequential `fetchSolvedAltcha()` ordering in E2E Flow 11.
 - **Sprint 12 Release-Candidate Audit**: Zero hardcoded secrets, zero `waitForTimeout`, live PG17 DR drill passed, Playwright `5` files / `14/14` passed with zero console/page/5xx errors.
+- **Release Polish (`v1.0.0-rc1` tag)**: Switched license to **PolyForm Noncommercial License 1.0.0** (`LICENSE`), bumped all 5 `package.json` versions to `1.0.0-rc.1`, hardened `TRUST_PROXY`/HSTS/Caddy/Redis optional password/`BIND_HOST=127.0.0.1`/TOTP offline anti-replay/single-use `twoFactorToken` `jti`/Wearables `${ts}.${rawBody}` HMAC, separated `.env.prod.example` & GHCR `flavor: latest=auto`, cleaned Mobile Android `production` manifest (`usesCleartextTraffic: false`, zero `android.permission.health.*`), added shared `evaluateClinicalGuardrails` + MANUAL floor confirmation + persistent medical disclaimer banner (Web & Mobile), fixed `/nutrition` + `AdaptiveTdeeCard` + `/insights` cold-load 401 mount guards, and expanded Playwright Pro E2E to **`5` files / `15/15`**.
 
 ### 3.2 Lint & TypeScript Baseline
 
 | Check / Workspace | Errors | Warnings | Notes |
 |---|---:|---:|---|
-| **Web ESLint** (`npm run lint --workspace=web`) | **0** | **0** | Includes `/wearables`, `/security`, `/admin` & all `5` `e2e/*.spec.ts` |
+| **Web ESLint** (`npm run lint --workspace=web`) | **0** | **0** | Includes `/wearables`, `/security`, `/admin`, `/insights` & all `5` `e2e/*.spec.ts` |
 | **API `oxlint`** (`npm run lint --workspace=api`) | **0** | **0** | `199` files (`AdminModule`, `McpModule`, `TotpService` included) |
 | **Mobile ESLint** (`npm run lint --workspace=mobile`) | **0** | **0** | `apps/mobile/eslint.config.js` (`eslint-config-expo/flat`) |
-| **No-Disabled-Tests** (`npm run lint:no-disabled-tests`) | **0** | **0** | `423` files, zero skipped/disabled tests |
-| **Maestro ID Verifier** (`npm run verify:maestro-ids`) | **0** | **0** | `92` mobile files (`64` static, `14` templates), `4/4` flows, `68` refs, `0` missing |
+| **No-Disabled-Tests** (`npm run lint:no-disabled-tests`) | **0** | **0** | `428` files, zero skipped/disabled tests |
+| **Maestro ID Verifier** (`npm run verify:maestro-ids`) | **0** | **0** | `93` mobile files (`67` static, `14` templates), `4/4` flows, `68` refs, `0` missing |
 | **Shared `tsc`** (`packages/shared/tsconfig.json`) | **0** | — | Clean (`npm run build --workspace=@harukaizen/shared`) |
 | **API Full `tsc`** (`apps/api/tsconfig.json`) | **0** | — | Source, unit, integration, and `test/app.e2e-spec.ts` all clean |
-| **Web `tsc`** (`apps/web/tsconfig.json`) | **0** | — | Source + `/security` + `/admin` + Playwright specs clean |
+| **Web `tsc`** (`apps/web/tsconfig.json`) | **0** | — | Source + `/security` + `/admin` + `/insights` + Playwright specs clean |
 | **Mobile `tsc`** (`apps/mobile/tsconfig.json` & `tsconfig.test.json`) | **0** | — | Both runtime and Vitest configs clean |
 
 ### 3.3 Test Suites & CI Pipeline Baseline
 
 | Suite / Pipeline | Status | Verified Counts & Evidence |
 |---|---|---|
-| **`@harukaizen/shared` (Vitest)** | **PASS** | **13 files, 131 / 131 passed** |
-| **`apps/api` Full Vitest (Unit + PG17 Integration)** | **PASS** | **50 files, 357 / 357 passed** |
-| **`apps/api` HTTP E2E (`vitest.config.e2e.ts`)** | **PASS** | **1 file, 11 / 11 flows passed** (incl. Flow 11 2FA/PAT/MCP/IDOR/Admin RBAC & Flow 8 GDPR `1.0.0-rc1`) |
-| **`apps/mobile` Vitest (`vitest.config.mts`) & Bundle** | **PASS** | **14 files, 115 / 115 passed** (incl. `standaloneAiCoach.spec.ts`); Android Metro bundle `1506` modules (`2.8MB`) |
-| **`apps/web` Production Build (`next build`)** | **PASS** | **15 / 15 routes** compiled cleanly (Turbopack, incl. `/security`, `/admin`) |
-| **Playwright Web E2E (`apps/web/playwright.config.ts`)** | **PASS** | **5 files, 14 / 14 passed (`1.8m`)**, `0` `waitForTimeout`, `0` console/page/5xx errors |
+| **`@harukaizen/shared` (Vitest)** | **PASS** | **14 files, 137 / 137 passed** (incl. `clinical-guardrails.spec.ts`) |
+| **`apps/api` Full Vitest (Unit + PG17 Integration)** | **PASS** | **50 files, 360 / 360 passed** (incl. 2FA `jti` replay, offline TOTP, HMAC `${ts}.${rawBody}`, clinical groups) |
+| **`apps/api` HTTP E2E (`vitest.config.e2e.ts`)** | **PASS** | **1 file, 11 / 11 flows passed** (incl. Flow 10 tampered `X-Timestamp` 401 & Flow 11 `twoFactorToken` `jti` replay 401) |
+| **`apps/mobile` Vitest (`vitest.config.mts`) & Bundle** | **PASS** | **14 files, 116 / 116 passed**; Android Metro bundle `1508` modules (`2.9MB`); Expo prod config `usesCleartextTraffic: false`, `0` health perms |
+| **`apps/web` Production Build (`next build`)** | **PASS** | **15 / 15 routes** compiled cleanly (Turbopack, incl. `/security`, `/admin`, `/insights`) |
+| **Playwright Web E2E (`apps/web/playwright.config.ts`)** | **PASS** | **5 files, 15 / 15 passed (`1.8m`)**, `0` `waitForTimeout`, `0` console/page/5xx errors |
 | **Prisma Migrations (PG17)** | **PASS** | **10 migrations** (`20261226100000_sprint11_totp_and_api_tokens`), `0` drift |
-| **Compose Prod (`--profile proxy`) & `restore-db.sh`** | **PASS** | Valid config + live PG17 restore drill verified (`harukaizen_restore_drill`) |
+| **Compose Prod (`--profile proxy`) & `restore-db.sh`** | **PASS** | Valid config w/ `.env.prod.example` (base & `--profile proxy`) + `bash -n` + live PG17 DR drill (`harukaizen_restore_drill`) |
 | **Maestro Mobile E2E** | **READY (MANUAL CI)** | Flows `01..04` + `verify:maestro-ids` (`4/4` PASS) + `.github/workflows/maestro-e2e.yml` (`workflow_dispatch`) |
-| **GitHub Actions (`.github/workflows/`)** | **READY** | `ci.yml` (`verify:maestro-ids`), `maestro-e2e.yml`, `release-ghcr.yml` (`linux/amd64,linux/arm64`) |
+| **GitHub Actions (`.github/workflows/`)** | **READY** | `ci.yml` (`verify:maestro-ids`), `maestro-e2e.yml`, `release-ghcr.yml` (`linux/amd64,linux/arm64`, `flavor: latest=auto`) |

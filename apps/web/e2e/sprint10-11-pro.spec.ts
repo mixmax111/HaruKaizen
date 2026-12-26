@@ -268,7 +268,9 @@ test.describe('HaruKaizen Sprint 10–11 Pro E2E Journeys', () => {
     diagnostics.setAllowExpected2faInvalid401(true);
     await page.locator('#login-2fa-code').fill('000000');
     await page.getByRole('button', { name: /Conferma accesso/i }).click();
-    await expect(page.getByRole('alert')).toBeVisible({ timeout: 10_000 });
+    await expect(
+      page.getByRole('alert').filter({ hasText: /Codice TOTP|non valido/i }),
+    ).toBeVisible({ timeout: 10_000 });
     diagnostics.setAllowExpected2faInvalid401(false);
 
     // Positive check: unused recovery code avoids same-30s TOTP replay
