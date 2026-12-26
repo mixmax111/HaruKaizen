@@ -1,9 +1,9 @@
 # HaruKaizen — Full Development Plan & Final Objective
 
-> **Version**: v1.0 Master Plan (`Sprint 0` Baseline)  
-> **Consolidated Baseline**: `main` @ `25c7c46` (PR #1 merge of `feat/docker-sync-parity` `bf8ff84`)  
-> **Active Execution Boundary**: **Sprint 0 + Block 1 (Sprints 1–3 -> User Checkpoint #1)**. Blocks 2–4 (Sprints 4–12) are architecturally specified below and deferred until explicit User Checkpoint approvals.  
-> **Live Tracker**: [`docs/sprints/STATUS.md`](sprints/STATUS.md) · **Sprint 0 Log**: [`docs/sprints/sprint-00.md`](sprints/sprint-00.md)
+> **Version**: v1.0.0-rc1 (`Sprints 0–12 + Release Polish` Complete)  
+> **Consolidated Baseline**: `main` @ `f5711f7` (+ Release Polish & `v1.0.0-rc1` tag)  
+> **Execution Status**: **ALL Sprints 0–12 (`M0`–`M13`) `DONE`, Checkpoints #1–#4 `PASSED`**. GA (`v1.0.0`) promotion awaits manual `rc1` verification & external clinical review (`3.4`).  
+> **Live Tracker**: [`docs/sprints/STATUS.md`](sprints/STATUS.md) · **Latest Debug Log**: [`docs/sprints/sprint-12-debug.md`](sprints/sprint-12-debug.md)
 
 ---
 
@@ -50,7 +50,7 @@ HaruKaizen v1.0 unifies three categories—adaptive evidence-based nutrition (**
 
 8. **Medical Guardrails & Legal Posture**
    - Strict clinical safety protections remain hard invariants across every sprint (minor `< 18`, pregnancy, lactation, unknown age/weight blocking automated calorie estimates; 1200/1500 kcal floors; explicit medical disclaimer).
-   - **License**: **`UNLICENSED` (All Rights Reserved)** per owner decision — no `LICENSE` file is published in the repository.
+   - **License**: **PolyForm Noncommercial License 1.0.0** — see root [`LICENSE`](../LICENSE) (`Copyright 2026 HaruKaizen Authors (mixmax111)`). Commercial licensing inquiries via `https://github.com/mixmax111` / GitHub Issues.
 
 ---
 
