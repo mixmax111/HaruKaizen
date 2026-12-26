@@ -1,6 +1,6 @@
 {
   "name": "harukaizen-monorepo",
-  "version": "1.0.0",
+  "version": "1.0.0-rc.1",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -64,5 +64,6 @@
     "multer": "^2.4.0",
     "pg": "^8.23.1",
     "zod": "^4.1.8"
-  }
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }

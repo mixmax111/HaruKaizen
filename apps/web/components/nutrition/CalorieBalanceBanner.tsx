@@ -104,6 +104,28 @@ export function CalorieBalanceBanner({ summary }: CalorieBalanceBannerProps) {
               </span>
             </span>
           )}
+          {targets.targetMode === 'MANUAL' &&
+            (targets.calories ?? 0) > 0 &&
+            (targets.calories ?? 0) < 1200 && (
+              <span
+                data-testid="manual-under-floor-badge"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-tertiary-container text-on-tertiary-container border border-tertiary/35"
+              >
+                <AlertTriangle size={11} />
+                <span>Sotto soglia consigliata</span>
+              </span>
+            )}
+          {targets.targetMode === 'MANUAL' &&
+            (targets.calories ?? 0) >= 1200 &&
+            (targets.advisoryWarnings || []).some((w) => w.includes('minimo di sicurezza')) && (
+              <span
+                data-testid="manual-under-floor-badge"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-tertiary-container text-on-tertiary-container border border-tertiary/35"
+              >
+                <AlertTriangle size={11} />
+                <span>Sotto soglia consigliata</span>
+              </span>
+            )}
           <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-surface-container-low border border-outline-variant text-on-surface-variant">
             {isAdvanced ? `${modeLabel} • ${goalLabel}` : goalLabel}
           </span>

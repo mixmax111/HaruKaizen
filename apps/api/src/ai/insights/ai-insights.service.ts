@@ -40,6 +40,9 @@ export class AiInsightsService {
       heightCm: snapshot.user.heightCm,
       weightKg: snapshot.measurements.currentWeightKg,
       targetKcal: snapshot.nutrition.estimatedTdeeCalories ?? snapshot.nutrition.avgDailyCalories,
+      birthDate: snapshot.user.birthDate,
+      isPregnant: snapshot.user.isPregnant,
+      isLactating: snapshot.user.isLactating,
     });
 
     // 3. Costruzione system prompt arricchito (con Semi-RAG + guardrails clinici)
@@ -113,6 +116,7 @@ export class AiInsightsService {
       timeframe: snapshot.timeframe,
       coachMessage: insightResult.coachMessage,
       actionItems: insightResult.actionItems,
+      clinicalGuardrails: clinicalCheck,
       createdAt: report.createdAt,
     };
   }

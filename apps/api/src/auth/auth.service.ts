@@ -21,6 +21,7 @@ const BCRYPT_ROUNDS = 12;
 const ACCESS_TOKEN_TTL = '15m';
 const REFRESH_TOKEN_TTL = '7d';
 const TWO_FACTOR_CHALLENGE_TTL = '5m';
+const TWO_FACTOR_CHALLENGE_TTL_SECONDS = 300;
 export const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 604800
 export const PAIRING_TTL_SECONDS = 180;
 
@@ -59,6 +60,8 @@ export interface PairingExchangeResult extends AuthTokens {
 
 @Injectable()
 export class AuthService {
+  private readonly localTwoFactorChallenges = new Map<string, { userId: string; expiresAt: number }>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
@@ -112,12 +115,31 @@ export class AuthService {
         return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
       }
 
+      const challengeJti = randomUUID();
+      if (this.redis) {
+        await this.redis.set(
+          `auth:2fa:challenge:${challengeJti}`,
+          user.id,
+          TWO_FACTOR_CHALLENGE_TTL_SECONDS,
+        );
+      } else {
+        const nowMs = Date.now();
+        for (const [k, v] of this.localTwoFactorChallenges.entries()) {
+          if (nowMs >= v.expiresAt) this.localTwoFactorChallenges.delete(k);
+        }
+        this.localTwoFactorChallenges.set(challengeJti, {
+          userId: user.id,
+          expiresAt: nowMs + TWO_FACTOR_CHALLENGE_TTL_SECONDS * 1000,
+        });
+      }
+
       const twoFactorToken = await this.jwt.signAsync(
         {
           sub: user.id,
           email: user.email,
           role: user.role,
           purpose: '2fa_challenge',
+          jti: challengeJti,
         },
         {
           secret: this.config.getOrThrow('JWT_SECRET'),
@@ -147,8 +169,22 @@ export class AuthService {
       throw new UnauthorizedException('Sessione 2FA scaduta o non valida. Ripeti il login.');
     }
 
-    if (payload.purpose !== '2fa_challenge' || !payload.sub) {
+    if (payload.purpose !== '2fa_challenge' || !payload.sub || !payload.jti) {
       throw new UnauthorizedException('Token di sfida 2FA non valido.');
+    }
+
+    const challengeKey = `auth:2fa:challenge:${payload.jti}`;
+    if (this.redis) {
+      const storedUserId = await this.redis.get(challengeKey);
+      if (!storedUserId || storedUserId !== payload.sub) {
+        throw new UnauthorizedException('Sessione 2FA già utilizzata o scaduta. Ripeti il login.');
+      }
+    } else {
+      const entry = this.localTwoFactorChallenges.get(payload.jti);
+      if (!entry || entry.userId !== payload.sub || Date.now() >= entry.expiresAt) {
+        this.localTwoFactorChallenges.delete(payload.jti);
+        throw new UnauthorizedException('Sessione 2FA già utilizzata o scaduta. Ripeti il login.');
+      }
     }
 
     const user = await this.prisma.user.findUnique({
@@ -159,6 +195,21 @@ export class AuthService {
     }
 
     await this.totpService.verifyCodeOrRecovery(user.id, code);
+
+    // Consumo atomico monouso del jti dopo verifica valida
+    if (this.redis) {
+      const consumed = await this.redis.getDel(challengeKey);
+      if (!consumed || consumed !== payload.sub) {
+        throw new UnauthorizedException('Sessione 2FA già utilizzata. Ripeti il login.');
+      }
+    } else {
+      const entry = this.localTwoFactorChallenges.get(payload.jti);
+      this.localTwoFactorChallenges.delete(payload.jti);
+      if (!entry || entry.userId !== payload.sub || Date.now() >= entry.expiresAt) {
+        throw new UnauthorizedException('Sessione 2FA già utilizzata. Ripeti il login.');
+      }
+    }
+
     return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
   }
 

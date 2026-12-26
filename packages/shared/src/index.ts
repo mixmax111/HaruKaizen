@@ -16,6 +16,7 @@ export * from './nutrition/day-type-targets.js';
 export * from './nutrition/micronutrients.js';
 export * from './nutrition/hydration.js';
 export * from './nutrition/crea-inran-catalog.js';
+export * from './nutrition/clinical-guardrails.js';
 
 // Motori Gym / Live Workout
 export * from './workout/eligibility.js';

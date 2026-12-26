@@ -19,6 +19,11 @@ const envSchema = z
     WEB_ORIGIN: z.string().url().default('http://localhost:3001'),
     NODE_ENV: z.string().optional(),
     ALTCHA_HMAC_KEY: z.string().min(16).default(DEV_ALTCHA_HMAC_KEY),
+    TRUST_PROXY: z.string().optional(),
+    COOKIE_SECURE: z.string().optional(),
+    API_PUBLIC_URL: z.string().optional(),
+    LOG_LEVEL: z.string().optional(),
+    BACKUP_DIR: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     const nodeEnv = data.NODE_ENV ?? process.env.NODE_ENV;

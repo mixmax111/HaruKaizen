@@ -52,7 +52,7 @@ const READ_ITEMS: { key: keyof WearableReadPermissions; label: string; hint: str
 
 const STATUS_LABEL: Record<string, string> = {
   AVAILABLE: 'Disponibile',
-  UNAVAILABLE: 'Non disponibile sul dispositivo',
+  UNAVAILABLE: 'In arrivo in v1.1 (modulo nativo)',
   PERMISSION_DENIED: 'Permessi revocati o negati',
   ERROR: 'Errore di connessione',
 };
@@ -121,7 +121,9 @@ function WearablesSettingsModalBody({ onClose, onSynced }: Omit<WearablesSetting
       setFeedback(
         deviceRes.status === 'AVAILABLE'
           ? `Importati ${deviceRes.imported} campioni (echo saltati: ${deviceRes.skippedEcho}, duplicati peso: ${deviceRes.skippedDuplicateWeights})${serverMsg}`
-          : `${STATUS_LABEL[deviceRes.status] ?? deviceRes.status}${serverMsg}`,
+          : deviceRes.status === 'UNAVAILABLE'
+            ? `Integrazione nativa ${Platform.OS === 'ios' ? 'Apple Salute' : 'Health Connect'} in arrivo in v1.1 — usa il sync Garmin/Open Wearables da Web o inserimento manuale.${serverMsg}`
+            : `${STATUS_LABEL[deviceRes.status] ?? deviceRes.status}${serverMsg}`,
       );
       onSynced?.();
     } catch {
@@ -149,6 +151,11 @@ function WearablesSettingsModalBody({ onClose, onSynced }: Omit<WearablesSetting
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollBody}>
+        <View style={[styles.feedbackBox, { marginTop: 0, marginBottom: 14 }]}>
+          <Text style={styles.feedbackText}>
+            Integrazione nativa {Platform.OS === 'ios' ? 'Apple Salute' : 'Health Connect'} in arrivo in v1.1 — per ora puoi usare il sync Garmin/Open Wearables da Web o l’inserimento manuale.
+          </Text>
+        </View>
         <Text style={styles.sectionTitle}>Metriche in lettura</Text>
         {READ_ITEMS.map((item) => (
           <View key={item.key} style={styles.row}>

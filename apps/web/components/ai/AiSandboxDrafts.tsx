@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiClient, getApiErrorMessage } from '../../lib/api';
+import { useAuth } from '../../lib/auth-context';
 import {
   Layers,
   Dumbbell,
@@ -76,6 +77,7 @@ interface DietDraft {
 }
 
 export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => void }) {
+  const { user, isLoading: authLoading } = useAuth();
   const [workoutDrafts, setWorkoutDrafts] = useState<WorkoutDraft[]>([]);
   const [dietDrafts, setDietDrafts] = useState<DietDraft[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -101,6 +103,7 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
   }, []);
 
   useEffect(() => {
+    if (authLoading || !user) return;
     let active = true;
     apiClient
       .get('/ai/sandbox-drafts')
@@ -123,7 +126,7 @@ export function AiSandboxDrafts({ onRefreshNeeded }: { onRefreshNeeded?: () => v
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, user]);
 
   const handlePromoteWorkout = async (id: string) => {
     if (!confirm('Vuoi attivare questa bozza come scheda di allenamento?')) return;

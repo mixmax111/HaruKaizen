@@ -1,6 +1,6 @@
 {
   "name": "web",
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
   "private": true,
   "scripts": {
     "predev": "npm --prefix ../.. run build:shared",
@@ -35,5 +35,6 @@
     "eslint-config-next": "16.3.8",
     "tailwindcss": "^3.4.19",
     "typescript": "^5"
-  }
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }

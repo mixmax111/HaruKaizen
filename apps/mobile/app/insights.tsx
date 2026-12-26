@@ -37,6 +37,7 @@ import {
   ShieldCheckIcon,
   SparklesIcon,
 } from '../src/components/ZenIcons';
+import { MedicalDisclaimerBanner } from '../src/components/common/MedicalDisclaimerBanner';
 
 interface InsightReportItem {
   id: string;
@@ -504,6 +505,7 @@ export default function InsightsScreen() {
           />
         }
       >
+        <MedicalDisclaimerBanner style={{ marginBottom: 12 }} />
         {/* Hero Generator Card */}
         <View style={styles.heroCard}>
           <View style={styles.heroHeaderRow}>

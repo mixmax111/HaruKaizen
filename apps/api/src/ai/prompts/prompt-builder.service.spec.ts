@@ -144,4 +144,29 @@ describe('PromptBuilderService', () => {
     expect(prompt).not.toContain('SECOND_DOC_TAIL');
     expect(prompt).toContain('30.000 caratteri');
   });
+
+  it('injects rigid prohibition against deficits and prescriptive plans for underage, pregnant, and lactating groups', () => {
+    const today = new Date();
+    const sixteenYearsAgo = new Date(
+      today.getFullYear() - 16,
+      today.getMonth(),
+      today.getDate(),
+    ).toISOString();
+
+    for (const input of [
+      { sex: 'M', heightCm: 170, weightKg: 65, birthDate: sixteenYearsAgo },
+      { sex: 'F', heightCm: 165, weightKg: 62, isPregnant: true },
+      { sex: 'F', heightCm: 165, weightKg: 62, isLactating: true },
+    ]) {
+      const check = service.evaluateClinicalGuardrails(input);
+      expect(check.blockPrescriptiveDeficit).toBe(true);
+      expect(check.requiresClinicalWarning).toBe(true);
+
+      const prompt = service.buildSystemPrompt(CoachTone.KAIZEN, {
+        clinicalCheck: check,
+      });
+      expect(prompt).toContain('DIVIETO ASSOLUTO DI DEFICIT E PIANI PRESCRITTIVI');
+      expect(prompt).toContain('benessere generale, sonno, idratazione');
+    }
+  });
 });

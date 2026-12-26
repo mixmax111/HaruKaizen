@@ -23,6 +23,7 @@ import { useExperienceMode } from '../../lib/experience-mode-context';
 import { apiClient } from '../../lib/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { MobilePairingModal } from '../pairing/MobilePairingModal';
+import { MedicalDisclaimerBanner } from '../common/MedicalDisclaimerBanner';
 
 interface ProfileSettingsModalProps {
   isOpen: boolean;
@@ -443,6 +444,8 @@ function ProfileSettingsDialog({
               <span>Collega Smartphone (QR)</span>
             </button>
           </div>
+
+          <MedicalDisclaimerBanner />
 
           {/* Footer Actions */}
           <div className="pt-4 border-t border-outline-variant flex items-center justify-end gap-2.5">

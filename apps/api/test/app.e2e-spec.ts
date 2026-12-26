@@ -1314,8 +1314,8 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     });
     const freshTs = String(Math.floor(Date.now() / 1000));
     const staleTs = String(Math.floor((Date.now() - 10 * 60 * 1000) / 1000));
-    const validSig = `sha256=${createHmac('sha256', rotatedSecret).update(webhookPayload).digest('hex')}`;
-    const staleSig = `sha256=${createHmac('sha256', rotatedSecret).update(webhookPayload).digest('hex')}`;
+    const validSig = `sha256=${createHmac('sha256', rotatedSecret).update(`${freshTs}.${webhookPayload}`).digest('hex')}`;
+    const staleSig = `sha256=${createHmac('sha256', rotatedSecret).update(`${staleTs}.${webhookPayload}`).digest('hex')}`;
 
     // Missing headers -> 401
     await request(app.getHttpServer())
@@ -1330,6 +1330,15 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
       .set('Content-Type', 'application/json')
       .set('X-Timestamp', freshTs)
       .set('X-Signature-256', `sha256=${'0'.repeat(64)}`)
+      .send(webhookPayload)
+      .expect(401);
+
+    // Tampered timestamp with original signature -> 401
+    await request(app.getHttpServer())
+      .post(`/api/v1/wearables/webhook/${userToken}`)
+      .set('Content-Type', 'application/json')
+      .set('X-Timestamp', String(Number(freshTs) + 1))
+      .set('X-Signature-256', validSig)
       .send(webhookPayload)
       .expect(401);
 
@@ -1533,6 +1542,12 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
       .send({ twoFactorToken, code: usedRecovery })
       .expect(200);
     expect(login2faOk.body.data.accessToken).toEqual(expect.any(String));
+
+    // Replaying the exact same twoFactorToken (even with an unused recovery code) must fail with 401
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/login/2fa')
+      .send({ twoFactorToken, code: recoveryCodes[2] })
+      .expect(401);
 
     // Replaying same recovery code must fail with 401
     const replayAltcha = await fetchSolvedAltcha();

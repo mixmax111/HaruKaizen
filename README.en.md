@@ -94,11 +94,14 @@ docker compose -f docker-compose.local.yml up -d --build
 - **GHCR Multi-Arch CI**: `.github/workflows/release-ghcr.yml` publishes `linux/amd64,linux/arm64` images for `api` and `web`.
 - **Fail-fast required secrets**: `POSTGRES_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `ENCRYPTION_KEY`, and `ALTCHA_HMAC_KEY` are enforced with `:?` syntax.
 - **Production-safe `prisma/seed.ts`**: skips default admin creation in `NODE_ENV=production` unless `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (`>= 12` chars) are explicitly set.
-- **Update flow**:
+- **Quick 3-command deploy (GHCR multi-arch + Caddy HTTPS)**:
   ```bash
-  git pull origin main
-  docker compose -f docker-compose.prod.yml --profile proxy up -d --build
+  cp .env.prod.example .env.prod
+  # Edit .env.prod with real secrets, DOMAIN/HARUKAIZEN_DOMAIN, CADDY_EMAIL, and HARUKAIZEN_IMAGE_TAG=v1.0.0-rc1
+  docker compose --env-file .env.prod -f docker-compose.prod.yml --profile proxy pull
+  docker compose --env-file .env.prod -f docker-compose.prod.yml --profile proxy up -d
   ```
+  *(Or build locally from source with `docker compose --env-file .env.prod -f docker-compose.prod.yml --profile proxy up -d --build`.)*
 
 ---
 
@@ -125,4 +128,4 @@ npm test --workspace=apps/mobile                   # 14 files, 115/115 passed (+
 - **Open Food Facts**: barcode lookup and product search queries are forwarded to `world.openfoodfacts.org` ([ODbL license](https://opendatacommons.org/licenses/odbl/)).
 - **USDA FoodData Central**: server-side fallback search for US foods.
 - **AI Providers (BYOK)**: meal images (EXIF stripped) and macro prompts are sent to user-configured providers only when the user supplies their own API key.
-- **License**: **`UNLICENSED` (All Rights Reserved)** — per owner decision, this repository does not publish an open-source `LICENSE` file. Archived license evaluation notes remain available at [docs/license-options.md](docs/license-options.md).
+- **License**: **PolyForm Noncommercial License 1.0.0** — see [LICENSE](LICENSE) (`Copyright 2026 HaruKaizen Authors (mixmax111)`). Personal, educational, and non-commercial use is permitted; for commercial licensing inquiries contact [mixmax111 on GitHub](https://github.com/mixmax111) or open an issue on the repository.

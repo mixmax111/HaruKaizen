@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { apiClient, getApiErrorMessage } from '../../lib/api';
+import { useAuth } from '../../lib/auth-context';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Cpu,
@@ -57,6 +58,7 @@ const MODEL_PRESETS: Record<
 };
 
 export function ByokModelCard() {
+  const { user, isLoading: authLoading } = useAuth();
   const { isAdvanced } = useExperienceMode();
   const [provider, setProvider] = useState<string>('gemini');
   const [modelType, setModelType] = useState<'fast' | 'reasoning' | 'vision' | 'custom'>('fast');
@@ -70,6 +72,7 @@ export function ByokModelCard() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
+    if (authLoading || !user) return;
     let active = true;
     apiClient
       .get('/settings')
@@ -103,7 +106,7 @@ export function ByokModelCard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, user]);
 
   const handleProviderChange = (newProvider: string) => {
     setProvider(newProvider);

@@ -60,11 +60,13 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ steps.repo.outputs.image }}
+          flavor: |
+            latest=auto
           tags: |
+            type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push multi-stage Docker image
         uses: docker/build-push-action@v6

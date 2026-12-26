@@ -275,6 +275,8 @@ export class DataAggregatorService {
         lifestyleMultiplier: user.lifestyleMultiplier,
         targetWeightKg: user.userSettings?.targetWeightKg,
         coachTone: user.userSettings?.coachTone || 'KAIZEN',
+        isPregnant: Boolean(user.userSettings?.isPregnant),
+        isLactating: Boolean(user.userSettings?.isLactating),
       },
       timeframe: {
         dateStart: startKey,

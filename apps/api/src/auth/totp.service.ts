@@ -41,33 +41,40 @@ function parseStoredRecoveryCodes(raw: unknown): StoredRecoveryCodeEntry[] {
 
 @Injectable()
 export class TotpService {
+  private readonly localUsedSteps = new Map<string, number>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
     @Optional() private readonly redis?: RedisService,
   ) {}
 
-  private async isRedisConnected(): Promise<boolean> {
-    if (!this.redis) return false;
-    if (typeof this.redis.ensureReady === 'function') {
-      return this.redis.ensureReady();
+  private cleanupExpiredLocalSteps(nowMs: number): void {
+    for (const [k, exp] of this.localUsedSteps.entries()) {
+      if (nowMs >= exp) {
+        this.localUsedSteps.delete(k);
+      }
     }
-    if (typeof this.redis.isConnected === 'function') {
-      return this.redis.isConnected();
-    }
-    return true;
   }
 
   private async checkAndMarkStepUsed(userId: string, step: number): Promise<boolean> {
-    if (!(await this.isRedisConnected())) {
+    const key = `auth:totp:used:${userId}:${step}`;
+    if (this.redis) {
+      const already = await this.redis.get(key);
+      if (already) {
+        return false;
+      }
+      await this.redis.set(key, '1', 90);
       return true;
     }
-    const key = `auth:totp:used:${userId}:${step}`;
-    const already = await this.redis!.get(key);
-    if (already) {
+
+    const nowMs = Date.now();
+    this.cleanupExpiredLocalSteps(nowMs);
+    const existingExpiry = this.localUsedSteps.get(key);
+    if (existingExpiry !== undefined && nowMs < existingExpiry) {
       return false;
     }
-    await this.redis!.set(key, '1', 90);
+    this.localUsedSteps.set(key, nowMs + 90_000);
     return true;
   }
 

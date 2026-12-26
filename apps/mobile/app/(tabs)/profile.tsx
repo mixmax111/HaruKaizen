@@ -10,6 +10,7 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  Switch,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -54,11 +55,13 @@ import { hapticFeedback } from '../../src/utils/haptics';
 import {
   EXPERIENCE_MODE_METADATA,
   ExperienceMode,
+  getMinSafeCaloricFloorKcal,
 } from '@harukaizen/shared';
 import { ThemeColors, useThemeColors, useThemeStore } from '../../src/stores/themeStore';
 import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
 import { QrPairingModal } from '../../src/components/pairing/QrPairingModal';
 import { WearablesSettingsModal } from '../../src/components/biometrics/WearablesSettingsModal';
+import { MedicalDisclaimerBanner } from '../../src/components/common/MedicalDisclaimerBanner';
 import {
   LeafIcon,
   MoonIcon,
@@ -127,6 +130,16 @@ export default function MobileProfileScreen() {
   const [targetCarbsG, setTargetCarbsG] = useState('');
   const [targetFatG, setTargetFatG] = useState('');
   const [targetFiberG, setTargetFiberG] = useState('');
+  const [manualFloorConfirmed, setManualFloorConfirmed] = useState(false);
+
+  const minSafeFloorKcal = getMinSafeCaloricFloorKcal(sex);
+  const parsedManualCaloriesPreview = Number(targetCalories.replace(',', '.'));
+  const isManualBelowFloor =
+    targetMode === 'MANUAL' &&
+    targetCalories.trim().length > 0 &&
+    Number.isFinite(parsedManualCaloriesPreview) &&
+    parsedManualCaloriesPreview > 0 &&
+    parsedManualCaloriesPreview < minSafeFloorKcal;
 
   // AI & BYOK State
   const [preferredProvider, setPreferredProvider] = useState('gemini');
@@ -456,6 +469,11 @@ export default function MobileProfileScreen() {
       if (targetMode === 'MANUAL' && (!parsedCalories || parsedCalories <= 0)) {
         throw new Error('In modalità target manuale inserisci almeno le kcal giornaliere.');
       }
+      if (targetMode === 'MANUAL' && parsedCalories && parsedCalories < minSafeFloorKcal && !manualFloorConfirmed) {
+        throw new Error(
+          `Conferma l'avviso di sicurezza per salvare un target manuale inferiore a ${minSafeFloorKcal} kcal/die.`,
+        );
+      }
 
       const nowIso = new Date().toISOString();
       const authState = useAuthStore.getState();
@@ -711,6 +729,7 @@ export default function MobileProfileScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <MedicalDisclaimerBanner style={{ marginBottom: 12 }} />
         {/* Intestazione Profilo */}
         <View style={styles.profileHeaderCard}>
           <View style={styles.profileIdentityGroup}>
@@ -1130,7 +1149,10 @@ export default function MobileProfileScreen() {
                   <TextInput
                     style={styles.textInput}
                     value={targetCalories}
-                    onChangeText={setTargetCalories}
+                    onChangeText={(val) => {
+                      setTargetCalories(val);
+                      setManualFloorConfirmed(false);
+                    }}
                     placeholder="2200"
                     placeholderTextColor={colors.textDim}
                     keyboardType="numeric"
@@ -1183,6 +1205,57 @@ export default function MobileProfileScreen() {
                   />
                 </View>
               </View>
+              {isManualBelowFloor && (
+                <View
+                  testID="mobile-manual-floor-warning"
+                  style={{
+                    marginTop: 8,
+                    padding: 12,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: colors.danger,
+                    backgroundColor: colors.dangerSoft,
+                    gap: 8,
+                  }}
+                >
+                  <View
+                    style={{
+                      alignSelf: 'flex-start',
+                      paddingHorizontal: 8,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: colors.warning,
+                    }}
+                  >
+                    <Text style={{ fontSize: 10, fontWeight: '700', color: '#FFFFFF' }}>
+                      Sotto soglia consigliata
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: 12, lineHeight: 17, color: colors.text }}>
+                    Il target manuale inserito ({Math.round(parsedManualCaloriesPreview)} kcal) è
+                    inferiore al minimo di sicurezza consigliato ({minSafeFloorKcal} kcal/die).
+                    Prosegui solo se prescritto da un medico o nutrizionista.
+                  </Text>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: colors.text }}>
+                      Confermo indicazione medica
+                    </Text>
+                    <Switch
+                      testID="mobile-manual-floor-confirm-switch"
+                      value={manualFloorConfirmed}
+                      onValueChange={setManualFloorConfirmed}
+                      trackColor={{ false: colors.cardBorder, true: colors.danger }}
+                    />
+                  </View>
+                </View>
+              )}
             </>
           )}
         </View>

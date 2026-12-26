@@ -505,5 +505,76 @@ describe('AuthService (Unit & Security Spec)', () => {
       });
     });
   });
-});
 
+  describe('2FA challenge single-use jti replay protection', () => {
+    it('stores jti in Redis/local fallback and consumes it once after valid code verification', async () => {
+      const plainPassword = 'PasswordSicura123!';
+      const hashedPassword = await bcrypt.hash(plainPassword, 10);
+      const mockTotp = {
+        verifyCodeOrRecovery: vi.fn().mockResolvedValue(true),
+      };
+      const store = new Map<string, string>();
+      const mockRedis = {
+        ensureReady: vi.fn().mockResolvedValue(true),
+        isConnected: vi.fn().mockReturnValue(true),
+        get: vi.fn(async (k: string) => store.get(k) ?? null),
+        set: vi.fn(async (k: string, v: string) => {
+          store.set(k, v);
+        }),
+        del: vi.fn(async (k: string) => {
+          store.delete(k);
+        }),
+        getDel: vi.fn(async (k: string) => {
+          const val = store.get(k) ?? null;
+          store.delete(k);
+          return val;
+        }),
+      };
+      const mockJwt = {
+        signAsync: vi.fn(async (payload: any) => JSON.stringify(payload)),
+        verifyAsync: vi.fn(async (token: string) => JSON.parse(token)),
+      };
+      const svc = new AuthService(
+        mockPrismaService as any,
+        mockJwt as any,
+        mockConfigService as any,
+        mockRedis as any,
+        mockTotp as any,
+      );
+
+      mockPrismaService.user.findUnique.mockResolvedValue({
+        id: 'user-2fa-1',
+        email: '2fa@harukaizen.dev',
+        passwordHash: hashedPassword,
+        role: 'USER',
+        totpEnabled: true,
+        deletedAt: null,
+      });
+
+      const challenge = await svc.login({
+        email: '2fa@harukaizen.dev',
+        password: plainPassword,
+      });
+      expect(challenge).toHaveProperty('requiresTwoFactor', true);
+      const token = (challenge as { twoFactorToken: string }).twoFactorToken;
+      const decoded = JSON.parse(token);
+      expect(decoded.jti).toMatch(/^[0-9a-f-]{36}$/);
+
+      // Invalid code does not burn challenge jti
+      mockTotp.verifyCodeOrRecovery.mockRejectedValueOnce(new UnauthorizedException('invalid'));
+      await expect(svc.completeTwoFactorLogin(token, '000000')).rejects.toThrow(
+        UnauthorizedException,
+      );
+
+      // Valid completion consumes jti via getDel
+      const tokens = await svc.completeTwoFactorLogin(token, '123456');
+      expect(tokens.accessToken).toBeTruthy();
+      expect(mockRedis.getDel).toHaveBeenCalledWith(`auth:2fa:challenge:${decoded.jti}`);
+
+      // Second attempt reusing same twoFactorToken must fail
+      await expect(svc.completeTwoFactorLogin(token, '654321')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+  });
+});

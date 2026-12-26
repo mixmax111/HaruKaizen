@@ -90,6 +90,7 @@ import { searchFoodsDirect, syncOffFoodDeltaToBackend } from '../../src/services
 import { ThemeColors, useThemeColors } from '../../src/stores/themeStore';
 import { useExperienceModeStore } from '../../src/stores/experienceModeStore';
 import { CameraIcon, CopyIcon, FlameIcon, LeafIcon, StarIcon } from '../../src/components/ZenIcons';
+import { MedicalDisclaimerBanner } from '../../src/components/common/MedicalDisclaimerBanner';
 
 const RECENT_FOODS_KEY = '@harukaizen:recent_scanned_foods';
 const MAX_RECENT_FOODS = 15;
@@ -1739,6 +1740,7 @@ export default function NutritionScreen() {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
+        <MedicalDisclaimerBanner style={{ marginBottom: 12 }} />
         {/* Controllo segmentato Diario | Ricette */}
         <View style={styles.segmentWrap}>
           <TouchableOpacity

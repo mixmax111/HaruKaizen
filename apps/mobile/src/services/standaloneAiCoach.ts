@@ -1,6 +1,8 @@
 import {
   MuscleVolumeStatus,
   WEARABLE_ACTIVE_CALORIES_DISCLAIMER_IT,
+  evaluateClinicalGuardrails,
+  type ClinicalGuardrailsResult,
 } from '@harukaizen/shared';
 import { isDatabaseInitialized } from '../db/client';
 import { getLatestAvailableBiometricsCard } from '../db/repositories/biometricsRepository';
@@ -49,6 +51,7 @@ export interface StandaloneWellnessSnapshot {
     overMrvGroups: string[];
     belowMevGroups: string[];
   } | null;
+  clinicalGuardrails: ClinicalGuardrailsResult;
   goalType: string;
   experienceMode: string;
   contextText: string;
@@ -85,6 +88,7 @@ export function buildLocalWellnessContext(): StandaloneWellnessSnapshot {
       progressPhotosCount: 0,
       biometrics: null,
       muscleVolume: null,
+      clinicalGuardrails: evaluateClinicalGuardrails({ targetKcal: 2000 }),
       goalType: 'MAINTENANCE',
       experienceMode: 'SIMPLE',
       contextText: 'Dati locali non ancora inizializzati.',
@@ -208,6 +212,23 @@ export function buildLocalWellnessContext(): StandaloneWellnessSnapshot {
     );
   }
 
+  const clinicalGuardrails = evaluateClinicalGuardrails({
+    sex: profile.sex,
+    heightCm: profile.heightCm,
+    weightKg: latestWeightKg,
+    targetKcal: nutrition.targets.calories,
+    birthDate: profile.birthDate,
+    isPregnant: settings.isPregnant,
+    isLactating: settings.isLactating,
+    targetMode: settings.targetMode,
+  });
+
+  if (clinicalGuardrails.requiresClinicalWarning) {
+    contextLines.push(
+      `Guardie cliniche attive: ${clinicalGuardrails.warningReasons.join(' | ')}`,
+    );
+  }
+
   return {
     todayCalories: nutrition.consumed.calories,
     targetCalories: nutrition.targets.calories,
@@ -226,6 +247,7 @@ export function buildLocalWellnessContext(): StandaloneWellnessSnapshot {
     progressPhotosCount: photos.length,
     biometrics,
     muscleVolume,
+    clinicalGuardrails,
     goalType: settings.goalType,
     experienceMode: settings.experienceMode,
     contextText: contextLines.join('\n'),
@@ -364,6 +386,11 @@ export async function sendStandaloneByokChat(
     'Sei HaruKaizen Coach, un assistente italiano gentile, pragmatico ed empatico (filosofia Kaizen: miglioramento graduale e sostenibile).',
     `Tono richiesto: ${coachTone}.`,
     'Regole cliniche assolute: non formulare mai diagnosi mediche né sostituirti a un medico o dietista; non consigliare mai sostanze dopanti (AAS, SARM, farmaci non autorizzati); rispetta le soglie caloriche minime di sicurezza (1500 kcal uomini / 1200 kcal donne).',
+    ...(snapshot.clinicalGuardrails.blockPrescriptiveDeficit
+      ? [
+          'DIVIETO ASSOLUTO DI DEFICIT E PIANI PRESCRITTIVI (GRUPPO CLINICO PROTETTO): È TASSATIVAMENTE VIETATO suggerire deficit calorici, tagli drastici, protocolli di dimagrimento o piani alimentari prescrittivi. Limita i consigli a benessere generale, sonno, idratazione e movimento leggero, invitando a consultare un medico, pediatra o nutrizionista abilitato.',
+        ]
+      : []),
     'Regola Anti-Double-Counting: eventuali calorie attive wearable sono strettamente informative e NON vanno sommate al bilancio calorico o al TDEE.',
     'Contesto attuale letto localmente dal dispositivo:',
     snapshot.contextText,

@@ -8,6 +8,8 @@ export interface ContextSnapshot {
     lifestyleMultiplier: number;
     targetWeightKg?: number | null;
     coachTone: string;
+    isPregnant?: boolean;
+    isLactating?: boolean;
   };
   timeframe: {
     dateStart: string;

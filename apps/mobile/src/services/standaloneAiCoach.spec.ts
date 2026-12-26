@@ -122,4 +122,13 @@ describe('standaloneAiCoach (Sprint 11 Hybrid Enrichment)', () => {
     expect(report.highlights.some((h) => h.includes(WEARABLE_ACTIVE_CALORIES_DISCLAIMER_IT))).toBe(true);
     expect(report.highlights.some((h) => h.includes('Volume muscolare settimanale'))).toBe(true);
   });
+
+  it('evaluates clinicalGuardrails for pregnancy and injects warnings into contextText', () => {
+    db.runSync(`UPDATE local_settings SET is_pregnant = 1, target_mode = 'MANUAL', target_calories = 1100 WHERE id = 'default'`);
+    const snapshot = buildLocalWellnessContext();
+    expect(snapshot.clinicalGuardrails.isPregnant).toBe(true);
+    expect(snapshot.clinicalGuardrails.blockPrescriptiveDeficit).toBe(true);
+    expect(snapshot.clinicalGuardrails.requiresClinicalWarning).toBe(true);
+    expect(snapshot.contextText).toContain('Guardie cliniche attive');
+  });
 });

@@ -137,6 +137,17 @@ export function calculateNutritionalTargets(input: TdeeEngineInput): TdeeEngineR
     const manualCarbs = input.manualTargets?.targetCarbsG ?? Math.max(0, Math.round((manualKcal - (manualProtein * 4 + manualFat * 9)) / 4));
     const manualFiber = input.manualTargets?.targetFiberG ?? Math.round((manualKcal / 1000) * PHYSIOLOGICAL_LIMITS.FIBER_PER_1000_KCAL);
 
+    // Controllo consultivo sul pavimento calorico in MANUAL (nessun blocco se prescritto da un medico)
+    const manualMinFloor =
+      sex === 'M'
+        ? PHYSIOLOGICAL_LIMITS.MIN_CALORIC_FLOOR_MALE
+        : PHYSIOLOGICAL_LIMITS.MIN_CALORIC_FLOOR_FEMALE;
+    if (manualKcal < manualMinFloor) {
+      advisoryWarnings.push(
+        `Attenzione clinica: il target manuale (${Math.round(manualKcal)} kcal) è inferiore al minimo di sicurezza consigliato (${manualMinFloor} kcal/die). Mantienilo solo se prescritto e monitorato da un medico o nutrizionista.`
+      );
+    }
+
     // Controllo consultivo sui grassi in MANUAL
     const fatPerKg = manualFat / weightKg;
     if (fatPerKg < PHYSIOLOGICAL_LIMITS.MIN_FAT_PER_KG) {

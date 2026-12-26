@@ -27,11 +27,14 @@ services:
     image: redis:7-alpine
     container_name: harukaizen-redis-prod
     restart: always
-    command: redis-server --appendonly yes
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: >
+      sh -c 'if [ -n "$$REDIS_PASSWORD" ]; then exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"; else exec redis-server --appendonly yes; fi'
     volumes:
       - redis_prod_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then redis-cli -a \"$$REDIS_PASSWORD\" ping; else redis-cli ping; fi | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -77,9 +80,10 @@ services:
       '
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # 3. BACKEND CORE (NestJS REST API su 8002 -> 8080)
+  # 3. BACKEND CORE (NestJS REST API su BIND_HOST:8002 -> 8080)
   # ─────────────────────────────────────────────────────────────────────────────
   api:
+    image: ghcr.io/${GHCR_OWNER:-mixmax111}/harukaizen-api:${HARUKAIZEN_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -94,20 +98,24 @@ services:
       NODE_ENV: production
       PORT: 8080
       DATABASE_URL: postgresql://${POSTGRES_USER:-harukaizen}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}@postgres:5432/${POSTGRES_DB:-harukaizen_db}?schema=public
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required in production}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required in production}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required in production}
       ALTCHA_HMAC_KEY: ${ALTCHA_HMAC_KEY:?ALTCHA_HMAC_KEY is required in production}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
-      BACKUP_DIR: /backups
+      BACKUP_DIR: ${BACKUP_DIR:-/backups}
     volumes:
       - uploads_prod_data:/app/uploads/progress
       - postgres_backups_data:/backups:ro
     ports:
-      - "8002:8080"
+      - "${BIND_HOST:-127.0.0.1}:${API_PORT:-8002}:8080"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/v1/health || exit 1"]
       interval: 5s
@@ -118,9 +126,10 @@ services:
       - backend-network
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # 4. FRONTEND WEB (Next.js 16 Dashboard su 3000 -> 3000)
+  # 4. FRONTEND WEB (Next.js 16 Dashboard su BIND_HOST:3000 -> 3000)
   # ─────────────────────────────────────────────────────────────────────────────
   web:
+    image: ghcr.io/${GHCR_OWNER:-mixmax111}/harukaizen-web:${HARUKAIZEN_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: apps/web/Dockerfile
@@ -134,9 +143,9 @@ services:
       PORT: 3000
       HOSTNAME: "0.0.0.0"
       INTERNAL_API_URL: http://api:8080/api/v1
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8002/api/v1}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
     ports:
-      - "3000:3000"
+      - "${BIND_HOST:-127.0.0.1}:${WEB_PORT:-3000}:3000"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000 || exit 1"]
       interval: 5s
@@ -161,7 +170,7 @@ services:
       web:
         condition: service_healthy
     environment:
-      HARUKAIZEN_DOMAIN: ${HARUKAIZEN_DOMAIN:-:80}
+      HARUKAIZEN_DOMAIN: ${HARUKAIZEN_DOMAIN:-${DOMAIN:-:80}}
       CADDY_EMAIL: ${CADDY_EMAIL:-}
     ports:
       - "80:80"

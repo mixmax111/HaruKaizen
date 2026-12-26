@@ -41,14 +41,21 @@ describe('WearablesService', () => {
     service = new WearablesService(prisma, cryptoService);
   });
 
-  it('verifies valid HMAC-SHA256 webhook signature and rejects missing, tampered, or stale requests', () => {
+  it('verifies valid HMAC-SHA256 webhook signature (${timestamp}.${rawBody}) and rejects missing, tampered, timestamp-swapped, or stale requests', () => {
     const body = Buffer.from(JSON.stringify({ dateKey: '2026-12-25', steps: 5000 }));
     const nowSec = Math.floor(Date.now() / 1000);
-    const sig = createHmac('sha256', secret).update(body).digest('hex');
+    const sig = createHmac('sha256', secret)
+      .update(Buffer.concat([Buffer.from(`${nowSec}.`, 'utf8'), body]))
+      .digest('hex');
 
     expect(() =>
       service.verifyWebhookSignature(body, secret, `sha256=${sig}`, String(nowSec), nowSec * 1000),
     ).not.toThrow();
+
+    // Tampered timestamp with original signature -> rejected
+    expect(() =>
+      service.verifyWebhookSignature(body, secret, `sha256=${sig}`, String(nowSec + 1), nowSec * 1000),
+    ).toThrow(UnauthorizedException);
 
     expect(() =>
       service.verifyWebhookSignature(body, secret, undefined, String(nowSec), nowSec * 1000),
@@ -58,9 +65,13 @@ describe('WearablesService', () => {
       service.verifyWebhookSignature(body, secret, `sha256=${'0'.repeat(64)}`, String(nowSec), nowSec * 1000),
     ).toThrow(UnauthorizedException);
 
-    // 10 minutes stale -> rejected
+    // 10 minutes stale -> rejected (even if validly signed for stale timestamp)
+    const staleSec = nowSec - 600;
+    const staleSig = createHmac('sha256', secret)
+      .update(Buffer.concat([Buffer.from(`${staleSec}.`, 'utf8'), body]))
+      .digest('hex');
     expect(() =>
-      service.verifyWebhookSignature(body, secret, `sha256=${sig}`, String(nowSec - 600), nowSec * 1000),
+      service.verifyWebhookSignature(body, secret, `sha256=${staleSig}`, String(staleSec), nowSec * 1000),
     ).toThrow(UnauthorizedException);
   });
 

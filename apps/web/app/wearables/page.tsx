@@ -151,7 +151,7 @@ export default function WearablesPage() {
   const sampleUrl = connection?.webhookUrl ?? '/api/v1/wearables/webhook/<USER_TOKEN>';
   const hmacSnippet = `TS=$(date +%s)
 PAYLOAD='{"date":"${new Date().toISOString().slice(0, 10)}","steps":9500,"hrvMs":62,"hrvType":"RMSSD"}'
-SIG=$(printf '%s' "$PAYLOAD" | openssl dgst -sha256 -hmac "${oneTimeSecret ?? '<HMAC_SECRET>'}" | awk '{print $2}')
+SIG=$(printf '%s.%s' "$TS" "$PAYLOAD" | openssl dgst -sha256 -hmac "${oneTimeSecret ?? '<HMAC_SECRET>'}" | awk '{print $2}')
 curl -X POST "${sampleUrl}" \\
   -H "Content-Type: application/json" \\
   -H "X-Timestamp: $TS" \\

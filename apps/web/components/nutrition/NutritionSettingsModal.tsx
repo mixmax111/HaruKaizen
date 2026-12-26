@@ -1,14 +1,16 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Sliders, Check, Loader2, Dumbbell, RotateCcw } from 'lucide-react';
+import { X, Sliders, Check, Loader2, Dumbbell, RotateCcw, AlertTriangle } from 'lucide-react';
 import {
   DEFAULT_TARGET_MODE_SETTINGS,
   HYDRATION_LIMITS,
+  getMinSafeCaloricFloorKcal,
   normalizeTargetModeSettings,
   type TargetModeSettings,
 } from '@harukaizen/shared';
 import { apiClient, getApiErrorMessage } from '../../lib/api';
+import { useAuth } from '../../lib/auth-context';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 
 interface NutritionSettingsModalProps {
@@ -32,6 +34,7 @@ export function NutritionSettingsModal({
   onClose,
   onSuccess,
 }: NutritionSettingsModalProps) {
+  const { user } = useAuth();
   const { isAdvanced } = useExperienceMode();
   const [targetMode, setTargetMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
   const [goalType, setGoalType] = useState<'CUT' | 'MAINTENANCE' | 'BULK'>('MAINTENANCE');
@@ -55,10 +58,21 @@ export function NutritionSettingsModal({
   const [targetCarbsG, setTargetCarbsG] = useState<string>('');
   const [targetFatG, setTargetFatG] = useState<string>('');
   const [targetFiberG, setTargetFiberG] = useState<string>('');
+  const [manualFloorConfirmed, setManualFloorConfirmed] = useState<boolean>(false);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  const minSafeFloorKcal = getMinSafeCaloricFloorKcal(user?.sex);
+  const parsedManualCalories = Number(targetCalories);
+  const isManualBelowFloor =
+    isAdvanced &&
+    targetMode === 'MANUAL' &&
+    targetCalories.trim().length > 0 &&
+    Number.isFinite(parsedManualCalories) &&
+    parsedManualCalories > 0 &&
+    parsedManualCalories < minSafeFloorKcal;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -68,6 +82,7 @@ export function NutritionSettingsModal({
         setIsLoading(true);
         setError(null);
         setAdaptiveResetNotice(false);
+        setManualFloorConfirmed(false);
       }
     });
     apiClient
@@ -173,6 +188,13 @@ export function NutritionSettingsModal({
         );
         return;
       }
+    }
+
+    if (isManualBelowFloor && !manualFloorConfirmed) {
+      setError(
+        `Conferma l'avviso di sicurezza prima di salvare un target manuale inferiore a ${minSafeFloorKcal} kcal/die.`,
+      );
+      return;
     }
 
     setIsSubmitting(true);
@@ -724,6 +746,37 @@ export function NutritionSettingsModal({
               )}
             </div>
 
+            {isManualBelowFloor && (
+              <div
+                data-testid="manual-floor-warning"
+                className="p-3.5 rounded-xl bg-error-container/60 border border-error/40 text-on-error-container space-y-2.5"
+              >
+                <div className="flex items-start gap-2 text-xs">
+                  <AlertTriangle size={15} className="text-error shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <strong>Attenzione clinica:</strong> il target manuale inserito (
+                    <span className="tabular-nums">{Math.round(parsedManualCalories)} kcal</span>)
+                    è inferiore al minimo consigliato di{' '}
+                    <span className="tabular-nums">{minSafeFloorKcal} kcal/die</span>. Puoi
+                    procedere solo se prescritto e monitorato da un medico o nutrizionista.
+                  </p>
+                </div>
+                <label className="flex items-start gap-2 cursor-pointer text-xs font-medium">
+                  <input
+                    type="checkbox"
+                    data-testid="manual-floor-confirm-checkbox"
+                    checked={manualFloorConfirmed}
+                    onChange={(e) => setManualFloorConfirmed(e.target.checked)}
+                    className="mt-0.5 rounded border-error/60 accent-error"
+                  />
+                  <span>
+                    Confermo che questo target inferiore a {minSafeFloorKcal} kcal/die è stato
+                    indicato da un professionista sanitario.
+                  </span>
+                </label>
+              </div>
+            )}
+
             <div className="pt-3 border-t border-outline-variant flex justify-end gap-2">
               <button
                 type="button"
@@ -734,7 +787,7 @@ export function NutritionSettingsModal({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || (isManualBelowFloor && !manualFloorConfirmed)}
                 className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary font-semibold rounded-xl transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-sm cursor-pointer"
               >
                 {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}

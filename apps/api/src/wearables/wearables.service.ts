@@ -156,7 +156,8 @@ export class WearablesService {
       throw new UnauthorizedException('Firma HMAC o header X-Timestamp mancante.');
     }
 
-    const parsedTs = Number(timestampHeader.trim());
+    const trimmedTs = timestampHeader.trim();
+    const parsedTs = Number(trimmedTs);
     if (!Number.isFinite(parsedTs)) {
       throw new UnauthorizedException('Header X-Timestamp non valido.');
     }
@@ -171,7 +172,8 @@ export class WearablesService {
       throw new UnauthorizedException('Formato firma X-Signature-256 non valido.');
     }
 
-    const expectedBuf = createHmac('sha256', secret).update(rawBody).digest();
+    const signedMessage = Buffer.concat([Buffer.from(`${trimmedTs}.`, 'utf8'), rawBody]);
+    const expectedBuf = createHmac('sha256', secret).update(signedMessage).digest();
     const receivedBuf = Buffer.from(cleanedSig, 'hex');
 
     if (expectedBuf.length !== receivedBuf.length || !timingSafeEqual(expectedBuf, receivedBuf)) {

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { apiClient, getApiErrorMessage } from '../../lib/api';
+import { useAuth } from '../../lib/auth-context';
 import {
   FileText,
   Trash2,
@@ -36,6 +37,7 @@ const CATEGORY_LABELS: Record<string, { label: string; color: string }> = {
 };
 
 export function DocumentManager() {
+  const { user, isLoading: authLoading } = useAuth();
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [uploading, setUploading] = useState<boolean>(false);
@@ -61,6 +63,7 @@ export function DocumentManager() {
   }, []);
 
   useEffect(() => {
+    if (authLoading || !user) return;
     let active = true;
     apiClient
       .get('/documents')
@@ -79,7 +82,7 @@ export function DocumentManager() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, user]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {

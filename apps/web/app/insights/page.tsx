@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppLayout } from '../../components/layout/app-layout';
 import { apiClient, getApiErrorMessage } from '../../lib/api';
+import { useAuth } from '../../lib/auth-context';
 import { useExperienceMode } from '../../lib/experience-mode-context';
 import {
   Sparkles,
@@ -17,6 +18,7 @@ import { ByokModelCard } from '../../components/ai/ByokModelCard';
 import { DocumentManager } from '../../components/ai/DocumentManager';
 import { AiSandboxDrafts } from '../../components/ai/AiSandboxDrafts';
 import { GeneratePlanModal } from '../../components/ai/GeneratePlanModal';
+import { MedicalDisclaimerBanner } from '../../components/common/MedicalDisclaimerBanner';
 
 interface InsightReport {
   id: string;
@@ -28,6 +30,7 @@ interface InsightReport {
 }
 
 export default function InsightsPage() {
+  const { user, isLoading: authLoading } = useAuth();
   const { isAdvanced } = useExperienceMode();
   const [reports, setReports] = useState<InsightReport[]>([]);
   const [activeReport, setActiveReport] = useState<InsightReport | null>(null);
@@ -50,6 +53,7 @@ export default function InsightsPage() {
   };
 
   useEffect(() => {
+    if (authLoading || !user) return;
     let active = true;
     apiClient
       .get('/ai/insights')
@@ -67,7 +71,7 @@ export default function InsightsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, user]);
 
   const handleGenerateOnDemand = async () => {
     setGenerating(true);
@@ -91,6 +95,7 @@ export default function InsightsPage() {
   return (
     <AppLayout breadcrumbs={['HaruKaizen', 'Coach AI']}>
       <div className="flex flex-col gap-7 max-w-6xl mx-auto pb-16">
+        <MedicalDisclaimerBanner />
         {/* Header Principale */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>

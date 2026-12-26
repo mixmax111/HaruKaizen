@@ -37,6 +37,7 @@ import { MealSlotsManagerModal } from '../../components/nutrition/MealSlotsManag
 import { NutritionSettingsModal } from '../../components/nutrition/NutritionSettingsModal';
 import { AdvancedFastCaptureModal } from '../../components/nutrition/AdvancedFastCaptureModal';
 import { CsvPortabilityModal } from '../../components/portability/CsvPortabilityModal';
+import { MedicalDisclaimerBanner } from '../../components/common/MedicalDisclaimerBanner';
 
 interface ActionFeedback {
   type: 'success' | 'error';
@@ -261,6 +262,7 @@ export default function NutritionPage() {
   return (
     <AppLayout breadcrumbs={['HaruKaizen', 'Nutrizione']}>
       <div className="flex flex-col gap-6 max-w-6xl mx-auto pb-12">
+        <MedicalDisclaimerBanner />
         {/* Header con Navigazione Data e Azioni */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>

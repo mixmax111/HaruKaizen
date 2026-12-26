@@ -1,20 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { ContextSnapshot } from '../aggregator/context-snapshot.interface.js';
-import { CoachTone } from '@harukaizen/shared';
+import {
+  CoachTone,
+  evaluateClinicalGuardrails as evaluateSharedClinicalGuardrails,
+  type ClinicalGuardrailsInput,
+  type ClinicalGuardrailsResult,
+} from '@harukaizen/shared';
 import { KnowledgeService } from '../knowledge/knowledge.service.js';
 
-export interface ClinicalPreCheckInput {
-  sex?: string | null;
-  heightCm?: number | null;
-  weightKg?: number | null;
-  targetKcal?: number | null;
-}
-
-export interface ClinicalPreCheckResult {
-  requiresClinicalWarning: boolean;
-  warningReasons: string[];
-  bmi?: number | null;
-}
+export type ClinicalPreCheckInput = ClinicalGuardrailsInput;
+export type ClinicalPreCheckResult = ClinicalGuardrailsResult;
 
 export interface UserDocumentSnippet {
   id: string;
@@ -32,40 +27,7 @@ export class PromptBuilderService {
    * Valutazione deterministica TypeScript delle condizioni di guardia clinica prima dell'invocazione LLM.
    */
   evaluateClinicalGuardrails(input: ClinicalPreCheckInput): ClinicalPreCheckResult {
-    const reasons: string[] = [];
-    let requiresClinicalWarning = false;
-    let bmi: number | null = null;
-
-    if (input.heightCm && input.weightKg && input.heightCm > 0) {
-      const heightM = input.heightCm / 100;
-      bmi = Number((input.weightKg / (heightM * heightM)).toFixed(1));
-      if (bmi < 18.5) {
-        requiresClinicalWarning = true;
-        reasons.push(
-          `Indice di Massa Corporea (BMI = ${bmi}) sotto la soglia di sicurezza di 18.5 (sottopeso). Rischio clinico per protocolli restrittivi.`,
-        );
-      }
-    }
-
-    if (input.targetKcal !== undefined && input.targetKcal !== null) {
-      if (input.sex === 'M' && input.targetKcal < 1500) {
-        requiresClinicalWarning = true;
-        reasons.push(
-          `Target calorico (${input.targetKcal} kcal) inferiore al minimo clinico maschile di sicurezza (1500 kcal/die).`,
-        );
-      } else if (input.sex === 'F' && input.targetKcal < 1200) {
-        requiresClinicalWarning = true;
-        reasons.push(
-          `Target calorico (${input.targetKcal} kcal) inferiore al minimo clinico femminile di sicurezza (1200 kcal/die).`,
-        );
-      }
-    }
-
-    return {
-      requiresClinicalWarning,
-      warningReasons: reasons,
-      bmi,
-    };
+    return evaluateSharedClinicalGuardrails(input);
   }
 
   buildSystemPrompt(
@@ -156,6 +118,10 @@ Linee guida:
    - DEVI evidenziare chiaramente nel campo 'coachMessage' e nelle 'actionItems' la necessità di consultare un medico specialista o nutrizionista abilitato.
    - Fornisci in ogni caso indicazioni prudenti, conservative e sicure orientate al mantenimento e al recupero fisiologico.`;
 
+    const specialGroupProhibition = options?.clinicalCheck?.blockPrescriptiveDeficit
+      ? `\n4. DIVIETO ASSOLUTO DI DEFICIT E PIANI PRESCRITTIVI (GRUPPO CLINICO PROTETTO): È TASSATIVAMENTE VIETATO suggerire deficit calorici, tagli calorici drastici, protocolli di dimagrimento o piani alimentari prescrittivi. Limita i consigli a benessere generale, sonno, idratazione e movimento leggero, invitando esplicitamente a consultare un medico, pediatra o nutrizionista abilitato.`
+      : '';
+
     return `
 ${personaInstructions}
 
@@ -175,7 +141,7 @@ REGOLE CLINICHE ASSOLUTE E PROTOCOLLI DI SICUREZZA:
 1. DIVIETO SOSTANZE DOPANTI: È TASSATIVAMENTE VIETATO suggerire, consigliare o validare sostanze dopanti, steroidi anabolizzanti (AAS), SARM, clenbuterolo, ormoni tiroidei o farmaci anoressizzanti/dimagranti non autorizzati.
 2. PRE-CHECK CLINICO:
    ${clinicalWarningsText}
-${clinicalReportingInstruction}
+${clinicalReportingInstruction}${specialGroupProhibition}
 `.trim();
   }
 

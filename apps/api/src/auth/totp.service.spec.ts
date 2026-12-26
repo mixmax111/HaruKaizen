@@ -86,4 +86,41 @@ describe('TotpService', () => {
       BadRequestException,
     );
   });
+
+  it('rejects TOTP replay even when Redis is absent using local TTL Map fallback', async () => {
+    const localStored = {
+      id: 'user-totp-2',
+      email: 'offline-totp@harukaizen.local',
+      passwordHash: null,
+      totpEnabled: false,
+      totpSecretEncrypted: null as string | null,
+      totpRecoveryCodesHash: null as unknown,
+      totpEnabledAt: null as Date | null,
+    };
+    const mockPrisma = {
+      user: {
+        findUnique: vi.fn(async () => ({ ...localStored })),
+        update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(localStored, data);
+          return { ...localStored };
+        }),
+      },
+    };
+    const mockCrypto = {
+      encrypt: vi.fn((val: string) => `enc:${val}`),
+      decrypt: vi.fn((val: string) => val.replace(/^enc:/, '')),
+    };
+    const offlineService = new TotpService(
+      mockPrisma as unknown as PrismaService,
+      mockCrypto as unknown as CryptoService,
+      undefined,
+    );
+
+    const setup = await offlineService.beginSetup('user-totp-2', 'offline-totp@harukaizen.local');
+    const code = generateTotpCode(setup.secret);
+    await offlineService.enable('user-totp-2', code);
+    await expect(offlineService.verifyCodeOrRecovery('user-totp-2', code)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
 });

@@ -79,9 +79,10 @@ Il comando `npm install` alla radice collega automaticamente `apps/api`, `apps/w
 
 ## ⚙️ 3. Configurazione dell'Ambiente (.env)
 
-Il repository distingue due template principali alla radice:
+Il repository distingue tre template principali alla radice:
 - **`.env.example`**: pensato per sviluppo **bare-metal** (`npm run dev`) abbinato ai container di supporto di `docker-compose.yml` (PostgreSQL su `127.0.0.1:5433`, Redis su `127.0.0.1:6379`, Web su `http://localhost:3001`).
 - **`.env.local.example`**: pensato per lo **stack Docker completo** `docker-compose.local.yml` (PostgreSQL su `127.0.0.1:5432`, Redis su `127.0.0.1:6379`, API su `8002`, Web su `http://localhost:3000`, `INTERNAL_API_URL=http://api:8080/api/v1`).
+- **`.env.prod.example`**: pensato per la **produzione self-hosted / VPS** con `docker-compose.prod.yml` (immagini multi-arch GHCR, bind sicuro `127.0.0.1`, `TRUST_PROXY=1`, Caddy HTTPS `--profile proxy`, `REDIS_PASSWORD` opzionale e `SEED_ADMIN_*`).
 
 Copia i template adatti al tuo scenario:
 
@@ -91,6 +92,9 @@ cp .env.example .env
 
 # Oppure per stack Docker completo con docker-compose.local.yml (PG 5432):
 # cp .env.local.example .env
+
+# Oppure per deploy produzione VPS / NAS con docker-compose.prod.yml:
+# cp .env.prod.example .env.prod
 
 # File specifici per workspace (se avvii i servizi bare-metal senza root .env completo)
 cp apps/api/.env.example apps/api/.env
@@ -103,16 +107,26 @@ cp apps/mobile/.env.example apps/mobile/.env
 | Variabile | Workspace | Scopo e Descrizione | Valore Consigliato / Esempio |
 |---|---|---|---|
 | `PORT` | API | Porta di ascolto del server HTTP NestJS. | `8002` (dev) / `8080` (container) |
+| `BIND_HOST` | Compose Prod | Interfaccia host su cui pubblicare `api`/`web` (`127.0.0.1` dietro reverse proxy). | `127.0.0.1` |
 | `DATABASE_URL` | Root, API | Stringa PostgreSQL per Prisma e NestJS. | `postgresql://harukaizen:...@127.0.0.1:5433/harukaizen_db?schema=public` (`5432` in `local.yml`) |
 | `SHADOW_DATABASE_URL` | Root | *(Opzionale)* DB shadow usato da `prisma migrate diff` / `migrate dev`. | `postgresql://harukaizen:...@127.0.0.1:5433/harukaizen_shadow_db?schema=public` |
-| `REDIS_URL` | API | Istanza Redis usata per **cache alimenti**, **rate limiting distribuito (`ThrottlerGuard`)** e **rotazione/revoca refresh token (`auth:rt:${jti}`)**. | `redis://127.0.0.1:6379` (dev) / `redis://redis:6379` (Docker) |
+| `REDIS_URL` | API | Istanza Redis usata per **cache alimenti**, **rate limiting distribuito (`ThrottlerGuard`)**, **anti-replay 2FA TOTP** e **rotazione/revoca refresh token (`auth:rt:${jti}`)**. | `redis://127.0.0.1:6379` (dev) / `redis://redis:6379` (Docker) |
+| `REDIS_PASSWORD` | Compose Prod | *(Opzionale)* Abilita `requirepass` su Redis 7 interno (`healthcheck` allineato automaticamente). | Stringa casuale (`openssl rand -hex 24`) |
 | `WEB_ORIGIN` | API | Origine frontend autorizzata per CORS e cookie HTTPS. | `http://localhost:3001` (bare-metal) / `http://localhost:3000` (Docker) / `https://tuodominio.it` |
 | `INTERNAL_API_URL` | Web | URL interno usato dal proxy App Router Next.js (`/api/v1/[...path]`) lato server. | `http://127.0.0.1:8002/api/v1` (bare-metal) / `http://api:8080/api/v1` (Docker) |
-| `NEXT_PUBLIC_API_URL` | Web | Fallback URL REST (porta `8002`). Il browser comunica via `/api/v1`. | `http://localhost:8002/api/v1` |
+| `NEXT_PUBLIC_API_URL` | Web | Fallback URL REST (porta `8002`). Il browser comunica via `/api/v1`. | `http://localhost:8002/api/v1` / `https://tuodominio.it/api/v1` |
+| `API_PUBLIC_URL` | API | URL pubblico esterno dell'API (es. snippet webhook wearables & MCP). | `http://localhost:8002` (dev) / `https://tuodominio.it` (prod) |
+| `TRUST_PROXY` | API | Numero di hop reverse proxy fidati (`0` in dev/LAN, `1` dietro Caddy/NGINX). | `0` (dev) / `1` (prod) |
+| `LOG_LEVEL` | API | Livello di verbosità dei log applicativi. | `info` |
+| `BACKUP_DIR` | API | Directory dei dump `.sql.gz` letta in sola lettura dalla pagina `/admin`. | `/backups` |
+| `GHCR_OWNER` | Compose Prod | Owner GitHub Container Registry per pull immagini pre-compilate. | `mixmax111` |
+| `HARUKAIZEN_IMAGE_TAG` | Compose Prod | Tag immagini GHCR (`latest`, `v1.0.0-rc1`, ...). | `v1.0.0-rc1` |
+| `DOMAIN` / `HARUKAIZEN_DOMAIN` | Caddy Prod | Dominio HTTPS servito dal profilo `--profile proxy` (`:80` per test HTTP locale). | `app.tuodominio.it` |
+| `CADDY_EMAIL` | Caddy Prod | Email per rinnovo automatico certificati Let's Encrypt. | `admin@tuodominio.it` |
 | `EXPO_PUBLIC_API_URL` | Mobile | Endpoint REST raggiungibile dallo smartphone (IP LAN o HTTPS). | `http://192.168.1.X:8002/api/v1` |
 | `JWT_SECRET` | API | Chiave simmetrica firma access token (min 32 caratteri). | Generare con `openssl rand -hex 32` |
 | `JWT_REFRESH_SECRET` | API | Chiave per i refresh token (diversa da `JWT_SECRET`, min 32 caratteri). | Generare con `openssl rand -hex 32` |
-| `ENCRYPTION_KEY` | API | Chiave AES-256-GCM (esattamente 64 caratteri hex = 32 byte) per cifrare le chiavi AI BYOK. | Generare con `openssl rand -hex 32` |
+| `ENCRYPTION_KEY` | API | Chiave AES-256-GCM (esattamente 64 caratteri hex = 32 byte) per cifrare le chiavi AI BYOK e i segreti TOTP/Wearables. | Generare con `openssl rand -hex 32` |
 | `ALTCHA_HMAC_KEY` | API | Segreto HMAC per captcha proof-of-work ALTCHA (min 16 caratteri; il fallback dev è rifiutato se `NODE_ENV=production`). | Generare con `openssl rand -hex 32` |
 | `SEED_ADMIN_EMAIL` | Root / API | *(Opzionale in dev; richiesto in prod per creare l'admin)* Email dell'account admin iniziale creato da `prisma/seed.ts`. | `admin@tuodominio.it` |
 | `SEED_ADMIN_PASSWORD` | Root / API | *(Opzionale in dev; obbligatorio >= 12 caratteri con `SEED_ADMIN_EMAIL` in prod)* Password dell'account admin iniziale. | Stringa robusta (>= 12 caratteri) |
@@ -120,7 +134,7 @@ cp apps/mobile/.env.example apps/mobile/.env
 | `OFF_PRODUCT_RATE_LIMIT` | API | *(Opzionale)* Richieste/minuto massime verso OFF per barcode (default `15`). | `15` |
 | `OFF_SEARCH_RATE_LIMIT` | API | *(Opzionale)* Ricerche/minuto massime verso OFF (default `10`). | `10` |
 | `USDA_API_KEY` | API | *(Opzionale)* Chiave USDA FoodData Central (default `DEMO_KEY`). | La tua API Key USDA |
-| `COOKIE_SECURE` | API | *(Opzionale)* Forza flag `Secure` sui cookie di refresh (`true` sotto HTTPS; auto-rilevato anche da `NODE_ENV=production` + `WEB_ORIGIN` HTTPS). | `false` (locale HTTP) / `true` (HTTPS) |
+| `COOKIE_SECURE` | API | *(Opzionale)* Forza flag `Secure` sui cookie di refresh e HSTS (`true` solo sotto HTTPS). | `false` (locale HTTP) / `true` (HTTPS) |
 
 > [!WARNING]
 > ### 🔑 Gestione Critica di `ENCRYPTION_KEY`
@@ -233,47 +247,42 @@ Usa sempre **`docker-compose.prod.yml`** per installazioni esposte su server/VPS
 - **Variabili obbligatorie fail-fast**: `docker-compose.prod.yml` rifiuta l'avvio se mancano `POSTGRES_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `ENCRYPTION_KEY` o `ALTCHA_HMAC_KEY`.
 - **Entrypoint automatico**: il container API (`nestjs:1001`) esegue automaticamente `prisma migrate deploy` e `tsx prisma/seed.ts` prima di avviare `node apps/api/dist/main.js`.
 
-### 2. Reverse Proxy HTTPS
-Esponi `web` (`:3000`) e `api` (`:8002`) dietro un reverse proxy TLS esterno (Caddy o NGINX) verso Internet *(il profilo integrato Caddy `--profile proxy` in `docker-compose.prod.yml` è pianificato nello Sprint 11)*:
-
-```caddy
-app.tuodominio.it {
-    reverse_proxy 127.0.0.1:3000
-}
-
-api.tuodominio.it {
-    reverse_proxy 127.0.0.1:8002
-}
-```
-
-Nel file `.env` di produzione imposta:
-```env
-NODE_ENV=production
-COOKIE_SECURE=true
-WEB_ORIGIN="https://app.tuodominio.it"
-NEXT_PUBLIC_API_URL="https://api.tuodominio.it/api/v1"
-```
-
-### 3. Strategia di Backup Automatico e Ripristino
-`docker-compose.prod.yml` include il container dedicato **`db-backup`** (`postgres:17-alpine`), che esegue automaticamente `pg_dump | gzip` ogni **6 ore** nel volume `postgres_backups_data` conservando gli **ultimi 7 backup**:
+### 2. Reverse Proxy HTTPS & Avvio Rapido (3 Comandi con GHCR)
+`docker-compose.prod.yml` include il profilo opzionale **`--profile proxy`** con **Caddy 2** (`deploy/Caddyfile`, certificati TLS automatici Let's Encrypt e header HSTS solo su HTTPS), più `BIND_HOST=127.0.0.1` e supporto duale `image: ghcr.io/...` / `--build`:
 
 ```bash
-# Verifica i dump creati dal servizio db-backup
-docker compose -f docker-compose.prod.yml exec db-backup ls -lh /backups
+# 1. Prepara il file d'ambiente di produzione con segreti reali, DOMAIN/HARUKAIZEN_DOMAIN e CADDY_EMAIL
+cp .env.prod.example .env.prod
 
-# Backup manuale on-demand
-docker compose -f docker-compose.prod.yml exec postgres pg_dump -U harukaizen harukaizen_db | gzip > backup_$(date +%Y%m%d_%H%M%S).sql.gz
+# 2. Scarica le immagini multi-arch (linux/amd64, linux/arm64) pubblicate da GHCR
+docker compose --env-file .env.prod -f docker-compose.prod.yml --profile proxy pull
 
-# Ripristino manuale da archivio .sql.gz
-gunzip < backup_20261205.sql.gz | docker compose -f docker-compose.prod.yml exec -T postgres psql -U harukaizen -d harukaizen_db
+# 3. Avvia l'intero stack con Caddy HTTPS automatico
+docker compose --env-file .env.prod -f docker-compose.prod.yml --profile proxy up -d
 ```
-*(Lo script guidato `scripts/restore-db.sh` e la pagina Admin/System sono pianificati nello Sprint 11).*
+*(In alternativa puoi compilare localmente da sorgente aggiungendo `--build` al comando `up -d`.)*
+
+### 3. Diagnostica `/admin`, Backup Automatico e Ripristino DR
+`docker-compose.prod.yml` include il container dedicato **`db-backup`** (`postgres:17-alpine`), che esegue automaticamente `pg_dump --clean --if-exists | gzip` ogni **6 ore** nel volume `postgres_backups_data` (montato `:ro` in `/backups` sull'API per la console web **`/admin`**, riservata al ruolo `ADMIN`), conservando gli **ultimi 7 backup**:
+
+```bash
+# Elenca i dump disponibili (o consulta direttamente /admin)
+./scripts/restore-db.sh --list --backup-dir /backups
+
+# Verifica l'archivio senza modificare il database
+./scripts/restore-db.sh --latest --backup-dir /backups --dry-run
+
+# Ripristino sicuro (crea prima uno snapshot di sicurezza pre-restore)
+./scripts/restore-db.sh --latest --container harukaizen-postgres-prod --db harukaizen_db
+```
 
 ### 4. Procedura di Aggiornamento su Server
 ```bash
-git pull origin main
-docker compose -f docker-compose.prod.yml up -d --build
+# Aggiornamento da GHCR (aggiorna HARUKAIZEN_IMAGE_TAG in .env.prod)
+docker compose --env-file .env.prod -f docker-compose.prod.yml --profile proxy pull
+docker compose --env-file .env.prod -f docker-compose.prod.yml --profile proxy up -d
 ```
+*(Se esegui una build locale da repository: `git pull origin main && docker compose --env-file .env.prod -f docker-compose.prod.yml --profile proxy up -d --build`.)*
 Il container API eseguirà automaticamente `prisma migrate deploy` e `prisma/seed.ts` all'avvio. Se esegui un aggiornamento bare-metal fuori container, usa:
 ```bash
 npm install
@@ -365,4 +374,4 @@ Chi ospita un'istanza accessibile a terzi è responsabile di fornire informativa
 - **Open Food Facts**: dati nutrizionali sotto licenza [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
 - **USDA FoodData Central**: tabelle nutrizionali statunitensi di pubblico dominio ([USDA](https://fdc.nal.usda.gov/)).
 - **Compendium of Physical Activities**: valori MET derivati da Ainsworth BE et al. (*Medicine & Science in Sports & Exercise*).
-- **Licenza del Software HaruKaizen**: **`UNLICENSED` (All Rights Reserved)** — per decisione del proprietario il repository non adotta al momento una licenza open-source né include un file `LICENSE` (le opzioni precedentemente analizzate restano archiviate solo come riferimento in [docs/license-options.md](docs/license-options.md)).
+- **Licenza del Software HaruKaizen**: **PolyForm Noncommercial License 1.0.0** — vedi [LICENSE](LICENSE) (`Copyright 2026 HaruKaizen Authors (mixmax111)`). L'uso personale, educativo e non commerciale è consentito; per licenze commerciali contatta [mixmax111 su GitHub](https://github.com/mixmax111) o apri una Issue sul repository.

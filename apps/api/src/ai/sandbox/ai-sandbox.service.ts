@@ -51,6 +51,9 @@ export class AiSandboxService {
       sex: snapshot.user.sex,
       heightCm: snapshot.user.heightCm,
       weightKg: snapshot.measurements.currentWeightKg,
+      birthDate: snapshot.user.birthDate,
+      isPregnant: snapshot.user.isPregnant,
+      isLactating: snapshot.user.isLactating,
     });
 
     // 3. Prompt building con iniezione Semi-RAG
@@ -102,6 +105,9 @@ export class AiSandboxService {
       heightCm: snapshot.user.heightCm,
       weightKg: snapshot.measurements.currentWeightKg,
       targetKcal,
+      birthDate: snapshot.user.birthDate,
+      isPregnant: snapshot.user.isPregnant,
+      isLactating: snapshot.user.isLactating,
     });
 
     const systemPrompt = this.promptBuilder.buildSystemPrompt(snapshot.user.coachTone, {

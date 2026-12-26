@@ -1,6 +1,6 @@
 {
   "name": "mobile",
-  "version": "0.0.1",
+  "version": "1.0.0-rc.1",
   "description": "HaruKaizen Mobile App — React Native / Expo",
   "main": "expo-router/entry",
   "private": true,
@@ -56,5 +56,6 @@
     "eslint": "^8.57.0",
     "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
-  }
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }
