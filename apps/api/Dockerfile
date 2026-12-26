@@ -10,7 +10,7 @@ COPY package*.json ./
 COPY prisma.config.ts ./prisma.config.ts
 COPY schema.prisma ./schema.prisma
 COPY prisma ./prisma
-COPY packages/shared/package*.json ./packages/shared/
+COPY packages/shared ./packages/shared
 COPY apps/api/package*.json ./apps/api/
 COPY apps/web/package*.json ./apps/web/
 COPY apps/mobile/package*.json ./apps/mobile/
