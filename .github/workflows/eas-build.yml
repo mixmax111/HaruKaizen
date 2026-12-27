@@ -1,0 +1,78 @@
+name: EAS Build (Mobile)
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'EAS build profile (production = AAB Play Store, preview = internal APK)'
+        type: choice
+        options:
+          - production
+          - preview
+        default: production
+      platform:
+        description: 'Target mobile platform'
+        type: choice
+        options:
+          - android
+          - ios
+        default: android
+
+permissions:
+  contents: read
+
+jobs:
+  eas-build:
+    name: Trigger EAS Build (${{ inputs.platform }} / ${{ inputs.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Validate EXPO_TOKEN secret
+        shell: bash
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${EXPO_TOKEN}" ]; then
+            echo "::error::Missing repository secret EXPO_TOKEN. Configure it under Settings -> Secrets and variables -> Actions -> New repository secret (name: EXPO_TOKEN) with an Expo access token."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js v22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies and build shared package
+        run: npm ci --ignore-scripts && npm run build:shared
+
+      - name: Setup Expo and EAS CLI
+        uses: expo/expo-github-action@v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Verify Expo public config
+        shell: bash
+        working-directory: apps/mobile
+        env:
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          set -euo pipefail
+          EAS_BUILD_PROFILE="${PROFILE}" npx expo config --type public
+
+      - name: Trigger EAS Build
+        shell: bash
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ inputs.platform }}
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          set -euo pipefail
+          eas build --platform "${PLATFORM}" --profile "${PROFILE}" --non-interactive --no-wait
