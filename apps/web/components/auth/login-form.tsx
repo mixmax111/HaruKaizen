@@ -132,6 +132,16 @@ export function LoginForm() {
       <AuthCard
         title="Verifica in 2 passaggi"
         subtitle="Inserisci il codice TOTP della tua app di autenticazione o un codice di recupero"
+        footer={
+          <div className="text-center">
+            <Link
+              href="/privacy"
+              className="text-on-surface-variant hover:text-primary underline underline-offset-4 transition-colors"
+            >
+              Privacy Policy
+            </Link>
+          </div>
+        }
       >
         {error && (
           <div
@@ -207,14 +217,24 @@ export function LoginForm() {
       title="Bentornato"
       subtitle="Accedi al tuo diario di allenamento e nutrizione"
       footer={
-        <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
-          <span>Non hai ancora un account?</span>
-          <Link
-            href="/register"
-            className="text-primary hover:text-primary-container font-semibold hover:underline"
-          >
-            Crea un account
-          </Link>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+            <span>Non hai ancora un account?</span>
+            <Link
+              href="/register"
+              className="text-primary hover:text-primary-container font-semibold hover:underline"
+            >
+              Crea un account
+            </Link>
+          </div>
+          <div className="text-center">
+            <Link
+              href="/privacy"
+              className="text-on-surface-variant hover:text-primary underline underline-offset-4 transition-colors"
+            >
+              Privacy Policy
+            </Link>
+          </div>
         </div>
       }
     >

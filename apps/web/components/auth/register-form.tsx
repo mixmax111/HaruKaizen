@@ -184,14 +184,24 @@ export function RegisterForm() {
       title="Crea il tuo account"
       subtitle="Inizia il tuo percorso di benessere con calma e chiarezza"
       footer={
-        <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
-          <span>Hai già un account?</span>
-          <Link
-            href="/login"
-            className="text-primary hover:text-primary-container font-semibold hover:underline"
-          >
-            Accedi ora
-          </Link>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+            <span>Hai già un account?</span>
+            <Link
+              href="/login"
+              className="text-primary hover:text-primary-container font-semibold hover:underline"
+            >
+              Accedi ora
+            </Link>
+          </div>
+          <div className="text-center">
+            <Link
+              href="/privacy"
+              className="text-on-surface-variant hover:text-primary underline underline-offset-4 transition-colors"
+            >
+              Privacy Policy
+            </Link>
+          </div>
         </div>
       }
     >

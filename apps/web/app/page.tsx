@@ -330,7 +330,15 @@ export default function LandingPage() {
             <span>•</span>
             <span>改善 Miglioramento continuo</span>
           </div>
-          <div>Allenamento, nutrizione e benessere in un unico diario</div>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
+            <span>Allenamento, nutrizione e benessere in un unico diario</span>
+            <Link
+              href="/privacy"
+              className="text-on-surface-variant hover:text-primary underline underline-offset-4 transition-colors"
+            >
+              Privacy Policy
+            </Link>
+          </div>
         </div>
       </footer>
     </div>
