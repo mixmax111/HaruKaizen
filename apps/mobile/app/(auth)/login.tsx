@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,17 @@ import {
   resetDynamicApiBaseUrl,
 } from '../../src/config';
 import { apiClient, setAuthTokens } from '../../src/services/api';
+import {
+  IdentityVerificationError,
+  classifyTwoFactorError,
+  extractApiErrorDetails,
+  parseLoginResponse,
+  resolveAuthenticatedLoginUser,
+  revokeUnpersistedRefreshToken,
+  validateTwoFactorCode,
+  type AuthenticatedLoginUser,
+  type TwoFactorInputMode,
+} from '../../src/services/mobileLoginFlow';
 import {
   clearUserOwnedLocalData,
   mergeStandaloneToCloud,
@@ -111,10 +122,42 @@ export default function MobileLoginScreen() {
   const [altchaPayload, setAltchaPayload] = useState<string>('');
   const [altchaResetKey, setAltchaResetKey] = useState<number>(0);
 
+  // Stato verifica in 2 passaggi (TOTP / Recovery Code)
+  const [twoFactorToken, setTwoFactorToken] = useState<string | null>(null);
+  const [twoFactorMode, setTwoFactorMode] = useState<TwoFactorInputMode>('totp');
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
+  const [step1Banner, setStep1Banner] = useState<string | null>(null);
+  const [isFocusedTwoFactor, setIsFocusedTwoFactor] = useState(false);
+
+  // Lock sincrono anti doppio-submit per non bruciare token monouso (ALTCHA / jti 2FA)
+  const isSubmittingRef = useRef(false);
+  const twoFactorInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+
+  const resetAltchaChallenge = () => {
+    setAltchaPayload('');
+    setAltchaResetKey((k) => k + 1);
+  };
+
+  const resetTwoFactorToStep1 = (options?: {
+    clearPassword?: boolean;
+    bannerMessage?: string | null;
+  }) => {
+    setTwoFactorToken(null);
+    setTwoFactorMode('totp');
+    setTwoFactorCode('');
+    setTwoFactorError(null);
+    if (options?.clearPassword) {
+      setPassword('');
+    }
+    setStep1Banner(options?.bannerMessage ?? null);
+    resetAltchaChallenge();
+  };
+
   const finalizeAuthenticatedLogin = async (
     token: string,
     refreshToken: string | null,
-    user: { id?: string | null; email?: string | null; role?: string | null } | null,
+    user: AuthenticatedLoginUser | null,
     replaceLocalData: boolean,
   ) => {
     if (replaceLocalData) {
@@ -139,12 +182,107 @@ export default function MobileLoginScreen() {
     router.replace('/(tabs)');
   };
 
+  const handleAuthenticatedSession = async (
+    accessToken: string,
+    refreshToken: string | null,
+    responseUser: AuthenticatedLoginUser | null,
+    source: 'step1' | 'step2',
+  ) => {
+    const authState = useAuthStore.getState();
+    const dbSettings = isDatabaseInitialized() ? getSettings() : null;
+    const existingPairedUserId =
+      authState.pairedUserId ?? dbSettings?.pairedUserId ?? null;
+    const existingPairedEmail =
+      authState.pairedEmail ?? dbSettings?.pairedEmail ?? null;
+
+    const resolved = await resolveAuthenticatedLoginUser({
+      apiBaseUrl: API_BASE_URL,
+      accessToken,
+      refreshToken,
+      responseUser,
+      existingPairedUserId,
+    });
+
+    if (resolved.requiresAccountSwitchPrompt) {
+      let decisionHandled = false;
+      const runFinalize = (replaceLocalData: boolean) => {
+        if (decisionHandled) return;
+        decisionHandled = true;
+        void finalizeAuthenticatedLogin(
+          accessToken,
+          refreshToken,
+          resolved.user,
+          replaceLocalData,
+        ).catch((finalizeErr: unknown) => {
+          const msg =
+            extractApiErrorDetails(finalizeErr).message ||
+            "Impossibile completare l'accesso. Riprova.";
+          if (source === 'step2') {
+            resetTwoFactorToStep1({ clearPassword: false, bannerMessage: msg });
+          } else {
+            resetAltchaChallenge();
+          }
+          Alert.alert('Accesso non riuscito', msg);
+        });
+      };
+
+      Alert.alert(
+        'Account diverso rilevato',
+        `Questo telefono contiene dati collegati in precedenza a ${existingPairedEmail || 'un altro account'}. Vuoi sostituire i dati locali con quelli del nuovo account oppure unirli?`,
+        [
+          {
+            text: 'Annulla',
+            style: 'cancel',
+            onPress: () => {
+              if (decisionHandled) return;
+              decisionHandled = true;
+              void revokeUnpersistedRefreshToken({
+                apiBaseUrl: API_BASE_URL,
+                refreshToken,
+              });
+              if (source === 'step2') {
+                resetTwoFactorToStep1({
+                  clearPassword: false,
+                  bannerMessage: null,
+                });
+              } else {
+                resetAltchaChallenge();
+              }
+            },
+          },
+          {
+            text: 'Sostituisci dati',
+            style: 'destructive',
+            onPress: () => runFinalize(true),
+          },
+          {
+            text: 'Unisci dati',
+            onPress: () => runFinalize(false),
+          },
+        ],
+        { cancelable: false },
+      );
+      return;
+    }
+
+    await finalizeAuthenticatedLogin(
+      accessToken,
+      refreshToken,
+      resolved.user,
+      false,
+    );
+  };
+
   const handleLogin = async () => {
+    if (isSubmittingRef.current) return;
+
     if (!email.trim() || !password.trim()) {
       Alert.alert('Campi mancanti', 'Inserisci sia email che password.');
       return;
     }
 
+    isSubmittingRef.current = true;
+    setStep1Banner(null);
     setIsLoading(true);
     await hapticFeedback.medium();
 
@@ -173,58 +311,121 @@ export default function MobileLoginScreen() {
         altchaPayload: payloadToSubmit,
       });
 
-      const resData = response.data?.data || response.data;
-      const token = resData?.accessToken;
-      const refreshToken = resData?.refreshToken;
-      const user = resData?.user ?? null;
-      if (!token) {
-        throw new Error('Nessun token di accesso ricevuto dal server.');
-      }
-
-      const authState = useAuthStore.getState();
-      const existingPairedUserId =
-        authState.pairedUserId ??
-        (isDatabaseInitialized() ? getSettings().pairedUserId : null);
-
-      if (existingPairedUserId && user?.id && existingPairedUserId !== user.id) {
-        Alert.alert(
-          'Account diverso rilevato',
-          `Questo telefono contiene dati collegati in precedenza a ${authState.pairedEmail || 'un altro account'}. Vuoi sostituire i dati locali con quelli del nuovo account oppure unirli?`,
-          [
-            { text: 'Annulla', style: 'cancel' },
-            {
-              text: 'Sostituisci dati',
-              style: 'destructive',
-              onPress: () => {
-                void finalizeAuthenticatedLogin(token, refreshToken || null, user, true);
-              },
-            },
-            {
-              text: 'Unisci dati',
-              onPress: () => {
-                void finalizeAuthenticatedLogin(token, refreshToken || null, user, false);
-              },
-            },
-          ],
-        );
+      const parsed = parseLoginResponse(response.data);
+      if (parsed.kind === 'two_factor_required') {
+        setTwoFactorToken(parsed.twoFactorToken);
+        setTwoFactorMode('totp');
+        setTwoFactorCode('');
+        setTwoFactorError(null);
+        setStep1Banner(null);
+        setTimeout(() => {
+          twoFactorInputRef.current?.focus();
+        }, 50);
         return;
       }
 
-      await finalizeAuthenticatedLogin(token, refreshToken || null, user, false);
-    } catch (err: any) {
+      await handleAuthenticatedSession(
+        parsed.accessToken,
+        parsed.refreshToken,
+        parsed.user,
+        'step1',
+      );
+    } catch (err: unknown) {
       const msg =
-        err.response?.data?.message ||
-        err.response?.data?.error?.message ||
-        err.message ||
+        extractApiErrorDetails(err).message ||
         'Credenziali non valide o errore di connessione al server.';
       // Il token ALTCHA è monouso: rigenera subito una nuova sfida valida
-      setAltchaPayload('');
-      setAltchaResetKey((k) => k + 1);
+      resetAltchaChallenge();
       Alert.alert('Accesso non riuscito', msg);
       await hapticFeedback.warning();
     } finally {
+      isSubmittingRef.current = false;
       setIsLoading(false);
     }
+  };
+
+  const handleTwoFactorSubmit = async () => {
+    if (isSubmittingRef.current || !twoFactorToken) return;
+
+    const validation = validateTwoFactorCode(twoFactorCode, twoFactorMode);
+    if (!validation.valid) {
+      setTwoFactorError(validation.message);
+      twoFactorInputRef.current?.focus();
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setIsLoading(true);
+    setTwoFactorError(null);
+    let shouldRefocusTwoFactor = false;
+    await hapticFeedback.medium();
+
+    try {
+      const response = await apiClient.post('/auth/login/2fa', {
+        twoFactorToken,
+        code: validation.normalizedCode,
+      });
+
+      const parsed = parseLoginResponse(response.data);
+      if (parsed.kind !== 'authenticated') {
+        throw new Error('Risposta 2FA inattesa dal server.');
+      }
+
+      await handleAuthenticatedSession(
+        parsed.accessToken,
+        parsed.refreshToken,
+        parsed.user,
+        'step2',
+      );
+    } catch (err: unknown) {
+      if (err instanceof IdentityVerificationError) {
+        // Il jti monouso è già stato consumato e la nuova sessione è stata revocata: torna allo step 1.
+        resetTwoFactorToStep1({
+          clearPassword: true,
+          bannerMessage: err.message,
+        });
+        await hapticFeedback.warning();
+        return;
+      }
+
+      const classified = classifyTwoFactorError(err);
+      if (classified.action === 'reset_to_step1') {
+        resetTwoFactorToStep1({
+          clearPassword: true,
+          bannerMessage: classified.message,
+        });
+      } else {
+        setTwoFactorError(classified.message);
+        if (classified.clearCode) {
+          setTwoFactorCode('');
+        }
+        shouldRefocusTwoFactor = true;
+      }
+      await hapticFeedback.warning();
+    } finally {
+      isSubmittingRef.current = false;
+      setIsLoading(false);
+      if (shouldRefocusTwoFactor) {
+        setTimeout(() => {
+          twoFactorInputRef.current?.focus();
+        }, 50);
+      }
+    }
+  };
+
+  const handleToggleTwoFactorMode = () => {
+    if (isLoading || isSubmittingRef.current) return;
+    setTwoFactorMode((prev) => (prev === 'totp' ? 'recovery' : 'totp'));
+    setTwoFactorCode('');
+    setTwoFactorError(null);
+    setTimeout(() => {
+      twoFactorInputRef.current?.focus();
+    }, 50);
+  };
+
+  const handleTwoFactorBack = () => {
+    if (isLoading || isSubmittingRef.current) return;
+    resetTwoFactorToStep1({ clearPassword: false, bannerMessage: null });
   };
 
   const handleContinueStandalone = async () => {
@@ -279,111 +480,234 @@ export default function MobileLoginScreen() {
 
         {/* Main Auth Card */}
         <View style={styles.card}>
-          <Text style={styles.cardHeader}>Bentornato</Text>
-          <Text style={styles.cardSubheader}>
-            Accedi con il tuo account per riprendere il percorso.
-          </Text>
+          {twoFactorToken !== null ? (
+            <View testID="login-2fa-step">
+              <Text style={styles.cardHeader}>Verifica in 2 passaggi</Text>
+              <Text style={styles.cardSubheader}>
+                {twoFactorMode === 'totp'
+                  ? 'Inserisci il codice a 6 cifre generato dalla tua app authenticator.'
+                  : 'Inserisci uno dei tuoi codici di recupero monouso (es. XXXX-XXXX).'}
+              </Text>
 
-          {/* Email Input */}
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Email</Text>
-            <TextInput
-              testID="login-email-input"
-              style={[
-                styles.textInput,
-                isFocusedEmail && styles.textInputFocused,
-              ]}
-              value={email}
-              onChangeText={setEmail}
-              placeholder="nome@esempio.it"
-              placeholderTextColor={colors.textDim}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              onFocus={() => setIsFocusedEmail(true)}
-              onBlur={() => setIsFocusedEmail(false)}
-            />
-          </View>
+              {twoFactorError ? (
+                <View
+                  testID="login-2fa-error"
+                  style={[
+                    styles.pingResultBox,
+                    styles.pingResultError,
+                    styles.twoFactorErrorBox,
+                  ]}
+                >
+                  <Text style={[styles.pingResultText, styles.pingResultTextError]}>
+                    {twoFactorError}
+                  </Text>
+                </View>
+              ) : null}
 
-          {/* Password Input */}
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Password</Text>
-            <TextInput
-              testID="login-password-input"
-              style={[
-                styles.textInput,
-                isFocusedPassword && styles.textInputFocused,
-              ]}
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Inserisci la tua password"
-              placeholderTextColor={colors.textDim}
-              secureTextEntry
-              onFocus={() => setIsFocusedPassword(true)}
-              onBlur={() => setIsFocusedPassword(false)}
-            />
-          </View>
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>
+                  {twoFactorMode === 'totp'
+                    ? 'Codice authenticator (6 cifre)'
+                    : 'Codice di recupero'}
+                </Text>
+                <TextInput
+                  key={twoFactorMode}
+                  ref={twoFactorInputRef}
+                  testID="login-2fa-code-input"
+                  style={[
+                    styles.textInput,
+                    styles.twoFactorInput,
+                    isFocusedTwoFactor && styles.textInputFocused,
+                  ]}
+                  value={twoFactorCode}
+                  onChangeText={(text) => {
+                    setTwoFactorCode(
+                      twoFactorMode === 'totp'
+                        ? text.replace(/\D/g, '')
+                        : text.toUpperCase(),
+                    );
+                    if (twoFactorError) {
+                      setTwoFactorError(null);
+                    }
+                  }}
+                  placeholder={twoFactorMode === 'totp' ? '123456' : 'XXXX-XXXX'}
+                  placeholderTextColor={colors.textDim}
+                  keyboardType={twoFactorMode === 'totp' ? 'number-pad' : 'default'}
+                  autoCapitalize={twoFactorMode === 'totp' ? 'none' : 'characters'}
+                  autoCorrect={false}
+                  maxLength={twoFactorMode === 'totp' ? 6 : 16}
+                  textContentType="oneTimeCode"
+                  autoComplete="one-time-code"
+                  editable={!isLoading}
+                  returnKeyType="done"
+                  onSubmitEditing={() => {
+                    void handleTwoFactorSubmit();
+                  }}
+                  onFocus={() => setIsFocusedTwoFactor(true)}
+                  onBlur={() => setIsFocusedTwoFactor(false)}
+                />
+              </View>
 
-          {/* Verifica Anti-Bot */}
-          <AltchaChallenge
-            isVerified={Boolean(altchaPayload)}
-            resetKey={altchaResetKey}
-            onVerified={(payload) => setAltchaPayload(payload)}
-            onReset={() => setAltchaPayload('')}
-          />
+              <TouchableOpacity
+                testID="login-2fa-mode-toggle"
+                style={styles.twoFactorModeToggleBtn}
+                disabled={isLoading}
+                onPress={handleToggleTwoFactorMode}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.twoFactorModeToggleText}>
+                  {twoFactorMode === 'totp'
+                    ? 'Usa codice di recupero'
+                    : 'Usa codice app authenticator (6 cifre)'}
+                </Text>
+              </TouchableOpacity>
 
-          {/* Sign In Button */}
-          <TouchableOpacity
-            testID="login-submit-btn"
-            style={[
-              styles.btnSignIn,
-              isLoading && styles.btnSignInDisabled,
-            ]}
-            disabled={isLoading}
-            onPress={handleLogin}
-            activeOpacity={0.85}
-          >
-            {isLoading ? (
-              <ActivityIndicator color={colors.onPrimary} />
-            ) : (
-              <Text style={styles.btnSignInText}>Accedi</Text>
-            )}
-          </TouchableOpacity>
+              <TouchableOpacity
+                testID="login-2fa-submit-btn"
+                style={[
+                  styles.btnSignIn,
+                  isLoading && styles.btnSignInDisabled,
+                ]}
+                disabled={isLoading}
+                onPress={() => {
+                  void handleTwoFactorSubmit();
+                }}
+                activeOpacity={0.85}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color={colors.onPrimary} />
+                ) : (
+                  <Text style={styles.btnSignInText}>Conferma accesso</Text>
+                )}
+              </TouchableOpacity>
 
-          {/* Switch to Register */}
-          <TouchableOpacity
-            style={styles.switchAuthBtn}
-            onPress={() => router.push('/(auth)/register')}
-          >
-            <Text style={styles.switchAuthText}>
-              Non hai ancora un profilo?{' '}
-              <Text style={styles.switchAuthLink}>Crea account</Text>
-            </Text>
-          </TouchableOpacity>
+              <TouchableOpacity
+                testID="login-2fa-back-btn"
+                style={styles.welcomeBackBtn}
+                disabled={isLoading}
+                onPress={handleTwoFactorBack}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.welcomeBackText}>
+                  ← Torna a email e password
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <>
+              <Text style={styles.cardHeader}>Bentornato</Text>
+              <Text style={styles.cardSubheader}>
+                Accedi con il tuo account per riprendere il percorso.
+              </Text>
 
-          <TouchableOpacity
-            style={styles.qrShortcutBtn}
-            onPress={() => setIsQrModalOpen(true)}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.qrShortcutText}>Collega tramite QR (Da Web App)</Text>
-          </TouchableOpacity>
+              {step1Banner ? (
+                <View style={styles.warningBannerBox}>
+                  <Text style={styles.warningBannerText}>{step1Banner}</Text>
+                </View>
+              ) : null}
 
-          <TouchableOpacity
-            style={styles.standaloneShortcutBtn}
-            onPress={handleContinueStandalone}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.standaloneShortcutText}>
-              Inizia subito sul telefono (Senza server)
-            </Text>
-          </TouchableOpacity>
+              {/* Email Input */}
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>Email</Text>
+                <TextInput
+                  testID="login-email-input"
+                  style={[
+                    styles.textInput,
+                    isFocusedEmail && styles.textInputFocused,
+                  ]}
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="nome@esempio.it"
+                  placeholderTextColor={colors.textDim}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  onFocus={() => setIsFocusedEmail(true)}
+                  onBlur={() => setIsFocusedEmail(false)}
+                />
+              </View>
 
-          <TouchableOpacity
-            style={styles.welcomeBackBtn}
-            onPress={() => router.replace('/(auth)/welcome')}
-          >
-            <Text style={styles.welcomeBackText}>← Torna alla scelta iniziale</Text>
-          </TouchableOpacity>
+              {/* Password Input */}
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>Password</Text>
+                <TextInput
+                  testID="login-password-input"
+                  style={[
+                    styles.textInput,
+                    isFocusedPassword && styles.textInputFocused,
+                  ]}
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Inserisci la tua password"
+                  placeholderTextColor={colors.textDim}
+                  secureTextEntry
+                  onFocus={() => setIsFocusedPassword(true)}
+                  onBlur={() => setIsFocusedPassword(false)}
+                />
+              </View>
+
+              {/* Verifica Anti-Bot */}
+              <AltchaChallenge
+                isVerified={Boolean(altchaPayload)}
+                resetKey={altchaResetKey}
+                onVerified={(payload) => setAltchaPayload(payload)}
+                onReset={() => setAltchaPayload('')}
+              />
+
+              {/* Sign In Button */}
+              <TouchableOpacity
+                testID="login-submit-btn"
+                style={[
+                  styles.btnSignIn,
+                  isLoading && styles.btnSignInDisabled,
+                ]}
+                disabled={isLoading}
+                onPress={handleLogin}
+                activeOpacity={0.85}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color={colors.onPrimary} />
+                ) : (
+                  <Text style={styles.btnSignInText}>Accedi</Text>
+                )}
+              </TouchableOpacity>
+
+              {/* Switch to Register */}
+              <TouchableOpacity
+                style={styles.switchAuthBtn}
+                onPress={() => router.push('/(auth)/register')}
+              >
+                <Text style={styles.switchAuthText}>
+                  Non hai ancora un profilo?{' '}
+                  <Text style={styles.switchAuthLink}>Crea account</Text>
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.qrShortcutBtn}
+                onPress={() => setIsQrModalOpen(true)}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.qrShortcutText}>Collega tramite QR (Da Web App)</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.standaloneShortcutBtn}
+                onPress={handleContinueStandalone}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.standaloneShortcutText}>
+                  Inizia subito sul telefono (Senza server)
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.welcomeBackBtn}
+                onPress={() => router.replace('/(auth)/welcome')}
+              >
+                <Text style={styles.welcomeBackText}>← Torna alla scelta iniziale</Text>
+              </TouchableOpacity>
+            </>
+          )}
         </View>
 
         {/* Collapsible Server Config Drawer */}
@@ -814,5 +1138,39 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textMuted,
       fontSize: 12,
       fontWeight: '600',
+    },
+    twoFactorErrorBox: {
+      marginBottom: 14,
+    },
+    twoFactorInput: {
+      letterSpacing: 3,
+      fontWeight: '700',
+      textAlign: 'center',
+      fontSize: 18,
+    },
+    twoFactorModeToggleBtn: {
+      alignItems: 'center',
+      paddingVertical: 6,
+      marginBottom: 8,
+    },
+    twoFactorModeToggleText: {
+      color: colors.primary,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    warningBannerBox: {
+      backgroundColor: colors.secondaryContainer,
+      borderWidth: 1,
+      borderColor: colors.warning,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginBottom: 16,
+    },
+    warningBannerText: {
+      color: colors.warning,
+      fontSize: 12,
+      fontWeight: '600',
+      lineHeight: 17,
     },
   });

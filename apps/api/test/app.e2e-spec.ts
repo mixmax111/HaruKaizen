@@ -194,6 +194,16 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
 
     userAAccessToken = loginRes.body.data.accessToken;
     userARefreshToken = loginRes.body.data.refreshToken;
+    expect(loginRes.body.data.user).toEqual({
+      id: expect.any(String),
+      email: userAEmail,
+      role: 'USER',
+    });
+    expect(Object.keys(loginRes.body.data.user).sort()).toEqual(['email', 'id', 'role']);
+    expect(loginRes.body.data.user.passwordHash).toBeUndefined();
+    expect(loginRes.body.data.user.totpSecretEncrypted).toBeUndefined();
+    expect(loginRes.body.data.user.totpRecoveryCodesHash).toBeUndefined();
+    expect(loginRes.body.data.user.llmApiKey).toBeUndefined();
     const cookieRt = extractCookieValue(loginRes.headers['set-cookie'], 'refresh_token');
     expect(cookieRt).toBe(userARefreshToken);
 
@@ -205,6 +215,7 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     expect(meRes.body.data.email).toBe(userAEmail);
     expect(meRes.body.data.passwordHash).toBeUndefined();
     userAId = meRes.body.data.id;
+    expect(loginRes.body.data.user.id).toBe(userAId);
 
     // Refresh token rotation
     const refreshRes = await request(app.getHttpServer())
@@ -1529,27 +1540,72 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
     const twoFactorToken = loginChallengeRes.body.data.twoFactorToken as string;
     expect(twoFactorToken).toBeTruthy();
 
-    // Invalid code rejected
+    // Pre-2FA challenge token must never grant access to protected routes
     await request(app.getHttpServer())
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${twoFactorToken}`)
+      .expect(401);
+
+    // Invalid code rejected with structured INVALID_2FA_CODE
+    const invalidCodeRes = await request(app.getHttpServer())
       .post('/api/v1/auth/login/2fa')
       .send({ twoFactorToken, code: '000000' })
       .expect(401);
+    expect(invalidCodeRes.body.error.code).toBe('HTTP_401');
+    expect(invalidCodeRes.body.error.errorCode).toBe('INVALID_2FA_CODE');
 
-    // Single-use recovery code succeeds
+    // Whitespace-only code bypasses @IsNotEmpty and returns INVALID_2FA_CODE
+    const whitespaceCodeRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/login/2fa')
+      .send({ twoFactorToken, code: '   ' })
+      .expect(401);
+    expect(whitespaceCodeRes.body.error.code).toBe('HTTP_401');
+    expect(whitespaceCodeRes.body.error.errorCode).toBe('INVALID_2FA_CODE');
+
+    // Replaying the TOTP step used during enable must fail with INVALID_2FA_CODE
+    const totpReplayRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/login/2fa')
+      .send({ twoFactorToken, code: enableCode })
+      .expect(401);
+    expect(totpReplayRes.body.error.code).toBe('HTTP_401');
+    expect(totpReplayRes.body.error.errorCode).toBe('INVALID_2FA_CODE');
+
+    // Malformed twoFactorToken rejected with EXPIRED_2FA_TOKEN
+    const malformedTokenRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/login/2fa')
+      .send({ twoFactorToken: 'not-a-valid-jwt', code: '123456' })
+      .expect(401);
+    expect(malformedTokenRes.body.error.code).toBe('HTTP_401');
+    expect(malformedTokenRes.body.error.errorCode).toBe('EXPIRED_2FA_TOKEN');
+
+    // Single-use recovery code succeeds and returns sanitized user
     const usedRecovery = recoveryCodes[0];
     const login2faOk = await request(app.getHttpServer())
       .post('/api/v1/auth/login/2fa')
       .send({ twoFactorToken, code: usedRecovery })
       .expect(200);
     expect(login2faOk.body.data.accessToken).toEqual(expect.any(String));
+    expect(login2faOk.body.data.refreshToken).toEqual(expect.any(String));
+    expect(login2faOk.body.data.user).toEqual({
+      id: userAId,
+      email: userAEmail,
+      role: 'USER',
+    });
+    expect(Object.keys(login2faOk.body.data.user).sort()).toEqual(['email', 'id', 'role']);
+    expect(login2faOk.body.data.user.passwordHash).toBeUndefined();
+    expect(login2faOk.body.data.user.totpSecretEncrypted).toBeUndefined();
+    expect(login2faOk.body.data.user.totpRecoveryCodesHash).toBeUndefined();
+    expect(login2faOk.body.data.user.llmApiKey).toBeUndefined();
 
-    // Replaying the exact same twoFactorToken (even with an unused recovery code) must fail with 401
-    await request(app.getHttpServer())
+    // Replaying the exact same twoFactorToken (even with an unused recovery code) must fail with EXPIRED_2FA_TOKEN
+    const reusedTokenRes = await request(app.getHttpServer())
       .post('/api/v1/auth/login/2fa')
       .send({ twoFactorToken, code: recoveryCodes[2] })
       .expect(401);
+    expect(reusedTokenRes.body.error.code).toBe('HTTP_401');
+    expect(reusedTokenRes.body.error.errorCode).toBe('EXPIRED_2FA_TOKEN');
 
-    // Replaying same recovery code must fail with 401
+    // Replaying same recovery code must fail with INVALID_2FA_CODE
     const replayAltcha = await fetchSolvedAltcha();
     const replayChallenge = await request(app.getHttpServer())
       .post('/api/v1/auth/login')
@@ -1559,13 +1615,39 @@ describe('HaruKaizen API — Full HTTP E2E Suite (Supertest + PG17 + Redis 7)', 
         altchaPayload: replayAltcha,
       })
       .expect(200);
-    await request(app.getHttpServer())
+    const reusedRecoveryRes = await request(app.getHttpServer())
       .post('/api/v1/auth/login/2fa')
       .send({
         twoFactorToken: replayChallenge.body.data.twoFactorToken,
         code: usedRecovery,
       })
       .expect(401);
+    expect(reusedRecoveryRes.body.error.code).toBe('HTTP_401');
+    expect(reusedRecoveryRes.body.error.errorCode).toBe('INVALID_2FA_CODE');
+
+    // Inline recovery code login returns sanitized user without sensitive fields
+    const inlineAltcha = await fetchSolvedAltcha();
+    const inlineLoginRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({
+        email: userAEmail,
+        password,
+        recoveryCode: recoveryCodes[3],
+        altchaPayload: inlineAltcha,
+      })
+      .expect(200);
+    expect(inlineLoginRes.body.data.accessToken).toEqual(expect.any(String));
+    expect(inlineLoginRes.body.data.refreshToken).toEqual(expect.any(String));
+    expect(inlineLoginRes.body.data.user).toEqual({
+      id: userAId,
+      email: userAEmail,
+      role: 'USER',
+    });
+    expect(Object.keys(inlineLoginRes.body.data.user).sort()).toEqual(['email', 'id', 'role']);
+    expect(inlineLoginRes.body.data.user.passwordHash).toBeUndefined();
+    expect(inlineLoginRes.body.data.user.totpSecretEncrypted).toBeUndefined();
+    expect(inlineLoginRes.body.data.user.totpRecoveryCodesHash).toBeUndefined();
+    expect(inlineLoginRes.body.data.user.llmApiKey).toBeUndefined();
 
     // Disable 2FA using password + second unused recovery code
     await request(app.getHttpServer())

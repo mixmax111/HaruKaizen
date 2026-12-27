@@ -193,7 +193,10 @@ export class TotpService {
 
     const trimmed = typeof code === 'string' ? code.trim() : '';
     if (!trimmed) {
-      throw new UnauthorizedException('Codice 2FA mancante.');
+      throw new UnauthorizedException({
+        message: 'Codice 2FA mancante.',
+        errorCode: 'INVALID_2FA_CODE',
+      });
     }
 
     // 1. Tenta prima verifica TOTP a 6 cifre
@@ -202,7 +205,10 @@ export class TotpService {
     if (verification.valid && verification.matchedStep !== null) {
       const stepFresh = await this.checkAndMarkStepUsed(userId, verification.matchedStep);
       if (!stepFresh) {
-        throw new UnauthorizedException('Codice TOTP già utilizzato. Attendi il prossimo codice.');
+        throw new UnauthorizedException({
+          message: 'Codice TOTP già utilizzato. Attendi il prossimo codice.',
+          errorCode: 'INVALID_2FA_CODE',
+        });
       }
       return 'totp';
     }
@@ -217,7 +223,10 @@ export class TotpService {
       return entryBuf.length === candidateBuf.length && timingSafeEqual(entryBuf, candidateBuf);
     });
     if (matchIndex === -1) {
-      throw new UnauthorizedException('Codice TOTP o di recupero non valido.');
+      throw new UnauthorizedException({
+        message: 'Codice TOTP o di recupero non valido.',
+        errorCode: 'INVALID_2FA_CODE',
+      });
     }
 
     const nextEntries = entries.map((entry, idx) =>

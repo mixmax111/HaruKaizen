@@ -154,6 +154,7 @@ export default function MobileProfileScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [totpEnabled, setTotpEnabled] = useState<boolean | null>(null);
 
   // Pairing & server connection state
   const [serverUrlInput, setServerUrlInput] = useState(API_BASE_URL);
@@ -248,6 +249,7 @@ export default function MobileProfileScreen() {
       const authState = useAuthStore.getState();
       const token = await getAccessToken();
       if (authState.appMode !== 'CLOUD_PAIRED' || !token) {
+        setTotpEnabled(null);
         return;
       }
 
@@ -257,9 +259,20 @@ export default function MobileProfileScreen() {
         const user = userRes.data?.data || userRes.data;
         if (user) {
           upsertProfileFromServer(user);
+          setTotpEnabled(typeof user.totpEnabled === 'boolean' ? user.totpEnabled : null);
+        } else {
+          setTotpEnabled(null);
         }
-      } catch (userErr: any) {
-        if (userErr?.response?.status === 401) throw userErr;
+      } catch (userErr: unknown) {
+        if (
+          typeof userErr === 'object' &&
+          userErr !== null &&
+          'response' in userErr &&
+          (userErr as { response?: { status?: unknown } }).response?.status === 401
+        ) {
+          throw userErr;
+        }
+        setTotpEnabled(null);
       }
 
       try {
@@ -393,6 +406,7 @@ export default function MobileProfileScreen() {
           onPress: async () => {
             await hapticFeedback.medium();
             await disconnectSessionToStandalone();
+            setTotpEnabled(null);
             setSyncBannerMessage(
               'Sei ora in modalità Solo Telefono. Puoi ricollegare un server Docker in qualsiasi momento.',
             );
@@ -1547,6 +1561,52 @@ export default function MobileProfileScreen() {
               : 'I tuoi dati risiedono solo sul telefono in SQLite locale, senza invio a terzi.'}
           </Text>
 
+          {isCloudPaired ? (
+            <View style={styles.twoFactorStatusBox}>
+              <View
+                testID="profile-2fa-status-badge"
+                style={[
+                  styles.twoFactorBadge,
+                  totpEnabled === true
+                    ? styles.twoFactorBadgeEnabled
+                    : totpEnabled === false
+                      ? styles.twoFactorBadgeDisabled
+                      : styles.twoFactorBadgeUnknown,
+                ]}
+              >
+                <ShieldCheckIcon
+                  size={14}
+                  color={
+                    totpEnabled === true
+                      ? colors.primary
+                      : totpEnabled === false
+                        ? colors.warning
+                        : colors.textMuted
+                  }
+                />
+                <Text
+                  style={[
+                    styles.twoFactorBadgeText,
+                    totpEnabled === true
+                      ? styles.twoFactorBadgeTextEnabled
+                      : totpEnabled === false
+                        ? styles.twoFactorBadgeTextDisabled
+                        : styles.twoFactorBadgeTextUnknown,
+                  ]}
+                >
+                  {totpEnabled === true
+                    ? '2FA: Attiva'
+                    : totpEnabled === false
+                      ? '2FA: Non attiva'
+                      : 'Stato 2FA non verificabile offline'}
+                </Text>
+              </View>
+              <Text style={styles.twoFactorHintText}>
+                Attivazione, QR e codici di recupero 2FA si gestiscono dalla Web App in /security.
+              </Text>
+            </View>
+          ) : null}
+
           <View style={styles.pairingActionsCol}>
             {isCloudPaired ? (
               <TouchableOpacity
@@ -2094,5 +2154,49 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 12,
       borderRadius: 16,
       alignItems: 'center',
+    },
+    twoFactorStatusBox: {
+      marginBottom: 14,
+      gap: 6,
+    },
+    twoFactorBadge: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    twoFactorBadgeEnabled: {
+      backgroundColor: colors.primarySoft,
+      borderColor: colors.cardBorderGlow,
+    },
+    twoFactorBadgeDisabled: {
+      backgroundColor: colors.secondaryContainer,
+      borderColor: colors.warning,
+    },
+    twoFactorBadgeUnknown: {
+      backgroundColor: colors.cardContainer,
+      borderColor: colors.cardBorder,
+    },
+    twoFactorBadgeText: {
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    twoFactorBadgeTextEnabled: {
+      color: colors.primary,
+    },
+    twoFactorBadgeTextDisabled: {
+      color: colors.warning,
+    },
+    twoFactorBadgeTextUnknown: {
+      color: colors.textMuted,
+    },
+    twoFactorHintText: {
+      color: colors.textDim,
+      fontSize: 12,
+      lineHeight: 17,
     },
   });

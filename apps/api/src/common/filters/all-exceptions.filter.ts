@@ -21,13 +21,22 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status  = HttpStatus.INTERNAL_SERVER_ERROR;
     let message = 'Errore interno del server';
     let code    = 'INTERNAL_ERROR';
+    let errorCode: string | undefined;
 
     if (exception instanceof HttpException) {
       status  = exception.getStatus();
       const res = exception.getResponse();
-      message = typeof res === 'string'
-        ? res
-        : (res as Record<string, unknown>).message as string ?? exception.message;
+      if (typeof res === 'string') {
+        message = res;
+      } else if (res && typeof res === 'object') {
+        const body = res as Record<string, unknown>;
+        message = (body.message as string) ?? exception.message;
+        if (typeof body.errorCode === 'string' && body.errorCode.length > 0) {
+          errorCode = body.errorCode;
+        }
+      } else {
+        message = exception.message;
+      }
       code = `HTTP_${status}`;
     } else if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       switch (exception.code) {
@@ -72,6 +81,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     response.status(status).json({
       error: {
         code,
+        ...(errorCode ? { errorCode } : {}),
         message,
         path:      request.url,
         timestamp: new Date().toISOString(),

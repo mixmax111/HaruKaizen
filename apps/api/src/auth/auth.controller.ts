@@ -82,7 +82,11 @@ export class AuthController {
       return result;
     }
     this.setRefreshCookie(res, result.refreshToken);
-    return { accessToken: result.accessToken, refreshToken: result.refreshToken };
+    return {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      user: result.user,
+    };
   }
 
   @Public()
@@ -93,9 +97,13 @@ export class AuthController {
     @Body() dto: VerifyTwoFactorLoginDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const tokens = await this.authService.completeTwoFactorLogin(dto.twoFactorToken, dto.code);
-    this.setRefreshCookie(res, tokens.refreshToken);
-    return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    const result = await this.authService.completeTwoFactorLogin(dto.twoFactorToken, dto.code);
+    this.setRefreshCookie(res, result.refreshToken);
+    return {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      user: result.user,
+    };
   }
 
   @Get('2fa/status')

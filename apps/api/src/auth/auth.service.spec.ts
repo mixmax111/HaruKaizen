@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AuthService } from './auth.service.js';
 import { AuthController } from './auth.controller.js';
+import { JwtStrategy } from './strategies/jwt.strategy.js';
 import { RedisService } from '../common/redis/redis.service.js';
 import {
   UnauthorizedException,
@@ -53,6 +54,9 @@ describe('AuthService (Unit & Security Spec)', () => {
         email: 'atleta@harukaizen.dev',
         passwordHash: hashedPassword,
         role: 'USER',
+        totpSecretEncrypted: 'enc-secret',
+        totpRecoveryCodesHash: [{ hash: 'h', usedAt: null }],
+        llmApiKey: 'sk-secret',
       });
 
       const tokens = await authService.login({
@@ -60,8 +64,15 @@ describe('AuthService (Unit & Security Spec)', () => {
         password: plainPassword,
       });
 
-      expect(tokens).toHaveProperty('accessToken', 'mocked.jwt.token');
-      expect(tokens).toHaveProperty('refreshToken', 'mocked.jwt.token');
+      expect(tokens).toEqual({
+        accessToken: 'mocked.jwt.token',
+        refreshToken: 'mocked.jwt.token',
+        user: {
+          id: 'user-uuid-1',
+          email: 'atleta@harukaizen.dev',
+          role: 'USER',
+        },
+      });
       expect(mockJwtService.signAsync).toHaveBeenCalledTimes(2);
     });
 
@@ -507,11 +518,64 @@ describe('AuthService (Unit & Security Spec)', () => {
   });
 
   describe('2FA challenge single-use jti replay protection', () => {
-    it('stores jti in Redis/local fallback and consumes it once after valid code verification', async () => {
+    async function expectExpired2faToken(promise: Promise<unknown>): Promise<void> {
+      await expect(promise).rejects.toMatchObject({
+        constructor: UnauthorizedException,
+        response: expect.objectContaining({
+          errorCode: 'EXPIRED_2FA_TOKEN',
+        }),
+      });
+    }
+
+    it('returns sanitized user on inline 2FA login without leaking sensitive fields', async () => {
       const plainPassword = 'PasswordSicura123!';
       const hashedPassword = await bcrypt.hash(plainPassword, 10);
       const mockTotp = {
-        verifyCodeOrRecovery: vi.fn().mockResolvedValue(true),
+        verifyCodeOrRecovery: vi.fn().mockResolvedValue('totp'),
+      };
+      const svc = new AuthService(
+        mockPrismaService as any,
+        mockJwtService as any,
+        mockConfigService as any,
+        undefined,
+        mockTotp as any,
+      );
+
+      mockPrismaService.user.findUnique.mockResolvedValueOnce({
+        id: 'user-inline-1',
+        email: 'inline@harukaizen.dev',
+        passwordHash: hashedPassword,
+        role: 'USER',
+        totpEnabled: true,
+        totpSecretEncrypted: 'enc-secret',
+        totpRecoveryCodesHash: [{ hash: 'h', usedAt: null }],
+        llmApiKey: 'sk-secret',
+        deletedAt: null,
+      });
+
+      const result = await svc.login({
+        email: 'inline@harukaizen.dev',
+        password: plainPassword,
+        totpCode: '123456',
+      });
+
+      expect(mockTotp.verifyCodeOrRecovery).toHaveBeenCalledWith('user-inline-1', '123456');
+      expect(result).toEqual({
+        accessToken: 'mocked.jwt.token',
+        refreshToken: 'mocked.jwt.token',
+        user: {
+          id: 'user-inline-1',
+          email: 'inline@harukaizen.dev',
+          role: 'USER',
+        },
+      });
+    });
+
+    it('stores jti in Redis and consumes it once after valid code verification, preserving INVALID_2FA_CODE and returning EXPIRED_2FA_TOKEN on replay', async () => {
+      const plainPassword = 'PasswordSicura123!';
+      const hashedPassword = await bcrypt.hash(plainPassword, 10);
+      const mockTotp = {
+        verifyCodeOrRecovery: vi.fn().mockResolvedValue('totp'),
       };
       const store = new Map<string, string>();
       const mockRedis = {
@@ -531,8 +595,8 @@ describe('AuthService (Unit & Security Spec)', () => {
         }),
       };
       const mockJwt = {
-        signAsync: vi.fn(async (payload: any) => JSON.stringify(payload)),
-        verifyAsync: vi.fn(async (token: string) => JSON.parse(token)),
+        signAsync: vi.fn(async (payload: Record<string, unknown>) => JSON.stringify(payload)),
+        verifyAsync: vi.fn(async (token: string) => JSON.parse(token) as Record<string, unknown>),
       };
       const svc = new AuthService(
         mockPrismaService as any,
@@ -548,6 +612,9 @@ describe('AuthService (Unit & Security Spec)', () => {
         passwordHash: hashedPassword,
         role: 'USER',
         totpEnabled: true,
+        totpSecretEncrypted: 'enc-secret',
+        totpRecoveryCodesHash: [{ hash: 'h', usedAt: null }],
+        llmApiKey: 'sk-secret',
         deletedAt: null,
       });
 
@@ -557,24 +624,304 @@ describe('AuthService (Unit & Security Spec)', () => {
       });
       expect(challenge).toHaveProperty('requiresTwoFactor', true);
       const token = (challenge as { twoFactorToken: string }).twoFactorToken;
-      const decoded = JSON.parse(token);
+      const decoded = JSON.parse(token) as { jti: string };
       expect(decoded.jti).toMatch(/^[0-9a-f-]{36}$/);
 
-      // Invalid code does not burn challenge jti
-      mockTotp.verifyCodeOrRecovery.mockRejectedValueOnce(new UnauthorizedException('invalid'));
-      await expect(svc.completeTwoFactorLogin(token, '000000')).rejects.toThrow(
-        UnauthorizedException,
+      // Invalid code preserves INVALID_2FA_CODE and does not burn challenge jti
+      mockTotp.verifyCodeOrRecovery.mockRejectedValueOnce(
+        new UnauthorizedException({ message: 'invalid', errorCode: 'INVALID_2FA_CODE' }),
       );
+      await expect(svc.completeTwoFactorLogin(token, '000000')).rejects.toMatchObject({
+        constructor: UnauthorizedException,
+        response: expect.objectContaining({
+          errorCode: 'INVALID_2FA_CODE',
+        }),
+      });
+      expect(store.get(`auth:2fa:challenge:${decoded.jti}`)).toBe('user-2fa-1');
 
-      // Valid completion consumes jti via getDel
-      const tokens = await svc.completeTwoFactorLogin(token, '123456');
-      expect(tokens.accessToken).toBeTruthy();
+      // Valid completion consumes jti via getDel and returns sanitized user
+      const result = await svc.completeTwoFactorLogin(token, '123456');
+      expect(result.accessToken).toBeTruthy();
+      expect(result.refreshToken).toBeTruthy();
+      expect(result.user).toEqual({
+        id: 'user-2fa-1',
+        email: '2fa@harukaizen.dev',
+        role: 'USER',
+      });
+      expect(Object.keys(result.user).sort()).toEqual(['email', 'id', 'role']);
       expect(mockRedis.getDel).toHaveBeenCalledWith(`auth:2fa:challenge:${decoded.jti}`);
 
-      // Second attempt reusing same twoFactorToken must fail
-      await expect(svc.completeTwoFactorLogin(token, '654321')).rejects.toThrow(
-        UnauthorizedException,
+      // Second attempt reusing same twoFactorToken must fail with EXPIRED_2FA_TOKEN
+      await expectExpired2faToken(svc.completeTwoFactorLogin(token, '654321'));
+    });
+
+    it('throws EXPIRED_2FA_TOKEN across all Redis failure branches including getDel race', async () => {
+      const mockTotp = {
+        verifyCodeOrRecovery: vi.fn().mockResolvedValue('totp'),
+      };
+      const store = new Map<string, string>();
+      const mockRedis = {
+        ensureReady: vi.fn().mockResolvedValue(true),
+        isConnected: vi.fn().mockReturnValue(true),
+        get: vi.fn(async (k: string) => store.get(k) ?? null),
+        set: vi.fn(async (k: string, v: string) => {
+          store.set(k, v);
+        }),
+        del: vi.fn(async (k: string) => {
+          store.delete(k);
+        }),
+        getDel: vi.fn(async (k: string) => {
+          const val = store.get(k) ?? null;
+          store.delete(k);
+          return val;
+        }),
+      };
+      const mockJwt = {
+        signAsync: vi.fn(async (payload: Record<string, unknown>) => JSON.stringify(payload)),
+        verifyAsync: vi.fn(async (token: string) => JSON.parse(token) as Record<string, unknown>),
+      };
+      const svc = new AuthService(
+        mockPrismaService as any,
+        mockJwt as any,
+        mockConfigService as any,
+        mockRedis as any,
+        mockTotp as any,
       );
+
+      // (a) JWT verify failure / expired
+      mockJwt.verifyAsync.mockRejectedValueOnce(new Error('jwt expired'));
+      await expectExpired2faToken(svc.completeTwoFactorLogin('expired-token', '123456'));
+
+      // (b) Wrong purpose, missing sub, missing jti
+      const wrongPurpose = JSON.stringify({ sub: 'u1', jti: 'j1', purpose: 'other' });
+      const missingSub = JSON.stringify({ jti: 'j1', purpose: '2fa_challenge' });
+      const missingJti = JSON.stringify({ sub: 'u1', purpose: '2fa_challenge' });
+      await expectExpired2faToken(svc.completeTwoFactorLogin(wrongPurpose, '123456'));
+      await expectExpired2faToken(svc.completeTwoFactorLogin(missingSub, '123456'));
+      await expectExpired2faToken(svc.completeTwoFactorLogin(missingJti, '123456'));
+
+      // (c) Redis missing or mismatched jti before verify
+      const validPayload = JSON.stringify({
+        sub: 'u1',
+        email: 'u1@harukaizen.dev',
+        role: 'USER',
+        jti: 'j-redis-1',
+        purpose: '2fa_challenge',
+      });
+      await expectExpired2faToken(svc.completeTwoFactorLogin(validPayload, '123456'));
+      store.set('auth:2fa:challenge:j-redis-1', 'other-user');
+      await expectExpired2faToken(svc.completeTwoFactorLogin(validPayload, '123456'));
+
+      // (d) User missing, deleted, or totpEnabled false
+      store.set('auth:2fa:challenge:j-redis-1', 'u1');
+      mockPrismaService.user.findUnique.mockResolvedValueOnce(null);
+      await expectExpired2faToken(svc.completeTwoFactorLogin(validPayload, '123456'));
+
+      mockPrismaService.user.findUnique.mockResolvedValueOnce({
+        id: 'u1',
+        email: 'u1@harukaizen.dev',
+        role: 'USER',
+        totpEnabled: true,
+        deletedAt: new Date(),
+      });
+      await expectExpired2faToken(svc.completeTwoFactorLogin(validPayload, '123456'));
+
+      mockPrismaService.user.findUnique.mockResolvedValueOnce({
+        id: 'u1',
+        email: 'u1@harukaizen.dev',
+        role: 'USER',
+        totpEnabled: false,
+        deletedAt: null,
+      });
+      await expectExpired2faToken(svc.completeTwoFactorLogin(validPayload, '123456'));
+
+      // (e) Redis getDel race returning null after verify
+      mockPrismaService.user.findUnique.mockResolvedValueOnce({
+        id: 'u1',
+        email: 'u1@harukaizen.dev',
+        role: 'USER',
+        totpEnabled: true,
+        deletedAt: null,
+      });
+      mockTotp.verifyCodeOrRecovery.mockImplementationOnce(async () => {
+        store.delete('auth:2fa:challenge:j-redis-1');
+        return 'totp';
+      });
+      await expectExpired2faToken(svc.completeTwoFactorLogin(validPayload, '123456'));
+    });
+
+    it('supports local Map fallback when Redis is absent and throws EXPIRED_2FA_TOKEN on missing, expired, or raced jti', async () => {
+      const plainPassword = 'PasswordSicura123!';
+      const hashedPassword = await bcrypt.hash(plainPassword, 10);
+      const mockTotp = {
+        verifyCodeOrRecovery: vi.fn().mockResolvedValue('totp'),
+      };
+      const mockJwt = {
+        signAsync: vi.fn(async (payload: Record<string, unknown>) => JSON.stringify(payload)),
+        verifyAsync: vi.fn(async (token: string) => JSON.parse(token) as Record<string, unknown>),
+      };
+      const svc = new AuthService(
+        mockPrismaService as any,
+        mockJwt as any,
+        mockConfigService as any,
+        undefined,
+        mockTotp as any,
+      );
+
+      mockPrismaService.user.findUnique.mockResolvedValue({
+        id: 'user-local-2fa',
+        email: 'local2fa@harukaizen.dev',
+        passwordHash: hashedPassword,
+        role: 'USER',
+        totpEnabled: true,
+        deletedAt: null,
+      });
+
+      const challenge = await svc.login({
+        email: 'local2fa@harukaizen.dev',
+        password: plainPassword,
+      });
+      const token = (challenge as { twoFactorToken: string }).twoFactorToken;
+
+      // Missing jti fails with EXPIRED_2FA_TOKEN
+      const unknownToken = JSON.stringify({
+        sub: 'user-local-2fa',
+        email: 'local2fa@harukaizen.dev',
+        role: 'USER',
+        jti: '00000000-0000-0000-0000-000000000000',
+        purpose: '2fa_challenge',
+      });
+      await expectExpired2faToken(svc.completeTwoFactorLogin(unknownToken, '123456'));
+
+      // First valid completion succeeds with sanitized user
+      const ok = await svc.completeTwoFactorLogin(token, '123456');
+      expect(ok.user).toEqual({
+        id: 'user-local-2fa',
+        email: 'local2fa@harukaizen.dev',
+        role: 'USER',
+      });
+
+      // Replay fails with EXPIRED_2FA_TOKEN
+      await expectExpired2faToken(svc.completeTwoFactorLogin(token, '123456'));
+
+      // Expired local Map entry fails with EXPIRED_2FA_TOKEN
+      const challenge2 = await svc.login({
+        email: 'local2fa@harukaizen.dev',
+        password: plainPassword,
+      });
+      const token2 = (challenge2 as { twoFactorToken: string }).twoFactorToken;
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+      try {
+        await expectExpired2faToken(svc.completeTwoFactorLogin(token2, '123456'));
+      } finally {
+        nowSpy.mockRestore();
+      }
+      // Race during verify (entry removed/expired before consumption) fails with EXPIRED_2FA_TOKEN
+      const challenge3 = await svc.login({
+        email: 'local2fa@harukaizen.dev',
+        password: plainPassword,
+      });
+      const token3 = (challenge3 as { twoFactorToken: string }).twoFactorToken;
+      let raceSpy: ReturnType<typeof vi.spyOn> | undefined;
+      mockTotp.verifyCodeOrRecovery.mockImplementationOnce(async () => {
+        raceSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+        return 'totp';
+      });
+      try {
+        await expectExpired2faToken(svc.completeTwoFactorLogin(token3, '123456'));
+      } finally {
+        raceSpy?.mockRestore();
+      }
+    });
+  });
+
+  describe('AuthController login & login/2fa user pass-through', () => {
+    it('forwards sanitized user and sets refresh_token cookie on login and verifyTwoFactorLogin', async () => {
+      const mockAuthSvc = {
+        login: vi.fn(),
+        completeTwoFactorLogin: vi.fn(),
+      };
+      const controller = new AuthController(mockAuthSvc as any, {} as any, {} as any);
+      const res = { cookie: vi.fn() } as any;
+      const prevNodeEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'test';
+
+      try {
+        mockAuthSvc.login.mockResolvedValueOnce({
+          accessToken: 'acc-login',
+          refreshToken: 'ref-login',
+          user: { id: 'u1', email: 'u1@harukaizen.dev', role: 'USER' },
+        });
+        const loginOut = await controller.login(
+          { email: 'u1@harukaizen.dev', password: 'Password123!' },
+          res,
+        );
+        expect(loginOut).toEqual({
+          accessToken: 'acc-login',
+          refreshToken: 'ref-login',
+          user: { id: 'u1', email: 'u1@harukaizen.dev', role: 'USER' },
+        });
+        expect(res.cookie).toHaveBeenCalledWith(
+          'refresh_token',
+          'ref-login',
+          expect.objectContaining({ httpOnly: true, path: '/api/v1/auth' }),
+        );
+
+        res.cookie.mockClear();
+        mockAuthSvc.login.mockResolvedValueOnce({
+          requiresTwoFactor: true,
+          twoFactorToken: 'challenge-jwt',
+        });
+        const challengeOut = await controller.login(
+          { email: 'u1@harukaizen.dev', password: 'Password123!' },
+          res,
+        );
+        expect(challengeOut).toEqual({
+          requiresTwoFactor: true,
+          twoFactorToken: 'challenge-jwt',
+        });
+        expect(res.cookie).not.toHaveBeenCalled();
+
+        mockAuthSvc.completeTwoFactorLogin.mockResolvedValueOnce({
+          accessToken: 'acc-2fa',
+          refreshToken: 'ref-2fa',
+          user: { id: 'u1', email: 'u1@harukaizen.dev', role: 'USER' },
+        });
+        const verifyOut = await controller.verifyTwoFactorLogin(
+          { twoFactorToken: 'challenge-jwt', code: '123456' },
+          res,
+        );
+        expect(verifyOut).toEqual({
+          accessToken: 'acc-2fa',
+          refreshToken: 'ref-2fa',
+          user: { id: 'u1', email: 'u1@harukaizen.dev', role: 'USER' },
+        });
+        expect(res.cookie).toHaveBeenCalledWith(
+          'refresh_token',
+          'ref-2fa',
+          expect.objectContaining({ httpOnly: true, path: '/api/v1/auth' }),
+        );
+      } finally {
+        process.env.NODE_ENV = prevNodeEnv;
+      }
+    });
+  });
+
+  describe('JwtStrategy purpose claim guard', () => {
+    it('rejects any JWT carrying a non-undefined purpose claim and accepts standard access tokens', () => {
+      const strategy = new JwtStrategy(mockConfigService as any);
+      const validPayload = { sub: 'u1', email: 'u1@harukaizen.dev', role: 'USER' };
+      expect(strategy.validate(validPayload)).toEqual(validPayload);
+
+      expect(() =>
+        strategy.validate({ ...validPayload, purpose: '2fa_challenge' }),
+      ).toThrow(UnauthorizedException);
+      expect(() =>
+        strategy.validate({ ...validPayload, purpose: '' }),
+      ).toThrow(UnauthorizedException);
+      expect(() =>
+        strategy.validate({ ...validPayload, purpose: null }),
+      ).toThrow(UnauthorizedException);
     });
   });
 });

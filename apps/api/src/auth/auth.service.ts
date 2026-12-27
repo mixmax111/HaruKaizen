@@ -30,12 +30,22 @@ export interface AuthTokens {
   refreshToken: string;
 }
 
+export interface SanitizedAuthUser {
+  id: string;
+  email: string;
+  role: string;
+}
+
+export interface AuthenticatedLoginResult extends AuthTokens {
+  user: SanitizedAuthUser;
+}
+
 export interface TwoFactorChallengeResult {
   requiresTwoFactor: true;
   twoFactorToken: string;
 }
 
-export type LoginResult = AuthTokens | TwoFactorChallengeResult;
+export type LoginResult = AuthenticatedLoginResult | TwoFactorChallengeResult;
 
 export interface CreatePairingResult {
   pairingId: string;
@@ -112,7 +122,8 @@ export class AuthService {
       const providedCode = dto.totpCode?.trim() || dto.recoveryCode?.trim();
       if (providedCode && this.totpService) {
         await this.totpService.verifyCodeOrRecovery(user.id, providedCode);
-        return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
+        const tokens = await this.generateTokens({ sub: user.id, email: user.email, role: user.role });
+        return { ...tokens, user: this.sanitizeAuthUser(user) };
       }
 
       const challengeJti = randomUUID();
@@ -152,10 +163,14 @@ export class AuthService {
       };
     }
 
-    return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
+    const tokens = await this.generateTokens({ sub: user.id, email: user.email, role: user.role });
+    return { ...tokens, user: this.sanitizeAuthUser(user) };
   }
 
-  async completeTwoFactorLogin(twoFactorToken: string, code: string): Promise<AuthTokens> {
+  async completeTwoFactorLogin(
+    twoFactorToken: string,
+    code: string,
+  ): Promise<AuthenticatedLoginResult> {
     if (!this.totpService) {
       throw new ServiceUnavailableException('Servizio 2FA non disponibile.');
     }
@@ -166,24 +181,36 @@ export class AuthService {
         secret: this.config.getOrThrow('JWT_SECRET'),
       });
     } catch {
-      throw new UnauthorizedException('Sessione 2FA scaduta o non valida. Ripeti il login.');
+      throw new UnauthorizedException({
+        message: 'Sessione 2FA scaduta o non valida. Ripeti il login.',
+        errorCode: 'EXPIRED_2FA_TOKEN',
+      });
     }
 
     if (payload.purpose !== '2fa_challenge' || !payload.sub || !payload.jti) {
-      throw new UnauthorizedException('Token di sfida 2FA non valido.');
+      throw new UnauthorizedException({
+        message: 'Token di sfida 2FA non valido.',
+        errorCode: 'EXPIRED_2FA_TOKEN',
+      });
     }
 
     const challengeKey = `auth:2fa:challenge:${payload.jti}`;
     if (this.redis) {
       const storedUserId = await this.redis.get(challengeKey);
       if (!storedUserId || storedUserId !== payload.sub) {
-        throw new UnauthorizedException('Sessione 2FA già utilizzata o scaduta. Ripeti il login.');
+        throw new UnauthorizedException({
+          message: 'Sessione 2FA già utilizzata o scaduta. Ripeti il login.',
+          errorCode: 'EXPIRED_2FA_TOKEN',
+        });
       }
     } else {
       const entry = this.localTwoFactorChallenges.get(payload.jti);
       if (!entry || entry.userId !== payload.sub || Date.now() >= entry.expiresAt) {
         this.localTwoFactorChallenges.delete(payload.jti);
-        throw new UnauthorizedException('Sessione 2FA già utilizzata o scaduta. Ripeti il login.');
+        throw new UnauthorizedException({
+          message: 'Sessione 2FA già utilizzata o scaduta. Ripeti il login.',
+          errorCode: 'EXPIRED_2FA_TOKEN',
+        });
       }
     }
 
@@ -191,7 +218,10 @@ export class AuthService {
       where: { id: payload.sub },
     });
     if (!user || user.deletedAt || !user.totpEnabled) {
-      throw new UnauthorizedException('Utente non trovato o 2FA non attiva.');
+      throw new UnauthorizedException({
+        message: 'Utente non trovato o 2FA non attiva.',
+        errorCode: 'EXPIRED_2FA_TOKEN',
+      });
     }
 
     await this.totpService.verifyCodeOrRecovery(user.id, code);
@@ -200,17 +230,24 @@ export class AuthService {
     if (this.redis) {
       const consumed = await this.redis.getDel(challengeKey);
       if (!consumed || consumed !== payload.sub) {
-        throw new UnauthorizedException('Sessione 2FA già utilizzata. Ripeti il login.');
+        throw new UnauthorizedException({
+          message: 'Sessione 2FA già utilizzata. Ripeti il login.',
+          errorCode: 'EXPIRED_2FA_TOKEN',
+        });
       }
     } else {
       const entry = this.localTwoFactorChallenges.get(payload.jti);
       this.localTwoFactorChallenges.delete(payload.jti);
       if (!entry || entry.userId !== payload.sub || Date.now() >= entry.expiresAt) {
-        throw new UnauthorizedException('Sessione 2FA già utilizzata. Ripeti il login.');
+        throw new UnauthorizedException({
+          message: 'Sessione 2FA già utilizzata. Ripeti il login.',
+          errorCode: 'EXPIRED_2FA_TOKEN',
+        });
       }
     }
 
-    return this.generateTokens({ sub: user.id, email: user.email, role: user.role });
+    const tokens = await this.generateTokens({ sub: user.id, email: user.email, role: user.role });
+    return { ...tokens, user: this.sanitizeAuthUser(user) };
   }
 
   async refreshTokens(payload: JwtPayload): Promise<AuthTokens> {
@@ -385,6 +422,14 @@ export class AuthService {
     await Promise.all(deletions);
 
     return { revoked: true };
+  }
+
+  private sanitizeAuthUser(user: { id: string; email: string; role: string }): SanitizedAuthUser {
+    return {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+    };
   }
 
   private hashPairingCode(code: string): string {

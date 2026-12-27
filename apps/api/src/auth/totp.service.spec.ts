@@ -6,6 +6,15 @@ import type { PrismaService } from '../prisma/prisma.service.js';
 import type { CryptoService } from '../crypto/crypto.service.js';
 import type { RedisService } from '../common/redis/redis.service.js';
 
+async function expectInvalid2faCode(promise: Promise<unknown>): Promise<void> {
+  await expect(promise).rejects.toMatchObject({
+    constructor: UnauthorizedException,
+    response: expect.objectContaining({
+      errorCode: 'INVALID_2FA_CODE',
+    }),
+  });
+}
+
 describe('TotpService', () => {
   let service: TotpService;
   let storedUser: Record<string, any>;
@@ -65,18 +74,18 @@ describe('TotpService', () => {
     expect(enabled.enabled).toBe(true);
     expect(enabled.recoveryCodes).toHaveLength(8);
 
-    // Anti-replay: same TOTP step cannot be reused
-    await expect(service.verifyCodeOrRecovery('user-totp-1', validCode)).rejects.toThrow(
-      UnauthorizedException,
-    );
+    // Whitespace-only and invalid codes return INVALID_2FA_CODE
+    await expectInvalid2faCode(service.verifyCodeOrRecovery('user-totp-1', '   '));
+    await expectInvalid2faCode(service.verifyCodeOrRecovery('user-totp-1', '000000'));
 
-    // Recovery code works once, then fails on replay
+    // Anti-replay: same TOTP step cannot be reused
+    await expectInvalid2faCode(service.verifyCodeOrRecovery('user-totp-1', validCode));
+
+    // Recovery code works once, then fails on replay with INVALID_2FA_CODE
     const firstRecovery = enabled.recoveryCodes[0];
     expect(await service.verifyCodeOrRecovery('user-totp-1', firstRecovery)).toBe('recovery');
     expect((await service.getStatus('user-totp-1')).remainingRecoveryCodes).toBe(7);
-    await expect(service.verifyCodeOrRecovery('user-totp-1', firstRecovery)).rejects.toThrow(
-      UnauthorizedException,
-    );
+    await expectInvalid2faCode(service.verifyCodeOrRecovery('user-totp-1', firstRecovery));
 
     // Disable with second recovery code
     const disabled = await service.disable('user-totp-1', enabled.recoveryCodes[1]);
@@ -119,8 +128,6 @@ describe('TotpService', () => {
     const setup = await offlineService.beginSetup('user-totp-2', 'offline-totp@harukaizen.local');
     const code = generateTotpCode(setup.secret);
     await offlineService.enable('user-totp-2', code);
-    await expect(offlineService.verifyCodeOrRecovery('user-totp-2', code)).rejects.toThrow(
-      UnauthorizedException,
-    );
+    await expectInvalid2faCode(offlineService.verifyCodeOrRecovery('user-totp-2', code));
   });
 });
